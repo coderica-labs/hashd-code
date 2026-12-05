@@ -58,10 +58,10 @@ TEA_VERSION="0.14.1"
 
 # Refreshed together with vendor/playwright by refresh-browser-deps.py before
 # minor/major release candidates. Installers never resolve a floating latest.
-BROWSER_NODE_VERSION="26.13.1"
-BROWSER_NODE_SHA_LINUX_X64="518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778"
-BROWSER_NODE_SHA_LINUX_ARM64="80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d"
-BROWSER_NODE_SHA_DARWIN_ARM64="aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735"
+BROWSER_NODE_VERSION="26.14.0"
+BROWSER_NODE_SHA_LINUX_X64="a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c"
+BROWSER_NODE_SHA_LINUX_ARM64="206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7"
+BROWSER_NODE_SHA_DARWIN_ARM64="1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe"
 
 log() {
     # Single-line status prefix so source and wheel flows render consistently.
@@ -1224,7 +1224,7 @@ install_playwright() (
     # Subshell owns temporary files/traps; a failed upgrade leaves the old
     # executable and its browser untouched. Old runtimes may still own sessions.
     set -e
-    local platform expected_sha script_dir lock_dir runtime identity installed
+    local platform expected_sha script_dir lock_dir runtime identity installed prefix
     # The EXIT trap reads tmp, link and the browser_failure pair, so they are
     # not local: when the caller redirects this call
     # (install_playwright 2>file), errexit from a builtin or function unwinds
@@ -1280,8 +1280,13 @@ install_playwright() (
         export PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=30000
         export npm_config_fetch_retries=2 npm_config_fetch_timeout=60000
         browser_failure="npm could not install the locked Playwright packages"
+        # npm is given the staging dir with its symbolic links resolved: under
+        # a linked path (macOS /tmp is /private/tmp) npm 11.20 takes the root
+        # for a link and refuses the lock file ("Missing: .playwright.XXXXXX@
+        # from lock file").
+        prefix="$(cd "$tmp" && pwd -P)"
         "$tmp/node/bin/node" "$tmp/node/lib/node_modules/npm/bin/npm-cli.js" ci \
-            --prefix "$tmp" --ignore-scripts --no-audit --no-fund
+            --prefix "$prefix" --ignore-scripts --no-audit --no-fund
         # Playwright's own post-download host check would print its own
         # install-deps and apt-get advice beside check_browser_libraries' one
         # command, apt advice on rpm hosts included. Download errors still

@@ -710,6 +710,8 @@ install_via_uv() {
         --with "$CONFLUENCE_WHEEL" \
         --with "$AZURE_WHEEL" \
         --with "$CLICKUP_WHEEL" \
+        --with "$LINEAR_WHEEL" \
+        --with "$NOTION_WHEEL" \
         --with "$TUI_WHEEL" \
         "$WHEEL"
     # uv tool installs land in ~/.local/bin by default; make sure it's wired up.
@@ -731,6 +733,8 @@ install_via_pipx() {
     pipx runpip hashd install --upgrade "$CONFLUENCE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
     pipx runpip hashd install --upgrade "$AZURE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
     pipx runpip hashd install --upgrade "$CLICKUP_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "$LINEAR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "$NOTION_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
     pipx runpip hashd install --upgrade "$TUI_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
     pipx ensurepath 2>/dev/null || true
 }
@@ -932,6 +936,53 @@ remote_server_paired() {
     [ -n "${HASHD_SERVER_URL:-}" ] && ! printf '%s' "$HASHD_SERVER_URL" | grep -qE '://(127\.0\.0\.1|localhost|\[::1\])'
 }
 
+# hashd_install_service <hashd>: register this machine's server as its user
+# service, run immediately before the installer's closing restart so that
+# restart runs the server under it. Shared by install.sh and setup.sh.
+# Skipped with --without-service (WITHOUT_SERVICE=1), which leaves the host as
+# before, and on a box paired to a remote server, which has no server to run.
+# Deliberately not remote_server_paired: a non-loopback HASHD_SERVER_URL may
+# name this machine's own address. hashd decides whether this machine hosts
+# its configured server, from HASHD_SERVER_URL or its saved connection, and
+# otherwise refuses with start.remote_target, read from the Diagnostic's
+# source tag as the restart refusals below are.
+# Root is skipped too: hashd service install refuses to install a user
+# service for root (usersvc.root), that refusal has no fix inside the
+# installer, and a service for root is out of scope.
+# Linux without systemd (outside WSL2) is skipped as well: hashd service
+# install refuses with usersvc.no_systemd, the machine has no user service
+# manager to register with, and the operator keeps `hashd start
+# --foreground` running under the machine's own supervisor instead.
+# Any other failure (a step that needs an administrator or a machine setting)
+# returns non-zero, so under set -e the installer stops here with its
+# Diagnostic, before the restart, and the running server is left untouched.
+hashd_install_service() {
+    local output status
+    if [ "${WITHOUT_SERVICE:-0}" = 1 ]; then
+        note "Server service: not registered (skipped at the operator's request via --without-service)"
+        return 0
+    fi
+    output="$("$1" service install </dev/null 2>&1)" && status=0 || status=$?
+    if [ "$status" = 0 ]; then
+        printf '%s\n' "$output"
+        return 0
+    fi
+    if printf '%s\n' "$output" | grep -Eq '^[[:space:]]*--> start\.remote_target[[:space:]]*$'; then
+        note "Server service: not registered (the configured server is on another machine)"
+        return 0
+    fi
+    if printf '%s\n' "$output" | grep -Eq '^[[:space:]]*--> usersvc\.root[[:space:]]*$'; then
+        note "Server service: not registered (the installer ran as root, and nothing hashd installs runs as root)"
+        return 0
+    fi
+    if printf '%s\n' "$output" | grep -Eq '^[[:space:]]*--> usersvc\.no_systemd[[:space:]]*$'; then
+        note "Server service: not registered (this machine does not run systemd; keep 'hashd start --foreground' running with its own service manager)"
+        return 0
+    fi
+    printf '%s\n' "$output" >&2
+    return "$status"
+}
+
 # install.sh's exit status when the browser runtime was wanted and this run
 # could not install it. die and usage exit 1, and set -e passes on the hashd
 # CLI's own statuses (1, 2, 6, 10, 130, 253), so a script can tell this outcome
@@ -1114,12 +1165,14 @@ fi
 set -e
 REPLACE_INSTALL=0
 WITHOUT_BROWSER=0
+WITHOUT_SERVICE=0
 for arg in "$@"; do
     case "$arg" in
         --replace-install) REPLACE_INSTALL=1 ;;
         --without-browser) WITHOUT_BROWSER=1 ;;
+        --without-service) WITHOUT_SERVICE=1 ;;
         -y|--yes) ;; # Already non-interactive; never authorizes replacement.
-        *) echo "Usage: install.sh [--replace-install] [--without-browser]" >&2; exit 1 ;;
+        *) echo "Usage: install.sh [--replace-install] [--without-browser] [--without-service]" >&2; exit 1 ;;
     esac
 done
 
@@ -1278,6 +1331,8 @@ JIRA_WHEEL="hashd_connector_jira-${VERSION}-py3-none-any.whl"
 CONFLUENCE_WHEEL="hashd_connector_confluence-${VERSION}-py3-none-any.whl"
 AZURE_WHEEL="hashd_connector_azure_devops-${VERSION}-py3-none-any.whl"
 CLICKUP_WHEEL="hashd_connector_clickup-${VERSION}-py3-none-any.whl"
+LINEAR_WHEEL="hashd_connector_linear-${VERSION}-py3-none-any.whl"
+NOTION_WHEEL="hashd_connector_notion-${VERSION}-py3-none-any.whl"
 TUI_WHEEL="hashd_tui-${VERSION}-py3-none-any.whl"
 CLIENT_WHEEL="hashd_client-${VERSION}-py3-none-any.whl"
 
@@ -1297,7 +1352,7 @@ else
     _curl_dl=(-sS)
 fi
 DL_BASE="https://github.com/$REPO/releases/download/$RELEASE_TAG"
-for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$TUI_WHEEL"; do
+for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL"; do
     printf '  %s\n' "$_wheel"
     if ! curl -fL --connect-timeout 20 --retry 3 --retry-delay 2 \
             "${_curl_dl[@]}" -o "$WORK_DIR/$_wheel" "$DL_BASE/$_wheel"; then
@@ -1318,10 +1373,12 @@ JIRA_WHEEL="$WORK_DIR/$JIRA_WHEEL"
 CONFLUENCE_WHEEL="$WORK_DIR/$CONFLUENCE_WHEEL"
 AZURE_WHEEL="$WORK_DIR/$AZURE_WHEEL"
 CLICKUP_WHEEL="$WORK_DIR/$CLICKUP_WHEEL"
+LINEAR_WHEEL="$WORK_DIR/$LINEAR_WHEEL"
+NOTION_WHEEL="$WORK_DIR/$NOTION_WHEEL"
 TUI_WHEEL="$WORK_DIR/$TUI_WHEEL"
 CLIENT_WHEEL="$WORK_DIR/$CLIENT_WHEEL"
 
-ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/confluence/azure/clickup connectors + TUI"
+ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/confluence/azure/clickup/linear/notion connectors + TUI"
 
 # Forge CLIs (gh, glab, bkt, tea) are installed further down by
 # scripts/install-tools.sh, which owns every vendored tool and its pin.
@@ -1493,6 +1550,10 @@ step "Starting hashd services"
 # A long wait is neither: the command has not exited, so there is nothing to
 # retry. Both attempts read stdin from /dev/null so the restart is headless on
 # either invocation style.
+#
+# The server is registered as its user service first, so this restart runs it
+# under the service; a refusal stops the install here, before the restart.
+hashd_install_service "$HASHD_BIN"
 restart_log="$(mktemp)"
 set +e
 HASHD_PREVIOUS_LOCATION="$PREVIOUS_LOCATION" \

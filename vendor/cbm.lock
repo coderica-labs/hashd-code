@@ -1,24 +1,28 @@
 {
   "platforms": {
     "darwin-amd64": {
-      "sha256": "ca6e64397a8ae80cec898a8205a6aa16750ac798acc05a0c3ed983837944a581",
-      "url": "https://github.com/codr1/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-darwin-amd64.tar.gz"
+      "attestation_repo": "coderica-labs/codebase-memory-mcp",
+      "binary_sha256": "387e3aa61ed39b22e5becc4e6d684cf100450182c8a9b97af6c1263812fd7d4c",
+      "sha256": "5856e2a8fa34f25b67968120131f990bde52aee0fa527e16555f6e2f4a36e2ba",
+      "url": "https://github.com/coderica-labs/codebase-memory-mcp/releases/download/v0.12.1-hashd.5/codebase-memory-mcp-darwin-amd64.tar.gz"
     },
     "darwin-arm64": {
-      "sha256": "9bfcbe38414b47969a3e1d1c1999f5357409387c86fa3d24221b5458267660d2",
-      "url": "https://github.com/codr1/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-darwin-arm64.tar.gz"
+      "attestation_repo": "coderica-labs/codebase-memory-mcp",
+      "binary_sha256": "ce81a75367dc43f336fed20702e62ee62ad5844e9d58bb27f2663a12e9e81b83",
+      "sha256": "ac6f78e0903ca29f6327cbd04fa7475a2dbe53be09644d4c8fbc518369a548c7",
+      "url": "https://github.com/coderica-labs/codebase-memory-mcp/releases/download/v0.12.1-hashd.5/codebase-memory-mcp-darwin-arm64.tar.gz"
     },
     "linux-amd64": {
-      "attestation_repo": "codr1/codebase-memory-mcp",
+      "attestation_repo": "coderica-labs/codebase-memory-mcp",
       "binary_sha256": "c845476cb63329608bd4d5c5f57d41f65d20f7c4c247cb1d0ede05be40b496ec",
-      "sha256": "2bba0b10475957910696156a03c9c8ae25c5ecbd0e763be08547d2e7d02429aa",
-      "url": "https://github.com/codr1/codebase-memory-mcp/releases/download/v0.12.1-hashd.3/codebase-memory-mcp-linux-amd64-portable.tar.gz"
+      "sha256": "f6c9f65e46a785412a449b16156d53a9d2fb8bdc40b75719be30c3ed2e9a7bd2",
+      "url": "https://github.com/coderica-labs/codebase-memory-mcp/releases/download/v0.12.1-hashd.5/codebase-memory-mcp-linux-amd64-portable.tar.gz"
     },
     "linux-arm64": {
-      "attestation_repo": "codr1/codebase-memory-mcp",
-      "binary_sha256": "9454b293956bf669a2d00a0bb86d7ea452922abe267d64c0d73ecb5586f3018f",
-      "sha256": "dd55c9ebd79e0fc5437e41868fb5fd5198e49e1b42ddc26eec8b1ae908e42ffb",
-      "url": "https://github.com/codr1/codebase-memory-mcp/releases/download/v0.12.1-hashd.2/codebase-memory-mcp-linux-arm64-portable.tar.gz"
+      "attestation_repo": "coderica-labs/codebase-memory-mcp",
+      "binary_sha256": "926fd108fde239a2d36e8040d12973eec4b533e666976763e49cbc1cf97aa6d8",
+      "sha256": "9c9dcc860f25d2fae79bde15f2ab49d981ec507c26c14ea55770d5cab7dbb166",
+      "url": "https://github.com/coderica-labs/codebase-memory-mcp/releases/download/v0.12.1-hashd.5/codebase-memory-mcp-linux-arm64-portable.tar.gz"
     },
     "windows-amd64": {
       "sha256": "4e4e0f16b45233af5c757a1fcbe3c3b16e9056375b1fbe2ce020b6de75dedcc0",

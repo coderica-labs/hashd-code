@@ -34,6 +34,8 @@ hashd connector figma check
 | `hashd connector figma status` | Show the settings and whether your account is stored |
 | `hashd connector figma check` | Show the settings, then check Figma access with your account |
 
+Live suite: set `HASHD_LIVE_FIGMA=1` and the settings listed at the top of `tests/live/test_live_figma.py`, then run `uv run --project packages/hashd-connector-figma --group dev pytest packages/hashd-connector-figma/tests/live -v`.
+
 To bring a frame in, reference it as `@figma:<frame>` in a story or acceptance
 criterion: planning and preview fetch a frame that is not cached yet. That fetch
 fills only the request's own cache. Nothing fills or refreshes the shared
@@ -159,7 +161,11 @@ The token is never stored in config: every person signs in with their own
 account -- `hashd connector login figma` (there is no site to give; every
 Figma account is for `figma.com`). Reads, previews and checks use your
 account. An agent's `figma_browse` and `figma_fetch` tools run on the server
-with the account of whoever owns the work, in every mode. See
+with the account of whoever owns the work, in every mode. `figma_fetch` also
+accepts a frame's figma.com design or file address in the project's file and
+returns the frame's name, dimensions, address and text summary inline, without
+its source JSON. An address into another file, a branch included, or one
+without `node-id` is refused. See
 docs/CONNECTORS.md.
 
 ## Health checks

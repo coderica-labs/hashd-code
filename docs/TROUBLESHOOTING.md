@@ -279,6 +279,48 @@ genuinely could not read -- a project whose database would not open, one the
 check ran out of budget before reaching -- is listed under "Not checked" on
 that stop, and is never the same thing as nothing running.
 
+## Server and runner services
+
+`hashd status` shows whether the server and the runner are installed as
+services and running, and names their output files:
+`<ops root>/server/hashd.log` for the server (for example
+`~/.hashd/server/hashd.log`) and `<storage>/runner/runner.log` for the runner
+(for example `~/.hashd/runner/runner.log`). Run it on the machine in question.
+Running them in the background: [BACKGROUND.md](BACKGROUND.md).
+
+When registering a service needs something only an administrator or a machine
+setting can give, the installer, `hashd service install` and `hashd runner
+service install` stop with that exact step: the installer before it restarts
+anything, the two commands before they install anything. An install run as
+root does not stop the installer: it registers no service, prints why, and
+still starts the server.
+
+- Lingering this user may not turn on: `sudo loginctl enable-linger <user>`.
+- WSL2 without systemd: `[boot] systemd=true` in `/etc/wsl.conf`, then
+  `wsl.exe --shutdown` from Windows.
+- Linux without systemd: keep `hashd start --foreground`
+  (`hashd runner start --foreground` for a runner) running with the machine's
+  own supervisor; the installer skips the service and still starts the server.
+- No reachable user service manager, as from `su` or a non-login shell: log in
+  as the user, or use `sudo machinectl shell <user>@`.
+
+hashd never runs sudo itself, and nothing it installs runs as root.
+
+## Network and remote connections
+
+For clients and runners connecting to a server elsewhere
+([REMOTE.md](REMOTE.md)):
+
+| Symptom | What to check |
+|---|---|
+| No reachable addresses | Open Network access on the server; inspect the server's reported addresses and network connectivity. |
+| A join link expired or was already used | Create a fresh link for that device or runner. |
+| Certificate refusal | Check the hostname and trust chain. Use a fresh trusted join link after a CA change; install the corporate CA for a private certificate. |
+| Public URL works in a browser but streams stop | Check the proxy idle timeout and response buffering. |
+| Runner results fail behind WAF | Check the API-path exception for `SizeRestrictions_BODY`. |
+| An action is absent | Read the server's reported reason and sign in with an account it authorizes for that action. |
+| `hashd` is not found over SSH | Use `~/.local/bin/hashd`; non-interactive SSH shells may not source the installer's PATH entries. Bundled tools are under `~/.hashd/tools/bin`. |
+
 ## Stale Flows
 
 Inspect the current stage, diagnostics, and available actions before changing
@@ -286,7 +328,7 @@ a workstream that appears stuck:
 
 ```bash
 hashd show <ws_id> --details
-hashd watch <ws_id>
+hashd watch   # open the workstream from the dashboard
 ```
 
 - **Failed implementation:** fix the reported cause, then use `hashd run <ws_id>`
@@ -331,8 +373,8 @@ requirement in REQS:
 - `hashd close <story> --ref <ref> --reason "..."` closes it as
   `closed_by_person`, for work done outside hashd. The server verifies the
   ref first (`#<number>` or the URL of a merged or closed PR, a commit SHA on
-  the target branch, or an implemented story) and refuses one it cannot
-  confirm. The requirement is met and burned, and the branch is always kept.
+  the target branch, or a story whose work landed: implemented, or itself
+  `closed_by_person`) and refuses one it cannot confirm. The requirement is met and burned, and the branch is always kept.
 
 ## Broken Main (Post-Merge Test Failures)
 
@@ -429,7 +471,8 @@ hashd doctor           # Check all tool versions and configuration
 hashd agents           # Show configured agents and their status
 ```
 
-See README.md for installation instructions.
+See [AI Coding Agents](INSTALL.md#ai-coding-agents) for installing and signing in an agent.
+For the agent versions a runner reports, newer releases, and the command to update a tool hashd will not act on, see [Keep agent tools current](AGENT_TOOLS.md).
 
 ---
 

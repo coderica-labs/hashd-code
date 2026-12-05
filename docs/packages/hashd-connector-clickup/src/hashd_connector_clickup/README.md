@@ -26,7 +26,9 @@ Credentials go only to the fixed `https://api.clickup.com/api/v2` task, List and
 
 Provider HTTP calls use the shared 130-second API failsafe for each network phase, not a total elapsed-time guarantee. Managed calls also inherit caller cancellation and the connector host deadline, currently 30 seconds; the provider setting does not extend that enclosing deadline. Standalone provider calls retain the network-phase bound.
 
-`hashd doctor` reports the `clickup` configuration as the connector loads it, then whether the credential can see the configured Workspace (it must appear in `GET /team`). The request shape follows the published API reference; it has not been run against a live Workspace from this repository.
+`hashd doctor` reports the `clickup` configuration as the connector loads it, then whether the credential can see the configured Workspace (it must appear in `GET /team`). The request shape follows the published API reference.
+
+Live suite: set `HASHD_LIVE_CLICKUP=1` and the settings listed at the top of `tests/live/test_live_clickup.py`, then run `uv run --project packages/hashd-connector-clickup --group dev pytest packages/hashd-connector-clickup/tests/live -v`.
 
 ## Tracker stories
 
@@ -47,7 +49,7 @@ containing the problem verbatim, the active acceptance criteria, and the
 "Created by hashd for <STORY> in project <project>" line. `clickup.link_back`
 controls whether that line links to the story's Web page; unset is true, and
 false leaves the line as plain text. The Markdown create body follows the
-published API v2 reference and has not been tested against a live Workspace.
+published API v2 reference.
 `hashd story unlink STORY-0042` removes the link in hashd only.
 
 Creation is refused for duplicate verified matches: every verified id seen so
@@ -104,6 +106,6 @@ Just before writing, the handler reads the task and its List. It moves the task 
 
 Events arrive unordered, once, and are never retried. The check and the write are separate requests, and ClickUp has no conditional update, so a change made in between, by a person or another event, can be overwritten. Nothing reconciles afterwards. The move uses the credential Hashd supplied for the event, read through the same configuration loader as every other call; a write that may have reached ClickUp before failing, including a server or gateway error (HTTP 5xx), is reported as possibly applied.
 
-Lifecycle refusals raise `HashdError` carrying a `Diagnostic` with source `clickup.lifecycle`. The one-line title states the reason and recovery action, naming the relevant configuration path when applicable; candidate statuses and underlying failure evidence are retained in full, with credentials redacted. The host returns the structured diagnostic; evidence in its detail and cause fields is also included as escaped JSON in the title for compact event records. Effective API/OAuth token values, including escaped header representations, are redacted from exception and response evidence before it is recorded. Configuration, task/List read and decoding failures occur before any status write. Connection and pool failures mean the write was not sent; other transport failures and HTTP 5xx leave the outcome uncertain, so check the task before changing its status again. HTTP 429 reports an unchanged status and asks you to wait for the token's limit to reset. Authentication refusals retain annotations naming environment variables that overrode configured values. These diagnostics do not alter the move rules or deliberate no-ops above.
+Lifecycle refusals raise `HashdError` carrying a `Diagnostic` with source `clickup.lifecycle`. The one-line title states the reason and recovery action, naming the relevant configuration path when applicable; candidate statuses and underlying failure evidence are retained in full. The host returns the structured diagnostic; evidence in its detail and cause fields is also included as escaped JSON in the title for compact event records. The hashd host scrubs the credential values from connector output before recording it. Configuration, task/List read and decoding failures occur before any status write. Connection and pool failures mean the write was not sent; other transport failures and HTTP 5xx leave the outcome uncertain, so check the task before changing its status again. HTTP 429 reports an unchanged status and asks you to wait for the token's limit to reset. Authentication refusals retain annotations naming environment variables that overrode configured values. These diagnostics do not alter the move rules or deliberate no-ops above.
 
 Provider contracts: [authentication](https://developer.clickup.com/docs/authentication), [Get Task](https://developer.clickup.com/reference/gettask), [Get Tasks](https://developer.clickup.com/reference/gettasks), [Get Filtered Team Tasks](https://developer.clickup.com/reference/getfilteredteamtasks), [Get Authorized User](https://developer.clickup.com/reference/getauthorizeduser), [Create Task](https://developer.clickup.com/reference/createtask), [Get List](https://developer.clickup.com/reference/getlist), [Shared Hierarchy](https://developer.clickup.com/reference/sharedhierarchy), [Update Task](https://developer.clickup.com/reference/updatetask), [FAQ: `order_index` is display order](https://developer.clickup.com/docs/faq), [rate limits](https://developer.clickup.com/docs/rate-limits), [API v2 OpenAPI specification](https://developer.clickup.com/openapi/clickup-api-v2-reference.json).

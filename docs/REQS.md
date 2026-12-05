@@ -29,7 +29,7 @@ changes that claim at each stage of a story. In `spec_mode` `external` and
 | `approved`, no workstream yet | `hashd story edit`, which takes the story back to `draft` | Approving it again | As for a draft. |
 | `approved` | `hashd story descope-ac` | - | Nothing at the time. The merge archive appends the criterion to REQS under "Deferred from STORY-n". |
 | `pending` | `hashd story edit`, which lands back in `pending` | - | Nothing while it waits: a parked story claims no text until its prerequisites are implemented and it is planned again. |
-| `implementing` | `hashd replan`, which returns the story to `draft` with its lane held | Approving it again | As for a draft once it is back in planning. `story edit`, `descope-ac` and the other criteria verbs are refused while it implements. |
+| `implementing` | `hashd replan`, which returns the story to `draft` with its workstream held | Approving it again | As for a draft once it is back in planning. `story edit`, `descope-ac` and the other criteria verbs are refused while it implements. |
 | Closed with `hashd close` (abandoned) | - | - | The story's markers are stripped. Its text stays in REQS as open work. |
 | Closed with `hashd close --no-changes` or `--ref` | - | - | The story's claimed sections are burned: the requirement is met. |
 | Merged (`implemented`) | - | - | The merge archive burns the claimed text, updates SPEC, and appends descoped criteria that have no recorded REQS outcome. |
@@ -272,8 +272,8 @@ carries it in no other mode.
 REQS.md and SPEC.md target the configured base branch, separately from feature
 implementation work. In `spec_mode repo` when the configured merge mode is PR,
 the merge gate's verify phase writes the story's SPEC update and (when the
-requirements destination is the lane's repository and base branch) REQS burn as
-one ordinary lane commit (`merge_doc_update`) in the lane's checkout, after
+requirements destination is the workstream's repository and base branch) REQS burn as
+one ordinary workstream commit (`merge_doc_update`) in the workstream's checkout, after
 final-review approval and any rebase and before the full test, holding no merge
 lock. That commit is covered by the full test, the pull request and the merge
 gate's review link. Nothing is written in any other spec mode or merge mode, in
@@ -293,7 +293,7 @@ first and decides each artifact from what the PR actually merged:
   by committing documentation or by finding nothing to change, recorded in
   `merge_gate_docs_checks` -- including clean rebase replays of either; the
   archive then neither registers the SPEC destination nor calls `UpdateSpec`.
-- **REQS**: only when the requirements destination is the lane's own repository
+- **REQS**: only when the requirements destination is the workstream's own repository
   and base branch, the archive reads the REQS file at `landing.TargetCommit` and
   at the landed commit (`MergeSHA`, or `SquashCommit` for a squash) from the
   already-fetched objects in the repository. If `reqs.RemoveStorySections`
@@ -346,7 +346,7 @@ flowchart TD
 ### Critical Invariants
 
 1. **WIP tags are added to main** during planning and pushed immediately
-2. **Implementation commits never touch REQS.md or SPEC.md** - in `spec_mode repo` with PR merge mode, hashd writes the story's SPEC update and same-repo/same-base REQS burn as one ordinary lane commit (`merge_doc_update`) during the merge gate's verify phase before the full test (covered by the full test, PR and review link; skipped when `HEAD` is already a `merge_doc_update` commit/clean replay or nothing is staged). Direct merges and non-repo modes write documentation post-merge.
+2. **Implementation commits never touch REQS.md or SPEC.md** - in `spec_mode repo` with PR merge mode, hashd writes the story's SPEC update and same-repo/same-base REQS burn as one ordinary workstream commit (`merge_doc_update`) during the merge gate's verify phase before the full test (covered by the full test, PR and review link; skipped when `HEAD` is already a `merge_doc_update` commit/clean replay or nothing is staged). Direct merges and non-repo modes write documentation post-merge.
 3. **Isolated publication** - remote finalization leaves the base checkout's files, index, and branch untouched. Only prepared artifact commits are rebased onto an advancing destination. A prepared commit that conflicts with its destination is not merged or resolved: finalization discards it with its worktree and generates the documentation again on the destination as it stands, once for each destination in an archive run. If the regenerated commit conflicts too, finalization stops with both conflicts named and the regenerated documentation preserved. Local merge publication uses the recorded code merge, never a later base HEAD.
 4. **One documentation commit per owning repository** - SPEC and REQS share a commit when colocated. No changes is success, not a commit failure.
 5. **Publication precedes completion** - required failures leave finalization incomplete and retryable. Completed preparation and publication steps are checkpointed under the project directory's `archive/`. Local-only / `--no-push` finalization fast-forwards a clean, unchanged local base; otherwise prepared work is retained and finalization stops.

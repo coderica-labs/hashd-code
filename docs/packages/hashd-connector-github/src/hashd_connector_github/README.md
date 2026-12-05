@@ -16,9 +16,9 @@ hashd connector github check
 ```
 
 `hashd connector github check` validates GitHub access with your own GitHub
-account, and `hashd connector github status` shows the settings. Where Hashd
-hands the connector a person's own GitHub account, every `gh` call uses
-exactly that token and never the machine's login.
+account, and `hashd connector github status` shows the settings. Every `gh`
+call uses exactly the token of the GitHub account Hashd hands the connector,
+never the machine's login; with no account handed over, no `gh` call runs.
 
 ## Usage
 
@@ -42,8 +42,8 @@ github:
   repo: owner/repo
 ```
 
-If `github.repo` is omitted, the connector attempts to infer the repository from
-the GitHub CLI in the configured project repo.
+If `github.repo` is omitted, the connector reads the repository from the
+`origin` remote of the configured project repo.
 
 **Tracker stories (#2918).** `hashd story link STORY-x` with no reference finds
 the issue labelled `hashd:<project>:<STORY-x>` in `github.repo` (required for
@@ -63,6 +63,8 @@ and labels in the repository.
 - `gh` CLI is installed, and authenticated with your GitHub account
 - repository is accessible
 - optional `hashd:*` labels exist
+
+Live suite: set `HASHD_LIVE_GITHUB=1` and the settings listed at the top of `tests/live/test_live_github.py`, then run `uv run --project packages/hashd-connector-github --group dev pytest packages/hashd-connector-github/tests/live -v`.
 
 ## Backend
 

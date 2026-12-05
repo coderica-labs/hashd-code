@@ -11,8 +11,8 @@
 - **Git 2.46 or newer** — hashd refuses an older Git.
   - Ubuntu 24.04 ships 2.43.0: add `ppa:git-core/ppa`, then upgrade git.
   - Debian 12 ships 2.39.5.
-  - A minimal Linux image also needs `libatomic1` for the browser runtime.
-- **A working AI agent** — Claude Code by default, or Codex, Antigravity, OpenCode, Kimi, Qwen, or Copilot. [Install and authenticate an agent →](QUICKSTART.md#ai-coding-agents), you can also [set different agents for different stages](docs/AGENT_MANAGEMENT.md).
+  - A minimal Linux image also needs `libatomic1` and the browser runtime's shared libraries; the installer and `hashd doctor` list any that are missing, with the command to install them.
+- **A working AI agent** — Claude Code by default, or Codex, Antigravity, OpenCode, Kimi, Qwen, or Copilot. [Install and authenticate an agent →](docs/INSTALL.md#ai-coding-agents), you can also [set different agents for different stages](docs/AGENT_MANAGEMENT.md).
 
 hashd installs everything else — Python, the forge CLIs (`gh`/`glab`/`bkt`/`tea`), diff tools — on its own.
 
@@ -29,7 +29,12 @@ cannot resolve and fails inside the resolver rather than with an explanation.
 The installer also brings the Temporal server and the external tools a wheel
 does not carry.
 
+Installer flags, requirements, forge and agent sign-in, and updating:
+**[docs/INSTALL.md](docs/INSTALL.md)**.
+
 New to hashd? **[QUICKSTART](QUICKSTART.md)** takes you from here to your first merged change. (`wf` and `ha` are aliases for `hashd`.)
+
+Adding a runner on another machine: **[docs/ADD_RUNNER.md](docs/ADD_RUNNER.md)**. Running the server and the runner in the background: **[docs/BACKGROUND.md](docs/BACKGROUND.md)**. Keeping each runner's agent tools current: **[docs/AGENT_TOOLS.md](docs/AGENT_TOOLS.md)**. When something goes wrong: **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)**.
 
 ## What hashd is
 
@@ -66,6 +71,7 @@ The bottleneck in shipping AI-written code is not typing speed -- it is **trust*
 
 **Start here**
 
+- **[docs/INSTALL.md](docs/INSTALL.md)** - install the server: requirements, forge and agent sign-in, updating.
 - **[QUICKSTART.md](QUICKSTART.md)** - install to your first merged change.
 - **[docs/how-hashd-works.md](docs/how-hashd-works.md)** - the mental model: entities, the governed gates, the event log, and the provenance chain.
 - **[docs/walkthrough.md](docs/walkthrough.md)** - one feature start-to-finish, from spec to a merged commit.
@@ -77,11 +83,15 @@ The bottleneck in shipping AI-written code is not typing speed -- it is **trust*
 - **[docs/CODE_TOOLS.md](docs/CODE_TOOLS.md)** - the `hashd code` intelligence commands.
 - **[docs/HOOKS.md](docs/HOOKS.md)** - workspace lifecycle hooks.
 - **[docs/CONNECTORS.md](docs/CONNECTORS.md)** - external integrations (GitHub Issues, Figma).
+- **[docs/ASSISTANTS.md](docs/ASSISTANTS.md)** - connect Claude Desktop to hashd.
 - **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** - when something breaks.
 
 **Running a server**
 
 - **[docs/REMOTE.md](docs/REMOTE.md)** - remote and team servers: TLS trust, account setup, tokens, pairing.
+- **[docs/ADD_RUNNER.md](docs/ADD_RUNNER.md)** - add a runner, including a WSL2 runner host.
+- **[docs/BACKGROUND.md](docs/BACKGROUND.md)** - run the server and the runner in the background as services.
+- **[docs/AGENT_TOOLS.md](docs/AGENT_TOOLS.md)** - see each runner's agent tool versions, newer releases and installers, and update a tool hashd will not act on.
 
 
 **Reference**
@@ -124,18 +134,18 @@ Hashd is a client (`hashd`, `hashd watch`) talking to a server (`hashd-server`).
 
 **Solo, local (the default).** Client and server run on your machine as one implicit user, no auth ceremony. This is what [QUICKSTART.md](QUICKSTART.md) sets up and what most single developers use -- if that's you, nothing below is required.
 
-**Server-backed (local or remote clients).** Run `hashd-server` on a box and point clients at it -- your laptop driving a server in the closet, or a shared team server. The server serves HTTPS on every listener, loopback included, with an auto-generated certificate; a local `http://` address such as `http://127.0.0.1:1337` is upgraded to `https://` with the same host and port and keeps its saved sign-in. Off-loopback every request needs a bearer token, and a client pairs in one command:
+**Server-backed (local or remote clients).** Run `hashd-server` on a box and point clients at it -- your laptop driving a server in the closet, or a shared team server. The server serves HTTPS on every listener, loopback included, with an auto-generated certificate; a local `http://` address such as `http://127.0.0.1:1337` is upgraded to `https://` with the same host and port and keeps its saved sign-in. Off-loopback every request is authenticated, and a client joins with a one-time link:
 
-- **You own the server** -- mint a token with `hashd auth create`, then `hashd server set <url> --token <token>`.
-- **Your admin runs the server** -- they run `hashd admin user add you@co.com`, which prints a one-time access token; you run `hashd server set <url> --token <token>` and you're connected, attributed as yourself.
+- **You own a Solo server** -- on the server machine run `hashd network on`, then `hashd pair`, which prints a one-time join link; on your other device run `hashd join '<join-link>'`.
+- **Your admin runs a Team server** -- they run `hashd invite you@co.com` and send you the join link; you run `hashd join '<join-link>'` (or open it in a browser), choose your password, and you're connected, attributed as yourself. Without a terminal, `hashd join` reads that password from stdin.
 
-Either way the token carries the server's certificate fingerprint, so pairing needs no separate trust step. Full walkthrough, trust model, and troubleshooting: **[docs/REMOTE.md](docs/REMOTE.md)**.
+Either way the link carries the server's certificate authority pin, so joining needs no separate trust step. Full walkthrough, trust model, and troubleshooting: **[docs/REMOTE.md](docs/REMOTE.md)**.
 
 **Working together on one server.** A shared server is multi-user for real: every request is attributed to the person who made it, and a workstream belongs to the user who started it. Agent credentials are per-user too -- each member registers their own agent login (`hashd agents login claude`, or the web dashboard's Settings -> Agent logins panel), stored encrypted at rest and injected only into runs that member owns; a run whose owner has no live credential refuses to start rather than borrowing someone else's account. Team mode (`hashd config set deployment_mode team`) makes per-user identity mandatory on every request. The server also serves a browser dashboard alongside the TUI -- workstream monitoring, change review, chat, and settings -- so teammates can observe and act without a terminal.
 
 **Solo shared-repo (advanced, not recommended).** Several developers each run their own solo hashd against the same git repository, their per-project state living side by side under `.hashd`, with no server coordinating them. Git is the only shared substrate. It works, but there is no shared workstream registry or multi-user gate -- prefer a server for real collaboration.
 
-The [decided runner architecture](docs/ARCHITECTURE.md#runner-architecture-decided-direction) is being built slice by slice: execution will move to a separate local or remote runner while the server retains workflow authority. That topology is not activated by today's runner registry.
+The [decided runner architecture](docs/ARCHITECTURE.md#runner-architecture-decided-direction) is the current execution topology: implementation, test, review, merge gate, and PR work (along with workstream provisioning, breakdown, commit, rebase, conflict resolution, docs updates, and story refinement, including its repository routing with `pm_route`) run on a separate local or remote runner while the server retains workflow authority. The server still hosts these stages in-process: discovery (`pm_discovery`, `tech_tree`), story editing, criterion return, plan splitting and Arc proposals (`plan_split`), acceptance-criteria amendment derivation (`ac_amendment_derive`), build-system detection (`detect`), and project description and tech-stack suggestions (`pm_describe`). Interactive chat (`chat`) runs each turn on a runner as a story-less agent stage call. Solo has one local runner; remote runners are a Team feature. See [docs/REMOTE.md](docs/REMOTE.md#runner-guide) for what hashd does when a runner drops out or comes back, and how to connect one.
 
 ## What's coming
 
@@ -283,6 +293,24 @@ In TUI mode, press `C` from any screen to open chat. Type `@` to see autocomplet
 
 **Actionable chat:** When chatting in a story context, the AI can propose edits to story artifacts (acceptance criteria, title, problem statement, non-goals) and run safe read-only `hashd` commands. Each proposed action appears in a confirmation bar -- press `y` to apply or `n` to skip. Actions are logged to the story transcript.
 
+## Assistants (MCP)
+
+`hashd mcp` connects an AI assistant that speaks the Model Context Protocol to hashd. For Claude Desktop, `hashd mcp setup` makes the hashd extension for Claude Desktop with its one-time sign-in inside; the Web and the TUI offer the same under Network access. [docs/ASSISTANTS.md](docs/ASSISTANTS.md) walks through it. The assistant asks the tools hashd-server serves at `/mcp` on its own listener, and nothing is exposed beyond the server you are signed in to.
+
+The tools are named after the CLI's commands:
+
+- `list`: what `hashd list` shows, for every project you may see: a row per story with its title, status, its workstream's state and what it waits for from you. `project` narrows it to one project, `mine` to your own stories and workstreams, and `needs_me` to what waits on you (as `hashd list --needs-me` does).
+- `log`: what `hashd log` shows for a story or workstream: its timeline, newest first, a page at a time; with `full`, the story's whole transcript; with `transcript`, the newest run's transcript, or `run_id`'s. Each answer carries the cursors that read the next page; a timeline row comes without its recorded data (`has_data` marks a row that has some).
+- `show`: what `hashd show` shows for a story: its criteria, status, next steps, questions and its workstream's plan, progress, review, PR and run; each micro-commit by its id, title and whether it is done.
+- `review`: what `hashd review` shows: the review of the piece of work the story is on now, where its final review stands, and the actions on offer.
+- `search`: what `hashd search` finds, newest first, a page at a time: each hit names what matched, the page it opens and the words around the match; the whole record is read with the other tools.
+- `diff`: what `hashd diff` shows, except that without `file` or `commit` it answers with the per-file counts rather than the whole diff; a file or a commit selects content.
+- `answer`: what `hashd answer` does: answers a story's or workstream's open questions and moves it on; it refuses what `hashd answer` refuses.
+
+`show` and `review` give each action on offer by its trigger and label, and a refused one by the first reason it is refused.
+
+`hashd mcp status` shows the server this CLI uses and whether it answers, who is signed in, and the address of the assistant endpoint and whether it answers.
+
 ## Directives
 
 Directives are operator guidance included in agent prompts at three levels:
@@ -338,8 +366,10 @@ hashd directives edit                  # Edit global in $EDITOR
 hashd directives edit project          # Edit project in $EDITOR
 hashd directives edit workstream <ws>  # Edit workstream's in $EDITOR
 
-# AI-assisted editing: the pm_edit agent revises the document server-side,
-# the proposal is shown as a diff, and only a confirmed save is written
+# AI-assisted editing: the pm_edit agent revises the document (global and
+# project on a runner the requester may use, workstream on the story's
+# runner as its owner), the
+# proposal is shown as a diff, and only a confirmed save is written
 # (on a terminal the instruction is prompted for and the save confirmed;
 # without one, -m/--message and -y/--yes are both required)
 hashd directives ai-edit               # AI-assisted edit of global
@@ -372,7 +402,7 @@ Directives are automatically included in implementation prompts.
 | `hashd pr feedback <ws>` | View PR/MR review comments |
 | `hashd merge [id] [--confirm\|-y] [--pr] [--strategy <s>] [--no-push] [--fix] [--ai-resolve]` | Merge to main (`--pr`: via forge PR instead of direct merge; `--strategy`: PR merge strategy for this merge) |
 | `hashd close <id>` | Close story or workstream (abandon) |
-| `hashd watch [id]` | Interactive TUI (dashboard, or detail for workstream/STORY-xxxx). A pure viewer: connects to running services, never starts them -- if the stack is down it says what to run |
+| `hashd watch` | Interactive TUI: the dashboard, from which stories and workstreams are opened. A pure viewer: connects to running services, never starts them -- if the stack is down it says what to run |
 
 ### Watch UI Keybindings
 
@@ -444,8 +474,8 @@ Each user runs `hashd telegram connect`, opens the project’s bot privately, ta
 | `hashd diff [id]` | Show workstream diff |
 | `hashd test [--] <command...>` | Run a test command in the current worktree and record its verdict |
 | `hashd skip [id] [commit] [--discard]` | Mark commit as done without changes; skipping the next commit over its uncommitted work needs `--discard`, which saves that work as a patch first |
-| `hashd reset [id]` | Keep the plan, reset the worktree to baseline, redo the implementation; a PR on the lane is closed and removed first |
-| `hashd replan [id] [-f "..."] [--from-commit <COMMIT-ID>]` | Return the story to planning (draft, its lane held until `hashd approve` and `hashd run`; `-f` is the planner's instruction for its criteria) and regenerate the plan from the base branch's current head, retiring the lane's pending questions (`--from-commit`: replan from a micro-commit, keeping the commits before it and discarding it and every later one, with the kept/discarded lists shown and confirmed first); either form clears the lane's rulings and directives, and a PR on the lane is closed and removed first |
+| `hashd reset [id]` | Keep the plan, reset the worktree to baseline, redo the implementation; a PR on the workstream is closed and removed first |
+| `hashd replan [id] [-f "..."] [--from-commit <COMMIT-ID>]` | Return the story to planning (draft, its workstream held until `hashd approve` and `hashd run`; `-f` is the planner's instruction for its criteria) and regenerate the plan from the base branch's current head, retiring the workstream's pending questions (`--from-commit`: replan from a micro-commit, keeping the commits before it and discarding it and every later one, with the kept/discarded lists shown and confirmed first); either form clears the workstream's rulings and directives, and a PR on the workstream is closed and removed first |
 | `hashd refresh [id]` | Refresh touched files |
 | `hashd conflicts [id]` | Check for file conflicts |
 | `hashd archive work` | List archived workstreams |
@@ -626,7 +656,7 @@ Hashd uses [Temporal](https://temporal.io/) for workflow orchestration. The Temp
 hashd run my_feature  # Dispatches the run workflow, returns immediately
 
 # Monitor progress
-hashd watch my_feature  # Interactive TUI
+hashd watch             # Interactive TUI; open my_feature from the dashboard
 hashd show my_feature   # Status snapshot
 ```
 
@@ -638,7 +668,7 @@ Transient failures are retried automatically in two layers: the agent runner ret
 
 ## Requirements
 
-See **[QUICKSTART.md](QUICKSTART.md)** for full installation instructions including platform-specific commands. Building from source instead? See **[DEVELOPMENT.md](DEVELOPMENT.md)**.
+See **[docs/INSTALL.md](docs/INSTALL.md)** for full installation instructions including platform-specific commands. Building from source instead? See **[DEVELOPMENT.md](DEVELOPMENT.md)**.
 
 - **Git 2.46 or newer** - the only OS-level prerequisite (a minimal Linux image also needs `libatomic1` for the browser runtime). (Python 3.11+ is handled by the installer; it bootstraps a runtime via [uv](https://github.com/astral-sh/uv) when your system has none.)
 - **At least one AI coding agent** - Claude Code by default (see [Agent Configuration](#agent-configuration)). Agent CLIs are npm packages, so installing one needs **Node.js 20+**; that is the agent's prerequisite, not hashd's. `hashd doctor` prints the exact OS-correct install commands.
@@ -740,7 +770,9 @@ Entra sign-in needs an app registration, set once by a server administrator:
 2. Under **Authentication**, set **Allow public client flows** to Yes, which
    allows the device code flow.
 3. Under **API permissions**, add **Azure DevOps**, delegated permission
-   **user_impersonation**.
+   **vso.code_write** (repositories and pull requests). When the Azure Boards
+   connector uses the Entra sign-in, also add **vso.work_write** and
+   **vso.code**. hashd requests exactly these.
 4. Replace the shipped `coderica-hashd` placeholder with your app:
 
    ```bash
@@ -900,6 +932,18 @@ Configure with:
 hashd project repo edit <repo-name> --test-cmd "..." --merge-gate-test-cmd "..."
 ```
 
+When a tool's own config writes its JUnit XML reports somewhere no build
+adapter looks (for example karma.conf.js `junitReporter.outputDir`), name the
+reports with worktree-relative globs, read after every test command:
+
+```bash
+hashd project repo edit <repo-name> --junit-reports "web/reports/**/*.xml,e2e/results/*.xml"
+hashd project repo edit <repo-name> --junit-reports=    # clear the list
+```
+
+A single-repo project sets the same list as `build.junit_reports` in
+`config.yaml`.
+
 ### Workspace Hooks
 
 Setup and teardown commands run automatically during workstream lifecycle:
@@ -949,11 +993,11 @@ platform/              # project root (git repo, may be local-only)
     package.json
 ```
 
-**Setup:** `hashd project add /path/to/platform` detects whether the path is a single repo, a multi-repo container, or a superproject and then prompts for the right setup flow. For agent-driven onboarding, the canonical pattern is `hashd project add /path --no-interview --suggest` followed by `hashd project add /path --no-interview`; see [QUICKSTART.md](QUICKSTART.md) for the full two-flag walkthrough. Use `--primary <repo>` to pin the primary sub-repo, `--active <repo>` (repeatable) or `--all-active` to mark non-primary repos active, `--repo-skip-test <repo>` to explicitly acknowledge a repo with no test command, and `--repo-skip-build <repo>` to explicitly acknowledge a repo with no build command. `--repo-test-cmd <repo>=<cmd>`, `--repo-build-cmd <repo>=<cmd>` and `--repo-merge-gate-test-cmd <repo>=<cmd>` (repeatable) set each repo's commands for a scripted add, and `--repo-config <repo>=<file.yaml>` sets the same keys from a file; a flag beats the file, with a warning. For container bootstrap, root-level files are committed into the local control repo by default; root-level directories require an explicit `--commit-root-dirs` in non-interactive mode. Each registered repo gets its own test command, build command, merge mode, default branch, and status.
+**Setup:** `hashd project add /path/to/platform` detects whether the path is a single repo, a multi-repo container, or a superproject and then prompts for the right setup flow. For agent-driven onboarding, the canonical pattern is `hashd project add /path --no-interview --suggest` followed by `hashd project add /path --no-interview`; see [QUICKSTART.md](QUICKSTART.md) for the full two-flag walkthrough. Use `--primary <repo>` to pin the primary sub-repo, `--active <repo>` (repeatable) or `--all-active` to mark non-primary repos active, `--repo-skip-test <repo>` to explicitly acknowledge a repo with no test command, and `--repo-skip-build <repo>` to explicitly acknowledge a repo with no build command. `--repo-test-cmd <repo>=<cmd>`, `--repo-build-cmd <repo>=<cmd>`, `--repo-merge-gate-test-cmd <repo>=<cmd>` and `--repo-lint-cmd <repo>=<cmd>` (repeatable) set each repo's commands for a scripted add, and `--repo-config <repo>=<file.yaml>` sets the same keys from a file; a flag beats the file, with a warning. A single-repo add takes `--test-cmd`, `--build-cmd`, `--merge-gate-test-cmd` and `--lint-cmd` instead; an empty `--lint-cmd ""` stores no lint command. For container bootstrap, root-level files are committed into the local control repo by default; root-level directories require an explicit `--commit-root-dirs` in non-interactive mode. Each registered repo gets its own test command, build command, merge mode, default branch, and status.
 
 **Config:** project-level settings live in `config.yaml`; per-repo state for multi-repo projects lives in SQLite `project_repos`, not in a `repos:` block in YAML.
 
-**Repo management after setup:** use `hashd project repo list`, `hashd project repo show <name>`, `hashd project repo add <path> --status <status>`, `hashd project repo set-status <name> <status>`, `hashd project repo edit <name> ...`, `hashd project repo set-path <name> <new-path>`, `hashd project repo remove <name>`, and `hashd project repo prune`.
+**Repo management after setup:** use `hashd project repo list`, `hashd project repo show <name>`, `hashd project repo add <path> --status <status>`, `hashd project repo set-status <name> <status>`, `hashd project repo edit <name> ...`, `hashd project repo set-path <name> <new-path>`, `hashd project repo remove <name>`, and `hashd project repo prune`. Web Settings > Repositories lists the repositories and offers add (active or reference), role changes, Stop using, and edit; permanent delete, prune, and moving a path stay CLI-only.
 
 **How it works:**
 - During planning, stories are automatically routed to the correct repo based on content
@@ -966,7 +1010,7 @@ platform/              # project root (git repo, may be local-only)
 
 ### Build and Test Execution
 
-When you run `hashd project add` or `hashd project interview`, the CLI detects your build system (Makefile, Taskfile, package.json, etc.) and prompts you to confirm or customize the commands:
+When you run `hashd project add` or `hashd project interview`, the CLI detects your build system (Makefile, Taskfile, package.json, etc.) and prompts you to confirm or customize the commands. `hashd project add` also proposes a lint command, run before the tests; the proposal is withheld when the detected build or test command already runs it. Specify it only if lint is not already included in the build or test command. `--lint-cmd` sets it for a scripted single-repo add:
 
 ```
 Detected: Taskfile
@@ -1208,6 +1252,7 @@ Connectors are hashd's plugin system for external integrations. They're auto-dis
 | **Confluence** | Read Cloud page artifacts -- `@confluence:123456` in reference-enabled inputs | `hashd connector confluence status`, `hashd connector confluence check`, `hashd connector confluence configure` | [docs](docs/CONNECTORS.md#confluence) |
 | **Azure** | Read Azure DevOps Services work items -- `@azure:123` and shared reference search | `hashd connector azure status`, `hashd connector azure check`, `hashd connector azure configure` | [docs](docs/CONNECTORS.md#azure-boards) |
 | **ClickUp** | Read ClickUp tasks -- `@clickup:86a4xte6z` and shared browsing of one configured List | `hashd connector clickup status`, `hashd connector clickup check`, `hashd connector clickup configure` | [docs](docs/CONNECTORS.md#clickup) |
+| **Linear** | Read Linear issues -- `@linear:ENG-123` and shared browsing of one configured team | `hashd connector linear status`, `hashd connector linear check`, `hashd connector linear configure` | [docs](docs/CONNECTORS.md#linear) |
 | **Figma** | Import and reference Figma designs -- `@figma:frame` in stories, ACs, chat | `hashd connector figma status`, `hashd connector figma check`, `hashd connector figma configure` | [docs](docs/CONNECTORS.md#figma) |
 
 The GitHub and Jira connectors are reference resolvers: they read issue details

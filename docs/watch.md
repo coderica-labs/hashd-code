@@ -127,7 +127,7 @@ action.
 | `m` · `P` | **merge** · create a PR at `ready_to_merge` |
 | `i` | AI-resolve merge conflicts |
 | `+` `e` `X` | add commit · edit · close |
-| `z` · `u` | **pause** for a human · **unpause** (see [Pause and unpause](#pause-and-unpause)) |
+| `z` | **pause**: the run stops at its next stop point (see [Pause](#pause)) |
 
 > **Approve is `A` (capital).** Lowercase `a` answers a clarification — they are
 > different keys, in both Story and Workstream Detail.
@@ -170,9 +170,9 @@ it.
 | merge | `acquire_lock`, `checkout`, `pre_merge_tests`, `conflict_resolution`, `merge_attempt`, `post_rebase_test`, `push_branch`, `create_pr`, `await_pr_approval`, `pr_merge`, `finalize`, and the whole stages `merge_begin`, `merge_check_pr_open`, `merge_push_for_pr`, `merge_rebase_pr_branch`, `merge_resume`, `merge_push_branch`, `merge_sync_local_main`, `merge_local`, `merge_approved`, `merge_record_external`, `merge_ready_reconcile`, `merge_archive`, `resolve_attempt`, `resolve_recover`, `resolve_rollback`, `pr_create_push`, `pr_create_publish` | the merge workflow's steps, and the whole stages a merge, an AI conflict resolve and a PR creation run on the runner. The rail places a workstream here by its status alone -- `ready_to_merge`, `pr_open` or `pr_approved` waiting, `merging` running -- since a merge step a finished merge left behind must not place a workstream that has moved on. The Gantt draws a bar for every merge step except `await_pr_approval`, which is a wait on the forge, not work, and for every whole stage, from its command's reservation to the consumption of its result, a stretch that encloses the merge steps the stage runs |
 
 The caption under the rail names the recorded substage, how long it has stood
-and the commit in hand, with the story's criteria at its right end
-(`12 criteria · 11 non-goals (1 descoped)`). When they cannot share a row, the
-counts appear below the caption; both wrap as needed. The strip is the dashboard's Tokens figure for this
+and the commit in hand, wrapping as needed. The story's criteria counts show
+under the title in the Status panel (`Criteria: 12 · 11 non-goals (1 descoped) [c]`).
+The strip is the dashboard's Tokens figure for this
 workstream over its life, from `GET /reports/workstream-series?workstream=`,
 beside the story's start and elapsed time and the agent calls. Start and elapsed
 are the story's lifecycle clock from its read (`started_at`, `ended_at`,
@@ -211,27 +211,18 @@ the time of drawing, so they move between reads. A workstream older than
 
 Micro-commits show their status as a glyph: `✓` done, `⟳` in hand, `▪` to come.
 
-### Pause and unpause
+### Pause
 
-`z` pauses the workstream for a human. It asks for a one-line reason (Enter
-sends it, Esc cancels and sends nothing), and the reason is recorded on the
-pause and shown in the status box. The footer offers `z` only while the
-server offers the pause.
+`z` asks the run to stop at its next stop point. It asks for a one-line reason
+(Enter sends it, Esc cancels and sends nothing), and the reason is shown with
+the request in the status box. The footer offers `z` only while the server
+offers the pause.
 
-- Pausing stops runs at the next safe boundary, not immediately: a run in the
-  middle of a stage finishes that step first, and the status box reads
-  `pausing…` until it has stopped.
-- While the pause stands the server refuses the requests that would start,
-  resume, cancel or close the workstream's execution, or rewrite its plan. The
-  footer offers `u`, and once the pause reads ready also replan and reset,
-  which close the held run and end the pause; commands that standing records
-  or run hints printed before the pause stay plain text, not keys.
-
-`u` unpauses. Unpausing continues the runs the pause parked and dispatches
-nothing new; it answers no gate or clarification. When someone else paused the
-workstream (or the server cannot tell whether you did), `u` first asks
-`Paused by <holder> for '<reason>' since <HH:MM>. Unpause it?`, and declining
-sends nothing. Your own pause is unpaused without asking.
+- A run in the middle of a step finishes it first: the status box reads
+  `pausing…` until the run reaches its stop point. There it stops, and the
+  story waits for you; Go starts it again from where it stopped.
+- On a story where nothing runs the answer is "Already paused." and nothing is
+  recorded. A request withholds no key.
 
 ### Rejection draft
 
@@ -283,8 +274,8 @@ common path. For the complete, state-by-state tables, see
 ## Watch UI Keybindings
 
 The `hashd watch` TUI provides context-sensitive keybindings based on workstream status.
-Every screen's footer ends the same way, after a `|`: `esc` (back, where it leaves the
-screen), `q` (back, or quit on the first screen), `/` (command palette) and `?` (help).
+Every screen's footer ends the same way, after a `|`: `/` (command palette), `?` (help)
+and `q` (back, or quit on the first screen).
 A footer too crowded for its line drops the screen's own keys first, never these.
 
 ### Dashboard
@@ -361,8 +352,11 @@ When `merge_mode: pr` is set in config.yaml, `P` (create PR) and `m` (merge PR) 
 
 | Key | Action |
 |-----|--------|
+| `m` | Merge |
 | `i` | AI-resolve conflicts |
 | `R` | Reset workstream |
+
+At `merge_conflicts`, Merge is the retry after the conflict has been fixed by hand.
 
 ### Stage: pr_open / pr_approved
 

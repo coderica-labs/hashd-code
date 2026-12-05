@@ -338,6 +338,46 @@ Every backup states what is not in it:
 
 > repos/ is not in this backup: hashd rebuilds each project's clone from its remote, so work committed only in that clone and never pushed cannot be recovered from this backup.
 
+## Data retention
+
+How long hashd keeps each kind of record, and what removes it. A backup holds
+whatever is present when it is taken, so an older backup keeps records that
+have since expired here. Paths are relative to the ops directory; a project
+directory is `projects/<name>/`. Each row names the code, key or constant it
+was taken from.
+
+| Data | Where it lives | Default lifetime | Setting or constant | What removes it |
+|---|---|---|---|---|
+| Temporal closed workflow histories | `temporal/` (`temporal.db`, `visibility.db`) | 7 days after the workflow closes | `retentionPeriod = 7 * 24 * time.Hour` (`server/internal/temporal/worker.go`) | the Temporal engine at the end of that period; the housekeeping sweep's engine janitor `SweepZombieWorkflows` (`server/internal/api/dispatch_engine.go`) ends left-over workflows of ended stories and deletes finished runs' histories sooner |
+| Alerts | `alerts` table in the system `hashd.db` | 90 days after a row is dismissed or expires; active alerts stay | `timeouts.api.alert_retention: 7776000` (seconds, `server/internal/config/defaults.yaml`) | `sweepAlerts` (`server/internal/api/alerts.go`) each sweep, through `PruneAlerts` (`server/queries/alerts.sql`) |
+| Agent activity streams | `<project dir>/agent-streams/stories/<id>/` and `agent-streams/workstreams/<id>/`, one directory per agent invocation | until the story is archived; then deleted, or with `retain_full_archive: true` kept as `<invocation>.zip` for the life of the project | `agent_streams.retain_full_archive: false` (`server/internal/config/defaults.yaml`) | `agentstreams.Archive` (`server/internal/agentstreams/archive.go`), from the story archive's `retain_streams` effect (`server/internal/api/runners/runner_stage_archive_effects.go`); nothing removes a kept ZIP |
+| Test verdict records | `<project dir>/gate-receipts/records/` (`verdictDir`, `server/internal/mergeflow/verdict_cache.go`) | until the workstream's story ends; records still held as baselines stay until evicted | none | `DeleteEndedStoryVerdicts` (`server/internal/api/housekeeping.go`) at story end |
+| Baseline commit associations of verdict records | `<project dir>/gate-receipts/` index | while baseline retention holds the commit | none | `EvictVerdictBaselines` (`server/internal/mergeflow/verdict_cache.go`), each sweep |
+| Retained test-execution console logs | on the server, `retained-logs/` in the run directory (`server/internal/runflow/testexecution.go`); on a runner, `retained-logs/` in its state directory (`runnerlayout.RunnerStateDir`) | until the story closes | none | `pruneStoryExecutionLogs` (`server/internal/api/execution_log_cleanup.go`), on the story's close path and in the sweep's execution-log leg; a runner's copy goes when the runner acknowledges the deletion |
+| Story evidence bodies | `<project dir>/story-evidence/<digest>` (`evidencefile.Directory`, `server/internal/evidencefile/file.go`) | until the story closes and no other story's citation (`story_evidence_uses`) holds them | none | `RetireClosedStoryEvidence` (`server/internal/db/evidence_migration.go`) at story close marks the story's references retired (`RetireStoryEvidence`, `server/queries/story_evidence.sql`); `CollectEvidence` (`server/internal/db/evidence.go`) then removes each file no retained reference names, each sweep |
+| Story evidence references | `story_evidence` rows in the project's `hashd.db` (digest, byte offset and item count) | for the life of the project; retirement sets `retained=0` and keeps the row | none | nothing at story close; a row goes when the record it points at is deleted (`transcript_evidence_deleted`, `event_evidence_deleted` in `server/contracts/schema.sql`), so `transcript_data` rows go through transcript expiry |
+| Upgrade backup archives | `backups/` | the newest 2 retention-eligible archives; protected and manual archives are never removed | `upgrade.backup.keep` (`config.UpgradeBackupKeepKey`, default 2) | restart's retention: see [Upgrade backup retention](#upgrade-backup-retention) |
+| Story run directories (run-output files) | `runs/<project>/<run_id>/` | until the story closes; blobs of shortened transcript rows stay, as in the next row | none | `PruneStoryRunDirs` (`server/internal/api/run_dir_prune.go`) on the story's close path or in the sweep's run-dir leg, recording `run_logs_retired` (docs/ARCHITECTURE.md "Logging And Transcripts") |
+| Story transcripts | `transcripts` rows in the project's `hashd.db`; their blobs in the run directory or `<project dir>/transcripts/<uuid>.txt` | for the life of the project (`0` = forever); with N > 0, until N days after the story's recorded end (`stories.ended_at_ns`) | `retention.archived_transcript_days: 0` (`config.ArchivedTranscriptDaysKey`, `server/internal/config/defaults.yaml`), system or project scope | the sweep's transcript expiry leg, `expireArchivedTranscripts` (`server/internal/api/transcript_expiry.go`), for ended stories whose workstreams have no workflow in flight. It keeps rows lineage links (`intent_capture_links`) and rows another story cites while the citation stands. A story with no recorded end never expires. The deleted rows' evidence files go through the `transcript_evidence_deleted` trigger and `CollectEvidence`. An expired story's transcript reads return the rows that remain |
+| Story-less transcripts and shared planning stage logs | `transcripts` rows with no story (project chat, discovery); `<project dir>/runs/<family>/` | for the life of the project | none | nothing: they cannot be attributed to a story, so transcript expiry does not reach them |
+| Cost records | `agent_calls` and `agent_call_costs*` tables in the project's `hashd.db` (`server/contracts/schema.sql`) | for the life of the project | none | nothing; they do not reference `transcripts`, so transcript expiry does not change cost |
+| Kept agent sessions on runners: claude | `projects` in each owner's agent home under the runner's `agent-homes/` (`runnerlayout.AgentHomesRoot`) | kept after the run; hashd does not prune them | `run_home.keep: [projects]` (claude, `server/internal/config/defaults.yaml`) | nothing in hashd |
+| Kept agent sessions on runners: codex | `sessions` in the owner's agent home | as above | `run_home.keep: [sessions]` (codex) | nothing in hashd |
+| Kept agent sessions on runners: kimi | `sessions` in the owner's agent home | as above | `run_home.keep: [sessions]` (kimi) | nothing in hashd |
+| Kept agent sessions on runners: copilot | `session-state` in the owner's agent home | as above | `run_home.keep: [session-state]` (copilot) | nothing in hashd |
+| Kept agent sessions on runners: qwen | `projects/*/chats` in the owner's agent home | as above | `run_home.keep: [projects/*/chats]` (qwen) | nothing in hashd |
+| Kept agent sessions on runners: opencode | `sessions.db` (with its `-wal` and `-shm`) in the owner's agent home | as above | `run_home.keep: [sessions.db, sessions.db-wal, sessions.db-shm]` (opencode) | nothing in hashd |
+
+Setting `retention.archived_transcript_days` to a positive value permanently
+deletes those transcripts and their files, which weakens later Lineage
+reports (`hashd lineage story`); story, workstream, commit, event, cost and
+lineage records stay. For example:
+
+```bash
+hashd config set retention.archived_transcript_days 365
+hashd config reset retention.archived_transcript_days  # keep them forever again
+```
+
 ## The store key
 
 The store key encrypts the secrets in hashd's stores. `HASHD_SECRET_KEY`,

@@ -3,7 +3,7 @@
 This is a single narrative that takes one feature from a requirement all the way
 to a merged, audited commit. It introduces each concept the first time it appears.
 If you want the *why* behind the steps, read [how-hashd-works.md](how-hashd-works.md)
-first; for installation and setup, see [../QUICKSTART.md](../QUICKSTART.md); for
+first; for installation and setup, see [INSTALL.md](INSTALL.md); for
 command examples, see [Command Reference](#command-reference); for authoritative
 states and guards, see [WF.md](../WF.md).
 
@@ -152,7 +152,7 @@ implement  ->  test  ->  review  ->  human gate  ->  commit
 Watch it run:
 
 ```bash
-hashd watch STORY-0001    # live TUI, or:
+hashd watch               # live TUI; open the story from the dashboard, or:
 hashd show <workstream>   # status snapshot
 ```
 
@@ -282,7 +282,7 @@ commit.
 | `hashd pr feedback [id]` | View PR/MR review comments |
 | `hashd review findings ID [--include-forge]` | Export editable findings without dispatching; accepts a workstream or linked story ID |
 | `hashd merge [id] [--confirm\|-y] [--pr] [--no-push] [--fix] [--ai-resolve]` | Merge to main and archive (`--confirm`/`-y` required in supervised/gatekeeper mode, `--pr` forces PR workflow) |
-| `hashd close [story] [-y] [--keep-branch] [--no-changes \| --ref <ref>] [-r ".."]` | Close a story and its linked workstream, one of three ways. Plain, with an optional `-r ".."`: abandon; the requirement returns to REQS as open work, and the reason is recorded as the story's closure. `--no-changes -r ".."`: no changes needed; the requirement is met and its REQS sections are burned. `--ref <ref> -r ".."`: closed by person, for work done outside hashd; the server first verifies the ref (`#<number>` or URL of a merged or closed PR, a commit SHA on the target branch, or an implemented story), the story ends `closed_by_person`, the requirement is met and burned, and the branch is kept |
+| `hashd close [story] [-y] [--keep-branch] [--no-changes \| --ref <ref>] [-r ".."]` | Close a story and its linked workstream, one of three ways. Plain, with an optional `-r ".."`: abandon; the requirement returns to REQS as open work, and the reason is recorded as the story's closure. `--no-changes -r ".."`: no changes needed; the requirement is met and its REQS sections are burned. `--ref <ref> -r ".."`: closed by person, for work done outside hashd; the server first verifies the ref (`#<number>` or URL of a merged or closed PR, a commit SHA on the target branch, or a story whose work landed: implemented, or itself `closed_by_person`), the story ends `closed_by_person`, the requirement is met and burned, and the branch is kept |
 | `hashd skip [id] [commit] [-m ".."] [--discard]` | Mark commit as done without changes; skipping the next commit over its uncommitted work needs `--discard`, which saves that work (index and working files, separately) under `runs/<project>/skipped/` and discards it |
 | `hashd reset [id]` | Keep the plan, reset the worktree to baseline, redo the implementation |
 | `hashd replan [id] [-f ".."] [--from-commit <COMMIT-ID>]` | Return the story to planning (a full replan resets the worktree to the base branch's current head and clears the plan; `-f`: the planner's instruction for the criteria; `--from-commit`: replan from a micro-commit, keeping the commits before it and discarding it and every later one, with the kept/discarded lists shown and confirmed first) |
@@ -292,7 +292,7 @@ commit.
 | Command | Description |
 |---------|-------------|
 | `hashd use [id] [--clear]` | Set/show/clear current workstream |
-| `hashd watch [id]` | Interactive TUI - monitor execution progress |
+| `hashd watch` | Interactive TUI - monitor execution progress |
 | `hashd review [id]` | Show the current review (pending micro-commit/FIX, or the current final verdict) |
 | `hashd diff [id] [--scope story\|current] [--commit SHA\|micro-commit id] [--staged] [--uncommitted] [--stat] [--file path]` | Show workstream diff; the whole story when no range is named |
 | `hashd log [id] [--since ISO] [-n limit] [-r]` | Show workstream timeline |
@@ -321,15 +321,15 @@ commit.
 | `hashd directives edit` | Edit global in $EDITOR |
 | `hashd directives edit project` | Edit project in $EDITOR |
 | `hashd directives edit workstream <ws>` | Edit workstream's in $EDITOR |
-| `hashd directives ai-edit [-m "..." -y]` | AI-assisted edit of global: dispatches the pm_edit agent server-side, shows the proposal as a diff, saves only on confirmation; on a terminal the instruction is prompted for and the save confirmed, without one `-m/--message` and `-y/--yes` are required |
-| `hashd directives ai-edit project [-m "..." -y]` | AI-assisted edit of project (same flags and flow) |
-| `hashd directives ai-edit workstream <ws> [-m "..." -y]` | AI-assisted edit of workstream's (same flags and flow) |
+| `hashd directives ai-edit [-m "..." -y]` | AI-assisted edit of global: dispatches the pm_edit agent on a runner the requester may use, shows the proposal as a diff, saves only on confirmation; on a terminal the instruction is prompted for and the save confirmed, without one `-m/--message` and `-y/--yes` are required |
+| `hashd directives ai-edit project [-m "..." -y]` | AI-assisted edit of project (same flags and flow, on a runner) |
+| `hashd directives ai-edit workstream <ws> [-m "..." -y]` | AI-assisted edit of workstream's (same flags and flow, on the story's assigned runner as its owner; fails naming the runner if the runner is lost or the story moves mid-draft -- ask again) |
 
 ### Project Commands
 
 | Command | Description |
 |---------|-------------|
-| `hashd project add <path> [--no-interview] [--primary name] [--active name ...\|--all-active] [--repo-skip-test name] [--repo-skip-build name] [--repo-test-cmd name=cmd] [--repo-build-cmd name=cmd] [--repo-merge-gate-test-cmd name=cmd] [--repo-config name=file.yaml] [--commit-root-dirs]` | Register a new project |
+| `hashd project add <path> [--no-interview] [--primary name] [--active name ...\|--all-active] [--repo-skip-test name] [--repo-skip-build name] [--repo-test-cmd name=cmd] [--repo-build-cmd name=cmd] [--repo-merge-gate-test-cmd name=cmd] [--repo-lint-cmd name=cmd] [--lint-cmd cmd] [--repo-config name=file.yaml] [--commit-root-dirs]` | Register a new project |
 | `hashd project list` | List registered projects |
 | `hashd project use [name] [--clear]` | Set, show, or clear the current project |
 | `hashd project show [name]` | Show project configuration (defaults to the current project) |

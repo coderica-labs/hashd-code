@@ -21,7 +21,11 @@ To bring a frame in, reference it as `@figma:<frame>` in a story or acceptance
 criterion: planning and preview fetch a frame that is not cached yet. That fetch
 fills only the request's own cache. Nothing fills or refreshes the shared
 project cache (`.cache/figma`) yet, which implementation-stage `@figma:` reads,
-the `figma_fetch` tool and cached listings use.
+the `figma_fetch` tool and cached listings use. Given a frame's figma.com
+design or file address in the project's file instead of a slug, `figma_fetch`
+reads the frame from Figma and returns its name, dimensions, address and text
+summary inline, without its source JSON. Another file's address, or one
+without `node-id`, is refused.
 
 ## Local Storage
 

@@ -267,6 +267,8 @@ easily be put into.
 
 No live Jira is contacted and no credentials are used.
 
+Live suite: set `HASHD_LIVE_JIRA=1` and the settings listed at the top of `tests/live/test_live_jira.py`, then run `uv run --project packages/hashd-connector-jira --group dev pytest packages/hashd-connector-jira/tests/live -v`.
+
 The outbound notes below are also driven through the **connector host**'s
 `sync_apply` against the same fake, so the connector's own `SYNC_BACKEND`,
 `MODIFIES_EXTERNAL` and `REMOTE_SCOPE` declarations are what is exercised.

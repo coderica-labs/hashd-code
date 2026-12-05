@@ -74,7 +74,7 @@ Tool knowledge lives only in build adapters:
 
   `scripts/test-report.py` creates a fresh execution directory (under `HASHD_TEST_REPORT_ROOT`, or `test-results/` under the CI cache root), announced as `Test results directory:` / `Test results manifest:`. `execution.json` records schema version, configured entrypoint, working directory, commit and start time. Each attempted invocation owns a `run-*/result.json` with its actual argv, working directory, timestamps, exit code and completion flag. Go reports retain all lifecycle events in `events.jsonl`, plus failure output; pytest writes native JUnit XML without captured passing console logs; shell reports name only scripts actually invoked, in order, stopping at the first failure. Repeated tests and subtests remain separate occurrences. The final `manifest.json` lists those reports and the overall gate exit code; its `complete` flag certifies report completion, independently of pass/fail. Missing manifests, running invocations and unfinished streams are incomplete evidence. An empty report list certifies that no tests ran (for example an empty fast selection or generation failing before any tests execute); the gate exit code still records a failed prerequisite. Report production errors fail the gate. Reports live outside supervisor scratch, contain no duplicate whole-console payload, and remain available for the runner to consume before side-effect cleanup. No configured command string changes are needed.
 - **Provenance.** Every failure fact records the adapter, reader and file it came from.
-- **Execution evidence.** One run record carries the command, commit, suite, process outcome, structured failing tests, bounded console tail and the runner-owned complete-log reference. Merge-gate evidence pairs branch and base run records. Failing tests come from adapter reports or the verified small-model reader (`named_by_model`); a broken expected report refuses comparison. The run record also keeps every case its reports name, passing, failing, errored or skipped (`tests`), each named as the same adapter names a failure, so a later baseline can tell which tests ran without the complete log. Counts come from adapter report facts or, for uncovered runs, the model reader's existing run object; they are informational only, never a prerequisite for acknowledgement, go-anyway or reuse. Core does not parse tool-specific summary text. Missing complete logs are reported with a reason; the bounded view is never presented as complete. Terminal-story cleanup uses the shared FSM predicate and reaches every recorded log owner, reporting unreachable runners. The owner also removes the build and test stage logs of the run that copied the console, from the run directory it noted beside the retained log when the command ran. The process outcome records the signal that ended a process (`signal`, for example `SIGKILL`) beside its exit -1; an outcome recorded before signals were kept, exit -1 with no signal, reads as ended by an unnamed signal and is never rewritten. Every build/test stage log (`test.log`, `build.log`, `pre-commit.log`) carries an `=== ENDED ===` block holding the ending statement, `ExecutionProcessOutcome.Ending`, rendered from the execution's recorded process outcome and never from the stage's local result. The stored test output record carries the same ending statement on each execution reference it names (`executions[].ending`). Agent-facing test evidence -- the test stage's output, implementer retry feedback and failure explanation, the stage log and prompts of the test and build judges, merge-gate judge and recovery evidence, and the reviewer's inputs -- points agents at the inline evidence, the stored output's `GET` read (`transcriptstore.OutputReference`) and, beside each execution whose console a runner kept, hashd's read of that complete console (`GET /test-executions/{id}/log`, `transcriptstore.ExecutionConsoleOffer`), forwarded from the owning runner under the run token's existing scope. It never offers a runner's retained console as a file to read; that console's runner and path stay in the failure's operator-facing `help` and in the execution records. A file a prompt does name as readable is granted to the agent at launch, and one that cannot be granted fails the launch with a Diagnostic.
+- **Execution evidence.** One run record carries the command, commit, suite, process outcome, structured failing tests, bounded console tail and the runner-owned complete-log reference. Merge-gate evidence pairs branch and base run records. Failing tests come from adapter reports or the verified small-model reader (`named_by_model`); a broken expected report refuses comparison. The run record also keeps every case its reports name, passing, failing, errored or skipped (`tests`), each named as the same adapter names a failure, so a later baseline can tell which tests ran without the complete log. Counts come from adapter report facts or, for uncovered runs, the model reader's existing run object; they are informational only, never a prerequisite for acknowledgement, go-anyway or reuse. The merge-gate base comparison reads the adapter-recorded test count: a recorded zero makes it unproven, and an absent count is reported as such, never inferred from console text. Core does not parse tool-specific summary text. Missing complete logs are reported with a reason; the bounded view is never presented as complete. Terminal-story cleanup uses the shared FSM predicate and reaches every recorded log owner, reporting unreachable runners. The owner also removes the build and test stage logs of the run that copied the console, from the run directory it noted beside the retained log when the command ran. The process outcome records the signal that ended a process (`signal`, for example `SIGKILL`) beside its exit -1; an outcome recorded before signals were kept, exit -1 with no signal, reads as ended by an unnamed signal and is never rewritten. Every build/test stage log (`test.log`, `build.log`, `pre-commit.log`) carries an `=== ENDED ===` block holding the ending statement, `ExecutionProcessOutcome.Ending`, rendered from the execution's recorded process outcome and never from the stage's local result. The stored test output record carries the same ending statement on each execution reference it names (`executions[].ending`). Agent-facing test evidence -- the test stage's output, implementer retry feedback and failure explanation, the stage log and prompts of the test and build judges, merge-gate judge and recovery evidence, and the reviewer's inputs -- points agents at the inline evidence, the stored output's `GET` read (`transcriptstore.OutputReference`) and, beside each execution whose console a runner kept, hashd's read of that complete console (`GET /test-executions/{id}/log`, `transcriptstore.ExecutionConsoleOffer`), forwarded from the owning runner under the run token's existing scope. It never offers a runner's retained console as a file to read; that console's runner and path stay in the failure's operator-facing `help` and in the execution records. A file a prompt does name as readable is granted to the agent at launch, and one that cannot be granted fails the launch with a Diagnostic.
   The project database retains execution outcomes, failure identities, test counts and
   provenance. Active test inventories, console captures and baseline bodies live beside
   it in `story-evidence/<sha256>`. Detail reads verify the digest. Story closure retires
@@ -82,17 +82,20 @@ Tool knowledge lives only in build adapters:
   applies the same terminal-state rule to historical rows and compacts the database.
 - **Extensions.** Where a tool's output is poor, hashd defines a documented, versioned results format that any build can write. It is reserved until designed, and a value for it is refused until then.
 
-Known exceptions in core, to be moved behind adapters and never extended: the ecosystem detection (`server/internal/config/detect.go`).
+`hashd project add` proposes a repository's test, build and lint commands from the published `github.com/coderica-labs/ci_detect` package. The lint proposal is withheld when ci_detect's report shows the proposed build or test command already runs it. Specify it only if lint is not already included in the build or test command.
+
+Operator-authorized exception, not a precedent and not to be extended: `server/internal/childenv` sets `UseSharedCompilation=false`, `MSBUILDDISABLENODEREUSE=1` and `DOTNET_CLI_USE_MSBUILD_SERVER=0` for every child that starts inside an active stage fence, project commands included (#3829), against the rules that core adds no tool-specific defaults and no environment variables to project commands. Shared .NET compiler and MSBuild servers started in one workstream's fence are otherwise reused by another workstream's build, cannot read its worktree, and fail it with CS1504. The project environment is the off switch: an entry of the same name replaces the default.
 
 The failing-test reader (the `failing_tests` agent stage, STORY-0456) is not an adapter. Failure naming uses adapter reports first, then the failing-test reader: when no adapter names a failure, the reader's exact `(file, test)` pairs become ordinary `testparser.FailureInfo` entries before identities, failure signatures, retry feedback, adjudication, clarification wording, baseline recording/exclusion and merge-gate go-anyway are computed. Both reader calls use the same prompt and answer shape. Names and files are used exactly as returned: no snapping, fuzzy matching, separator normalization or marker trimming; a missing file stays empty. Merge-gate comparison and acceptance keys use the exact pair, and an empty file matches only an empty file. Their source remains labelled "named by model". hashd then checks whether each test name occurs verbatim in the output and whether the reported failed count agrees with the number of named tests. Any mismatch only adds `named by model; not mechanically verified: <why>` to the stage log and existing failure, execution-evidence, baseline-capture and acceptance records; verification never drops a name or withholds its ordinary use. The run's summary lines, failed count and total count are retained in the existing evidence and verdict records as FYI, without display changes. Genuine execution, evidence-delivery and adapter errors retain the same rules for all naming sources. The reader also names the failure's kind -- tests, build or environment -- directly, without a separate evidence line; a failed build asks it for the kind too. An environment failure stops for a person instead of taking a code-fix round, and the kind is labelled "named by model". A re-run reads its own new output: a failing verdict is never reused.
 
 Design: https://github.com/codr1/hashd/issues/2273.
 
-### Build adapters (version 5)
+### Build adapters (version 9)
 
-The package is `server/internal/buildadapter`, at `InterfaceVersion` 5. A run hands each adapter the worktree, the command's start time, the command's kept stdout and stderr, and the command as configured, to read and never to change.
+The package is `server/internal/buildadapter`, at `InterfaceVersion` 9. A run hands each adapter the worktree, the command's start time, the command's kept stdout and stderr, and the command as configured, to read and never to change. Version 9 adds the repo's `build.junit_reports` globs to that input (`Run.JUnitReports`), which `buildadapter.Read` reads after the adapters.
 
-- **Choosing adapters.** A single-repo project sets `build.adapters` in `config.yaml`, as a list: `[auto]`, `[none]`, or adapter names. In a multi-repo project each repo row carries its own: `hashd project repo edit <repo> --adapters auto|none|maven,jest`, and `--adapters=` sets auto. An unknown or repeated name, or `auto`/`none` beside another, is refused when written, and refused again when a run resolves the repo. `build.results_format` is the reserved extension (schema version 1): any value is refused.
+- **Choosing adapters.** A single-repo project sets `build.adapters` in `config.yaml`, as a list: `[auto]`, `[none]`, or adapter names. In a multi-repo project each repo row carries its own: `hashd project repo edit <repo> --adapters auto|none|maven,jest`, and `--adapters=` sets auto. The `build.junit_reports` override below is set the same way: `build.junit_reports` in `config.yaml` for a single-repo project, and per repo row (`build_junit_reports`) with `hashd project repo edit <repo> --junit-reports <glob>,...`, where `--junit-reports=` clears it. An unknown or repeated name, or `auto`/`none` beside another, is refused when written, and refused again when a run resolves the repo. `build.results_format` is the reserved extension (schema version 1): any value is refused.
+- **The `build.junit_reports` override.** The last resort for a report path set in the tool's own config (karma.conf.js `junitReporter.outputDir`/`outputFile`, Cypress `reporterOptions.mochaFile`, Vitest `test.outputFile.junit`, Playwright's junit reporter `outputFile` in `playwright.config`), where no adapter can find it: worktree-relative globs of JUnit XML reports, set in `config.yaml` for a single-repo project and on each repo row of a multi-repo project. They are refused when written and again when a run resolves the repo if a glob is empty, absolute, leaves the worktree, names `.git`, uses pathspec magic or is not a valid glob; a multi-repo project's project-level value is refused, since the setting is per repo. The globs are read through the shared JUnit reader after every test command's adapters, under `auto` and a list, whether or not any adapter is detected or listed, and never under `[none]` (the stage logs that it is not read). They are not read for a build, lint or pre-commit hook command, which writes no test report. A failure read through them carries `build.junit_reports` where an adapter's name goes. A report an adapter reads (including pytest's named `--junitxml` while pytest is read) is left to that adapter, so its cases and count are taken once. Globs that match no report this run make the facts incomplete.
 - **Detection (auto).** The run's first stage with nothing carried for the repo (normally provisioning's baseline; a resumed run, a merge-gate retry or a run after a park detects at its first stage) switches on every adapter whose marker file the worktree holds, and adds their default side-effect paths. The result travels with the run, as a field on the existing stage and cycle inputs and results (`buildadapter.Carried`, per repo, across continue-as-new), and every stage gets its adapters through `runflow.StageAdapters`. An adapter whose output signature appears in a command's stdout or stderr is read for that command too and carried from then on; its default paths apply from the next command. Nothing is stored between runs: no table, column or cache file.
 - **What the run records.** Each stage that resolves under auto logs `Build adapters: <name> (<marker file> | output: "<signature>"), ...`; a signature hit is also noted in the command's parsed summary, and every failure keeps its adapter as before.
 - **What core does with the facts.** Core asks the adapters after each baseline, test-stage, merge-gate, post-rebase fast check and committed-breakage probe run, before the side-effect policy runs, so a report the policy would clean is read first. The merge gate names its failing tests from them in the execution that read them; they are not recorded.
@@ -113,9 +116,47 @@ The package is `server/internal/buildadapter`, at `InterfaceVersion` 5. A run ha
 
 **jest.**
 - Reads Jest's own JSON results, `**/jest-results.json`, when the test run writes them. A test's name is `<file> > <describe> > ... > <test>`, its file worktree-relative, and a suite that failed to run is a build failure. A file reported from outside the worktree (Jest in a container that mounts it elsewhere) is named by its longest trailing part that is a file in the worktree; one that ends in none makes the facts incomplete. jest-junit's `file` is placed the same way.
-- When no results file exists, reads jest-junit's JUnit XML (`**/junit*.xml`) through the shared reader. Vitest's JUnit reporter is read the same way.
+- When no results file exists, reads jest-junit's JUnit XML (`**/junit*.xml`) through the shared reader. Vitest: see **vitest.**
 - No default side-effect paths.
 - Detected by a `package.json` that depends on `jest`, or by Jest's `Test Suites: ` summary line in a command's output.
+
+**karma.**
+- Reads karma-junit-reporter's JUnit XML under its own default file names (`**/TESTS-*.xml`) through the shared reader. `**/junit*.xml` stays with jest, so no report is read by two adapters. A karma.conf whose reporter names `junit.xml` needs `build.junit_reports`.
+- A test's name is the shared JUnit naming (`<class>#<name>`), with the browser karma-junit-reporter puts in the classname kept, so one test in two browsers stays two. A failure keeps every failed expectation's whole message and trace, in order (karma-junit-reporter writes one `<failure>` for each).
+- Covers a `karma` command and Angular's `ng test`; `ng build` and `ng e2e` are not claimed.
+- No default side-effect paths.
+- Detected by a root or nested `karma.conf.js`, `.cjs`, `.mjs` or `.ts`, by an `angular.json` with a project whose `architect.test.builder` is a Karma builder (`...:karma`), or by Karma's `[karma-server]: Karma v` start line in a command's output.
+
+**cypress.**
+- Reads mocha-junit-reporter's JUnit XML through the shared reader: its default report (`**/test-results.xml`), and the `mochaFile` the test command's reporter options name (`--reporter-options`, `--reporter-options=` or `-o`, the last one named), relative to the worktree, with `[hash]` read as a wildcard. A file both match is read once.
+- A named report this run did not write, or one outside the worktree, makes the facts incomplete; the default report is still read.
+- Per-spec `[hash]` reports left by earlier runs read as stale until the repo declares their directory in `build_side_effects.clean` (`hashd project repo edit <repo> --clean-path <dir>/**`).
+- A test's name is the shared JUnit naming.
+- Covers a `cypress` command, and a command that names a `mochaFile`.
+- No default side-effect paths.
+- Detected by a root or nested `cypress.config.js`, `.cjs`, `.mjs` or `.ts`, or `cypress.json`, or by `cypress run`'s `(Run Starting)` header in a command's output.
+
+**vitest.**
+- Reads Vitest's JSON report (Jest-compatible, read by the shared Jest JSON reader) or its JUnit report through the shared reader, at the path the test command's `--outputFile`, `--outputFile.json` or `--outputFile.junit` names (each also as `--opt=value`, the last one named), relative to the command's `--root` (or `-r`) where it names one, else to the worktree. While vitest is read, a report the command names this way is Vitest's alone, whether Vitest runs directly or through a package script: no other adapter (jest's `**/junit*.xml`) reads it. Jest's `--json` takes a bare `--outputFile` too, so a bare one is Vitest's where the command shows Vitest runs (its first word naming `vitest` or `jest` is `vitest`, or it sets Vitest's `--reporter`), even at `jest-results.json`; it is left to the jest adapter where the command shows Jest runs (that first word is `jest`, or it sets Jest's `--json`) or its output carries Jest's `Test Suites: ` line. A command showing neither, such as a package script whose script or Vitest config selects the reporter, has every bare one Vitest's, except a `jest-results.json` while jest is read too, which is left to the jest adapter. A bare `--outputFile` report is read in whichever format it holds. Vitest writes no report under a default name.
+- A test's name is `<file> > <describe> > ... > <test>`, its file worktree-relative, in either format; in the JUnit report the file is its suite's name (whatever `classnameTemplate` makes the classname), which Vitest writes relative to its root: the command's `--root`, else the worktree. A JUnit file that is not in the worktree (a root set only in the Vitest config file) is not named, and makes the facts incomplete.
+- A command that names both a JSON and a JUnit report has the JSON report read, and the JUnit report only when no JSON report was read, so one run's tests are counted once.
+- A path outside the worktree is refused, and makes the facts incomplete. A named report this run did not write adds nothing: the failing-test reader names the failures, as for a run with no report.
+- A JUnit path set only in the Vitest config file needs `build.junit_reports`; a JSON path set only there is not read.
+- Covers a `vitest` command, and a command that names an `--outputFile` report.
+- No default side-effect paths.
+- Detected by a `package.json` that depends on `vitest`.
+
+**playwright.**
+- Reads Playwright's JSON report (https://playwright.dev/docs/test-reporters, "JSON reporter") from two places. One is the file the test command names through Playwright's `PLAYWRIGHT_JSON_OUTPUT_FILE`, `PLAYWRIGHT_JSON_OUTPUT_NAME` and `PLAYWRIGHT_JSON_OUTPUT_DIR` variables, given as `NAME=value` arguments (`env PLAYWRIGHT_JSON_OUTPUT_NAME=results.json npx playwright test`), the last one given for each winning and an empty one unset. It is resolved as Playwright resolves it: `FILE` overrides the other two; `NAME` is relative to `DIR`; `FILE` and `DIR` are relative to the directory the command runs in, the worktree; and `DIR` alone names no file. The page gives `NAME`'s default directory as "cwd or config directory"; Playwright uses its config's directory, so a `NAME` without a `DIR` is relative to the directory of the `--config` (or `-c`) the playwright command names, else to the worktree. A config's own reporter `outputFile` overrides `NAME` and `DIR`, so such a run writes no named file. The other is the report Playwright prints as the command's whole stdout when no file is named (`npx playwright test --reporter=json`); stdout with any other output mixed in is no report. Playwright writes no report under a default name, so there is no default path.
+- A failing test is one whose Playwright outcome is `unexpected`; `expected` (an expected `test.fail()` included), `flaky` (passed on retry) and `skipped` are not, and any other outcome makes the facts incomplete. A test's name is `<file> > <describe> > ... > <test> [<project>]`, its file the report's (relative to its `config.rootDir`) made worktree-relative as jest's is, with ` [<project>]` where it ran in a named project, so one test in two projects stays two. Its message is every error the report records for it, across retries, in order, each kept whole: its message and stack, or, for a thrown value that is not an Error, that value.
+- An error Playwright reports outside any test (a spec file that failed to load) is a build failure with its whole message and stack (or its thrown value where it has neither), named by its file where it has one.
+- Reads Playwright's JUnit report ("JUnit reporter") through the shared reader, from the same two places: the file the `PLAYWRIGHT_JUNIT_OUTPUT_FILE`, `PLAYWRIGHT_JUNIT_OUTPUT_NAME` and `PLAYWRIGHT_JUNIT_OUTPUT_DIR` variables name, resolved as the JSON ones are, or the command's whole stdout (`npx playwright test --reporter=junit`), which must be the one `<testsuites>` element and nothing else. A command that writes both has the JSON report read, and the JUnit report only when no JSON report was read, so one run's tests are counted once; a JUnit report beside a read JSON one is not read, so it is neither stale nor unreadable. A JUnit case is named as in the JSON report: its file is its suite's name, its titles are its name split at Playwright's ` › `, and its project is its suite's `hostname`. The `[<project>] ` prefix `includeProjectInTestName` puts on a case's name is dropped where the command sets `PLAYWRIGHT_JUNIT_INCLUDE_PROJECT_IN_TEST_NAME` true; set only in `playwright.config` it is not seen, and stays in the name, which keeps the cases distinct but unlike the JSON report's names. Flaky and skipped cases are not failures: Playwright writes no `<failure>` or `<error>` for a flaky case. The JUnit report names files relative to Playwright's `rootDir` without stating it, so a file that is not in the worktree (a `testDir` below it) is not named, and makes the facts incomplete. The JUnit report holds no error outside any test.
+- While playwright is read, a report the command names through these variables is Playwright's alone: no other adapter (jest's `**/junit*.xml`, cypress's `**/test-results.xml`, karma's globs) and not `build.junit_reports` reads it.
+- A named path outside the worktree is refused, and makes the facts incomplete. A named report this run did not write adds nothing: the failing-test reader names the failures, as for a run with no report.
+- A JUnit report whose path is set only in `playwright.config` needs `build.junit_reports`; a JSON report whose path is set only there is not read.
+- Covers a `playwright` command, and a command that names a `PLAYWRIGHT_JSON_OUTPUT_*` or `PLAYWRIGHT_JUNIT_OUTPUT_*` variable.
+- No default side-effect paths.
+- Detected by a `package.json` that depends on `@playwright/test`, or by a root or nested `playwright.config.ts`, `.js`, `.mjs`, `.cjs`, `.mts` or `.cts`.
 
 **go.**
 - Reads `go test`'s own output, which hashd already keeps: `go test -json` events as printed, or console output that the toolchain's `go tool test2json` turns into events. The test command needs no change.
@@ -164,25 +205,29 @@ What neither the protocol nor the declaration can express lives in that harness'
 | `OutputRetainer` | the part of stdout a transcript, result and failure message keep, when a format carries activity frames kept apart | all of it |
 | `FinalResultReader` | the resolved final result is the whole answer, even when empty | other text may stand in |
 | `ACPInstructionReader` | the runtime takes instructions in the session's system prompt (`acp.instructions_path`) | yes when the path is declared |
+| `ACPToolNameReader` | the runtime's own name for a supplied MCP server's tool, when it rewrites the declared `acp.mcp_tool_name` rendering (Qwen Code's provider-safe normalization) | the declared rendering as written |
 | `ACPTurnWatcher` | a turn failed upstream although the protocol reply was ordinary, with the provider's status, message and reset time | no evidence beyond the reply |
+| `ACPUsageReader` | the turn's `session/prompt` usage normalized into priceable parts with the provider and model it bills under, and deferred `usage_update` wake-up evidence incorporated into the attempt's accounting (`ACPWakeUpUsage`) | unpriced raw totals (`acp_usage_semantics_unqualified`); missing or unqualified wake-up usage records `acp_wakeup_turn_usage_not_captured`, downgrading complete accounting to partial while leaving unavailable accounting unavailable |
 | `EndpointReader` | whether the launch's environment sends model calls somewhere other than the native provider, and the billing provider and region when that endpoint states them (Claude on Bedrock) | native endpoint: the reported provider prices the call |
 | `RuntimeConfigComposer` | the runtime configuration composed over the one the launch inherits: hashd's MCP servers, and the launch's delivered input directories opened to the harness's own permission layer, as variables and, where the harness reads it only from files, files in a directory of the launch's own | MCP servers through core's injection for the harness; nothing for delivered inputs |
 
 An adapter contributes facts only. Core decides every verdict, retry and transition from them with its own rules: an ACP turn failure, for example, is classified by the same status rules as any other harness's structured error: a spent quota allows at most one immediate retry, and a rate limit or outage is a failed attempt the retry ladder retries after the provider's recorded delay. An adapter reads only the harness's own structured evidence, never agent text, so a time or status the agent merely quotes cannot decide anything.
 
-A stage's selected input files (`RunStageOptions.ReadFiles`) reach its agent as copies, each in a directory of its own under `<TranscriptRoot>/inputs/`, which the prompt names in place of the original (`server/internal/agents/delivery.go`). The stage fence opens those directories read-only and nothing beside them (`opsfence.Fence.ReadDelivered`), and a harness's own permission layer is given the same directories through `RuntimeConfigComposer`, together with the directory holding the project environment's as-file entries and the browser session's capture directory, which the fence also opens read-only, with or without MCP servers, fenced or not, on every attempt and resume: both layers open one selection. Files the adapter returns are written through an `os.Root` into a directory of the launch's own beside the other harnesses' MCP config files and removed with them; the adapter writes no permission rule, so every rule the harness's config sets still holds, a configured denial included. The copies are read-only files: with the fence off that prevents only tool and plain shell writes, and the fence is what prevents `chmod` and deletion. Delivered files outside the checkout are readable in Claude, Codex and OpenCode; only OpenCode's adapter needs to compose this. Copilot and Qwen do not yet receive read access to them: their own permission layers refuse paths outside the checkout, and neither has a read-directory flag hashd has verified against an installed binary. A launch whose root holds its conversation's deliveries alone (chat, one root per conversation) passes `RunStageOptions.KeepDelivered`, so the copies its earlier prompts named stay granted, as delivered, on a turn that names none of them again, resumed or the fresh send a failed resume falls back to. OpenCode's composition: docs/AGENT_MANAGEMENT.md, **OpenCode distribution and configuration**.
+A stage's selected input files (`RunStageOptions.ReadFiles`) reach its agent as copies, each in a directory of its own under `<TranscriptRoot>/inputs/`, which the prompt names in place of the original (`server/internal/agents/delivery.go`). The stage fence opens those directories read-only and nothing beside them (`opsfence.Fence.ReadDelivered`), and a harness's own permission layer is given the same directories through `RuntimeConfigComposer`, together with the directory holding the project environment's as-file entries and the browser session's capture directory, which the fence also opens read-only, with or without MCP servers, fenced or not, on every attempt and resume: both layers open one selection. Files the adapter returns are written through an `os.Root` into a directory of the launch's own beside the other harnesses' MCP config files and removed with them; the adapter writes no permission rule, so every rule the harness's config sets still holds, a configured denial included. The copies are read-only files: with the fence off that prevents only tool and plain shell writes, and the fence is what prevents `chmod` and deletion. Delivered files outside the checkout are readable in Claude, Codex, OpenCode and Qwen; only OpenCode's adapter needs to compose this. Qwen runs over ACP and asks `session/request_permission` (kind `read`) before reading a path outside the checkout, which hashd's ACP permission answer allows as a read on every shape (checked against Qwen Code 0.27.0). Copilot does not yet receive read access to them: its own permission layer refuses paths outside the checkout, and it has no read-directory flag hashd has verified against an installed binary. A launch whose root holds its conversation's deliveries alone (chat, one root per conversation) passes `RunStageOptions.KeepDelivered`, so the copies its earlier prompts named stay granted, as delivered, on a turn that names none of them again, resumed or the fresh send a failed resume falls back to. OpenCode's composition: docs/AGENT_MANAGEMENT.md, **OpenCode distribution and configuration**.
 
 An ACP declaration's `launch_args` may name one of the launch's own environment variables as `{env:NAME}`, for a runtime that takes a directory as a flag where hashd points it with a variable. An unset or empty variable fails the launch with a Diagnostic rather than running with the placeholder.
 
-In an ACP declaration (`kind: acp`), `tool_allowlist_path`, `instructions_path`, `model_option`, `model_category`, `effort_option`, `effort_category`, `permission_mode` and `resume_method` are optional. A stage's model and effort apply through the slot the declaration names: `model_option` / `effort_option` is a fixed config-option id sent with `session/set_config_option`, and `model_category` / `effort_category` names the ACP config category whose advertised option applies the value — a declaration sets an id or a category for one setting, never both — so after the session is established hashd sends the id of the option the session advertises in that category; each `session/set_config_option` response carries the session's complete configuration state, which hashd re-reads before resolving the next setting, so a model selection that introduces its reasoning option still gets the effort applied. A model whose category the session does not advertise is sent with `session/set_model` (`sessionId`, `modelId`) when the session advertises `models.availableModels`. A declared `permission_mode` is sent with `session/set_config_option` on the session's advertised mode-category option when it has one, else with `session/set_mode`. A configured model or effort with no way to be applied fails the attempt before `session/prompt` (`agents.acp.config`, naming the setting and its value); the prompt is never sent with the setting dropped. When `instructions_path` is omitted or the runtime does not take instructions in its system prompt, instructions lead the prompt as their own text block: on a fresh session the repository's instruction files, on a resumed one only what a resume adds, since the session's history already holds the first prompt's. When `resume_method` is declared (`session/resume` or `session/load`), hashd honours it and verifies the matching `initialize` capability; when it is omitted, resume negotiates `session/resume` if `initialize` advertised `sessionCapabilities.resume`, else `session/load` if it advertised `loadSession`, and otherwise refuses with `agents.acp.resume`. With either method, notifications the agent sends before `session/prompt` (such as resume replay) are gated by `acpTurn.active` and add nothing to the turn's response text, `text_delta` stream events or recorded usage; raw lines still reach `onStdoutLine` undecorated. An ACP declaration's `auth_methods` may be env-only — every entry carries an `env` variable: a launch whose environment sets a declared method's variable calls `authenticate` with that method's id before `session/new`, and such an agent offers no interactive or headless sign-in (no Fleet sign-in action, no `hashd agents login` flow, no per-owner machine-local login home); its credential registers through the existing credential form.
+In an ACP declaration (`kind: acp`), `tool_allowlist_path`, `instructions_path`, `model_option`, `model_category`, `effort_option`, `effort_category`, `permission_mode` and `resume_method` are optional. A stage's model and effort apply through the slot the declaration names: `model_option` / `effort_option` is a fixed config-option id sent with `session/set_config_option`, and `model_category` / `effort_category` names the ACP config category whose advertised option applies the value — a declaration sets an id or a category for one setting, never both — so after the session is established hashd sends the id of the option the session advertises in that category; each `session/set_config_option` response carries the session's complete configuration state, which hashd re-reads before resolving the next setting, so a model selection that introduces its reasoning option still gets the effort applied. A model whose category the session does not advertise is sent with `session/set_model` (`sessionId`, `modelId`) when the session advertises `models.availableModels`. A declared `permission_mode` is sent with `session/set_config_option` on the session's advertised mode-category option when it has one, else with `session/set_mode`. A configured model or effort with no way to be applied fails the attempt before `session/prompt` (`agents.acp.config`, naming the setting and its value); the prompt is never sent with the setting dropped. When `instructions_path` is omitted or the runtime does not take instructions in its system prompt, instructions lead the prompt as their own text block: on a fresh session the repository's instruction files, on a resumed one only what a resume adds, since the session's history already holds the first prompt's. When `resume_method` is declared (`session/resume` or `session/load`), hashd honours it and verifies the matching `initialize` capability; when it is omitted, resume negotiates `session/resume` if `initialize` advertised `sessionCapabilities.resume`, else `session/load` if it advertised `loadSession`, and otherwise refuses with `agents.acp.resume`. With either method, notifications the agent sends before `session/prompt` (such as resume replay) are gated by `acpTurn.active` and add nothing to the turn's response text, `text_delta` stream events or recorded usage; raw lines still reach `onStdoutLine` undecorated. An ACP declaration's `auth_methods` may be env-only — every entry carries an `env` variable: a launch whose environment sets a declared method's variable calls `authenticate` with that method's id before `session/new`, and such an agent offers no interactive or headless sign-in (no Fleet sign-in action, no `hashd agents login` flow, no per-owner machine-local login home); its credential registers through the existing credential form. The first declared method whose variable is non-empty is the one sent, and a refused `authenticate` fails the turn without trying another, classified as an authentication failure (unless the refusal's own report names another auth kind or a transient fault), so the registered credential's health records it. An env method may carry a `credential` block (`method`, `kind`, `file`, `personal_only`, `settings`, and for the registration form `hint`, `source_file`, `examples` and a file kind's `document` shape: `type_field`, each type's required fields, non-empty strings, and `object_fields`, the required fields that are non-empty objects instead) naming the registered credential method it runs on, validated at registry load; without one, an API key runs on the first `api_key`-role env method. A `file` kind is materialized at 0600 under its `file` name, marked with the registration it holds, in the owner's agent home, beside any kept owner path and never inside it (a run on a replacement registration gets its own file and never changes one a running run holds), its `env` variable set to the absolute path, and removed on the last release of that home; each `settings` key's registered value is set on the `credential_env` variable it names, over any `home_env` clear of that variable.
 
 With no `tool_allowlist_path`, hashd's `session/request_permission` answer enforces the stage shape's read, write and shell capabilities (`read`/`search`, `edit`/`delete` when the shape writes, `execute` when the shape allows inspect or full shell) — the same decision whether or not an allowlist is declared. A permission request counts as an MCP tool call and is allowed regardless of kind only when it names a server supplied for that launch through `_meta.mcp` (server and tool), `_meta.serverId`, or the declared `mcp_tool_name` template; a request naming an unsupplied server, or no server, gets only what its kind allows. An ACP launch of an inspect-shell shape (writes: false, bash: inspect; the reviews) runs under the same policy as every other harness's review: any declared tool allowlist carries the read, finish and shell tools and omits the write tools, hashd's session/request_permission answer allows execute and rejects edit and delete, and the stage fence contains it. agy offers review shapes.
+
+An ACP attempt ends when its protocol turn and any wake-up turns it triggered have settled; the runtime is not kept alive between stages. Deferring finalization past `end_turn` is an opt-in declaration option (`defer_end_turn`, with optional `background_task_pattern` for runtimes whose tool-call reports name a backgrounded task rather than leaving the call open); declarations without it end immediately on `end_turn`. `agy`'s declaration opts in (`defer_end_turn: true`) and supplies the background-task fact verified on `agy 1.5.12` (a backgrounded `run_command` stays `in_progress` across `end_turn` until it exits, so open tool-call tracking detects pending work and waits for the out-of-turn wake-up turns to settle).
 
 Harness-specific code still outside adapters (launch controls, failure classification, usage accounting, credentials, MCP configuration) is to be moved into its harness's declaration or behind its adapter, never extended (AGENTS.md, **Architecture: Agent Harnesses**).
 
 ### Process containment
 
-`server/internal/procgroup` contains stage launches by owner: a story or workstream on the server (`procgroup.Owner(project, entity)`, entered in `RunStageWithOptions`), an attempt on a runner (entered at dispatch). Where `ProbeScopes` found user scopes usable, `procgroup.Start` runs each launch in its own transient scope named `hashd-<digest>-<pid>-<n>.scope`, the digest a fixed-length sha256 of the ops root and the owner; otherwise in its own process group. `KillOwner` is the one hard kill: each live launch's process group first, then one `systemctl --user kill` of the owner's scope pattern, plus the owner's cancelled contexts and a refusal of its later launches until `Forget`. Nothing is kept after a launch exits; scopes run with `--collect`, so none stays loaded. No process start or systemctl call runs under the owners' lock.
+`server/internal/procgroup` contains stage launches by owner: a story or workstream on the server (`procgroup.Owner(project, entity)`, entered in `RunStageWithOptions`), an attempt on a runner (entered at dispatch). Agent launches and, under an owner, the project commands run by commandexec.Run and hooks.RunContext start through procgroup.Start; only a caller that holds the forking thread asks for die-with-parent. Where `ProbeScopes` found user scopes usable, `procgroup.Start` runs each launch in its own transient scope named `hashd-<digest>-<pid>-<n>.scope`, the digest a fixed-length sha256 of the ops root and the owner; otherwise in its own process group. `KillOwner` is the one hard kill: each live launch's process group first, then one `systemctl --user kill` of the owner's scope pattern, plus the owner's cancelled contexts and a refusal of its later launches until `Forget`. Every stop of a runner attempt (cancel, pause, abandonment, a runner access change, the story leaving the runner, or the server no longer authorizing it) runs KillOwner for the attempt's owner before it joins, and a failed kill fails the stop. Every end of a runner attempt also kills its owner: StageWorkspace.Finish kills the owner's processes before Held.Settle without cancelling the finish and result delivery that follow, and the attempt's launch kills them again (`procgroup.KillOwnerProcesses`) once the attempt has returned, which also covers an attempt that ended before its workspace was ready. A process that a build, test or hook command leaves running is killed with the rest when the stage that ran the command ends; a hook cannot start something for a later stage to use. Nothing is kept after a launch exits; scopes run with `--collect`, so none stays loaded. No process start or systemctl call runs under the owners' lock. When a finished stage's `Held.Settle` finds its checkout lock still held, it SIGKILLs the processes holding the lock (read from `/proc/<pid>/fd` and `/proc/<pid>/cmdline` on Linux, `lsof`/`ps` on macOS, excluding the runner's own process), narrates each by scrubbed command line and PID on the workstream -- through the retained-evidence record path when the stage's own context has already ended -- and then takes the lock within the stage's deadline, or, once that deadline has already ended, within the finished stage's retained-evidence budget; a lock still held when that wait ends fails with `runner.workspace_exclusion` naming those holders (or stating that no holder could be identified).
 
 ## Connector Planning Inputs
 
@@ -213,7 +258,7 @@ tracker. `attachments.Unlink` sets `story_attachments.unlinked_at` instead of
 deleting, so captures stay as evidence; every reader skips unlinked rows, and a
 later link of the same item clears the mark.
 
-Connector reads authenticate by the connector's `ACCOUNT_KIND`. A personal connector is read with a person's own account for the project's configured destination; solo's chat reads of a personal connector through the ordinary connector host (`callerReadHost.configured`) are the remaining exception. A project connector is read only with the project's account for the project's configured destination, pinned to it, in solo and team mode, and never through the ordinary host.
+Connector reads authenticate by the connector's `ACCOUNT_KIND`. A personal connector is read with a person's own account for the project's configured destination. A project connector is read only with the project's account for the project's configured destination, pinned to it, in solo and team mode, and never through the ordinary host.
 
 A connector's typed item projection (`ResolvedArtifact.projection`) is pinned
 with the capture it came with: the server writes it as one more manifest entry,
@@ -239,7 +284,10 @@ field, or a repo registered or promoted under the name, is taken as an exact
 match with no router; a name that still matches nothing stops again. A story run with no target takes an
 exact primary or active match as its target and refuses any other name with
 the shared Diagnostic (`pm.UnknownTrackerTargetDiagnostic`, 409) before any
-workstream is created or `pm_route` runs. Each run reads the repos' current
+workstream is created. A story run with no target and several routable repos
+is refused outright, and so is one in a project with no primary or active
+repo: a story's repository is chosen when the story is planned, and a run
+launches no router. Each run reads the repos' current
 status, so a repo registered or promoted under the name is picked up by running
 again, but it uses the item's value as last recorded on the story and does not
 capture the item again: a corrected item takes effect after `hashd story edit`
@@ -524,7 +572,10 @@ The existing `POST /suggestions/{id}/transition` path accepts `dismiss`
 optional complete `reason`. Dismissal can omit `trigger`; restoration requires
 `trigger: "restore"`. Dismissed suggestions are not actionable and do not
 satisfy suggestion dependencies as completed work. Restoring re-evaluates the
-original dependencies and active-story coverage.
+original dependencies and active-story coverage. A wait on a story is judged by
+the story prerequisite rule (`fsm.StoryPrerequisite`), so a wait on an
+abandoned story is no wait, while an `S-<id>` wait's source story must be
+implemented or closed.
 
 `reqs.TransitionSuggestionWithData` commits the state, current dismissal and
 `suggestion_changed` event in one transaction, publishing only after commit.
@@ -571,34 +622,49 @@ effect, taken inside the project lifecycle lock; the engine chokes
 `server/internal/temporal/workflows/hold_boundary.go`; the stop gate is
 `server/internal/cli/restart_wait.go`.
 
-Placement moves (`PATCH /workstreams/{id}` with only `placement`) use
-`placementAdmission` in that same shared decision path under both locks. It
-passes only the pause's `workstream.pause` refusal; restart holds, saved human
-edits and open worktree resets still refuse. This policy does not mark the
-workstream admitted for execution: nested execution admission still checks
-the pause. Ownership, destination eligibility, discard confirmation, expected
-placement and the transactional command-occurrence/live-attempt boundary
-checks remain the move's. An acknowledged parked workflow is not an open stage.
+A story without a workstream uses the same placement endpoint and story placement CAS,
+with no departure or teardown. Started-story placement moves (`POST /stories/{id}/runner`) take the
+shared decision path under both locks: restart holds, saved human edits and
+open worktree resets refuse. Ownership, destination eligibility, discard
+confirmation, expected placement and the transactional
+command-occurrence/live-attempt boundary checks remain the move's. An
+acknowledged parked workflow is not an open stage.
 
-Close (both `POST /workstreams/{id}/close` and `POST /stories/{id}/close`,
-through `closeWorkstreamFully`), replan and reset (not `reject --reset`)
-on a `ready` pause also pass only the pause's refusal. `ReadyPauseRecovery` reads the pause through the
-readiness evaluator and checks the unpause's authority
-(`requireWorkstreamUnpauser`) before anything closes; `WithPauseRecovery`
-carries the recovery on the request context, so admission passes that exact
-pause and the execution claim passes the exact run held at it, and
-`fsm.WithRunnerHeldAtReadyPause` lets `no_active_work` pass the held run.
-The route closes that run through `closeAdmittedRunExecution`, does its work,
-and then ends the pause through the unpause release path
-(`endWorkstreamPauseLocked`, then `releaseRecoveredPause`, which signals no
-run it closed), recording
-`workstream_pause_released` with the verb that ended it. A `waiting` or
-`unknown` pause refuses with the not-ready reason. Restart holds, saved human
-edits and open worktree resets still refuse.
+A pause request is addressed to the execution holding the workstream: its
+`request_id` is that execution's claim token. `coveringHolds` honours it only
+for a check from the claim's workflow (or a cycle whose parent it is) while
+the token is still the workstream's claim, so a request whose execution ended
+stops nothing; a gate decision takes a fresh claim. The reads show it only
+then, and only while the story reads `running` or `waiting`, since an ended
+execution can leave its claim on the row. The token stays off the event
+frames and headlines. The next pause replaces it,
+settled as ended by `end`.
 
 With no hold row left, Go (`POST /workstreams/{id}/run`) on a workstream whose
 run still waits at a hold boundary delivers the release to that exact run and
 dispatches nothing.
+
+A pause is a request: at an edge the implementing step table marks `park`
+(the mark names the step the next run enters at; WF.md "Stopping at a seam"
+lists them), past the `pause-stops-at-seam` version
+decision at that edge, the boundary check answers `Stop` for the request
+(`stopAtPause` in `server/internal/api/seam_stop.go`), with nothing
+acknowledged and no slot given back there. The run stops: the cycle writes its
+result as `stopped` with the micro-commit and next step (`runflow.SeamStop` in
+the run's result), the request, now honoured, is settled -- removed
+(`Server.SettlePause`, released with ended by `stop`) -- and the run records its
+closing `run_complete` (`stopped`) and releases its claim and slot through the
+ordinary finish. The story is then stopped and waits for a person. Go is the
+ordinary dispatch: `seamStopFor` reads the stop while the workstream's command
+generation, placement and the commit's undone state are unchanged, and the
+first cycle, when select picks that micro-commit, takes the authored entry edge
+from `clarification_check` (`resume_stop_*`) and starts at the recorded step on
+the checkout as it is: past implement it skips the implementer, and at
+implement it hands it the stopped cycle's last review. `coveringHolds` adds
+the request only to a check marked `StopAtPause` from its own execution;
+joined, unmarked and old-protocol checks are not covered. The PR watch has nothing to stop: a
+workstream pause neither covers its checks nor waits on it; the restart hold
+still covers it.
 
 The wait for a runner (WF.md "Restart holds") is computed, never stored
 (`server/internal/api/runner_return_hold.go`): `coveringHolds` adds it for a
@@ -610,12 +676,9 @@ event stream attaching (`RegisterRunnerEventStream`) calls
 check-in version is the server's and runs `releaseAcks` -- on every such
 attach, so a release that failed is retried by the runner's next connection. The same set drives
 the reported `waiting` runtime status (`fsm.WaitingRuntimeStatus`, applied by
-`waitingOverlay` after the paused overlay on every read that applies it).
-Moving a story calls `releaseWorkstreamAcks` against its new placement. A
-ready-pause move leaves the pause's request identity standing and the run held;
-only its exact-request unpause releases it to continue on the destination.
-When no open run remains, unpause starts nothing: use `hashd run <story>`
-afterwards. Placement epochs fence old-runner work, and the destination
+`storyStatusWaits` on every read that applies it).
+Moving a story calls `releaseWorkstreamAcks` against its new placement.
+Placement epochs fence old-runner work, and the destination
 rebuilds from the branch rather than receiving checkout state.
 
 The wait for a runner slot (WF.md "Restart holds") is computed as well, from
@@ -685,19 +748,18 @@ stage's context, a disconnected cleanup one included, and a merge asks before
 each attempt at its merge lock (`AcquireMergeLock`'s `section.Hold`). A
 fresh resolve cancelled at `resolve-start` so asks before its rollback, and a
 rebase whose conflict gave the slot back asks before its undo.
-`StartWorkstreamRun` places unplaced work on the local runner
-(`placeLocalWork`), and refuses to start a run it cannot place, so the run's
-first boundary finds the runner it queues on. A standalone command -- a docs
-update, an added commit -- runs unplaced legacy work's stages on the local
-runner as it stands, so that work takes the local runner's slot under
-placement epoch zero (`runnerSlotPlacement`, `placedRunnerID`), which the
-store admits as the work's stages are (`placedAt`, `workplacement.Admits`).
+Every new story is assigned its runner at creation, and run start assigns an
+older unassigned story before claiming its workstream. A run dispatch or standalone
+command -- a docs update, an added commit -- for an unplaced workstream is refused
+before any workflow starts or stage is offered, pointing at
+`hashd story runner set`, and `runnerSlotPlacement` queues, takes and reserves
+no slot for a workstream with no runner.
 A runner's dispatch pass
 (`dispatchRunnerSlots`) calls `ClaimNext` with `slotEligible`, which reads,
 inside the store's transaction through its queries (`holds.In`: the holds and
 the slots share the system database), which workstreams have a run waiting
 acknowledged at a boundary no other hold covers (`slotEligibility`), so no
-pause, unpause or acknowledgement lands between that read and the admission;
+acknowledgement lands between that read and the admission;
 `Admit` asks the same way. The pass then sends
 `execution-hold-released` to the waiting runs of every workstream holding a
 slot on the runner -- first the ones it claimed, in the order `ClaimNext`
@@ -712,10 +774,7 @@ runner's pass, so runs released together are admitted in queue order, and
 reports the ones left waiting as held with their reason; it enters no run
 acknowledged at a park (`workflows.ParkedBoundary`) with no decision delivered
 to it (`fsm.HumanGateDecisionPending`), whose release goes to the run itself
-(`resumptionPlacement`). An unpause deletes the pause, reads the
-acknowledgements of the runs it held and enters the first whose resumption
-takes a slot in one transaction (`deleteWorkstreamPauseQueued`, through
-`runnerslots.Store.EnqueueWith`).
+(`resumptionPlacement`).
 `ReleaseRunnerSlot` (`runnerslots.Store.Release`, then the pass) runs at the
 exit of every workflow that takes a slot (the `RunnerReleaseSlot` activity,
 last in each deferred close, version `runner-slot-release`), and before a
@@ -736,8 +795,7 @@ admitted each boot, `runnerSlotsReconciled` reserves a slot
 (`runnerslots.Store.Reserve`, whatever the load) for each live runner
 assignment whose workflow is open and whose root execution is of a
 slot-taking family -- a merge lock's stage under its merge -- and whose
-workstream holds no slot and waits in no queue, an unplaced story's on the
-local runner under placement epoch zero; until that succeeds, every
+workstream holds no slot and waits in no queue; until that succeeds, every
 admission fails and is retried. Housekeeping's `reapRunnerSlots` releases a
 slot or queue entry whose workstream has no open run of a slot-taking family,
 by the engine's exact answer for each (`slotTakingProbes`, and the asking
@@ -746,16 +804,15 @@ a recovery answer to its question), and keeps a slot whose merge lock section
 the execution started still runs (`mergeLockSectionOf`), naming the execution
 it read, and
 dispatches each runner where the project's work holds a slot or waits for one.
-`waitingOverlay` reports a queued workstream as `waiting` and returns its
+`storyStatusWaits` reports a queued workstream as `waiting` and returns its
 runner as the typed capacity wait (`runnerSlotWaitingReason`,
 `types.CapacityWait`), which the detail, snapshot and list reads serve as
 `capacity_wait` beside `waiting_reason`; it returns none for the wait for a
-runner to come back. It reads the queue over every status but `paused`
+runner to come back. It reads the queue over every status but the wait for a runner to come back
 (`fsm.SlotWaitShows`, `fsm.SlotWaitRuntimeStatus`), since a decision taken
 at a human gate waits for its slot while the park still reads `blocked`, and
 a docs update dispatched after a failed run waits while the story reads
-`failed`; a paused workstream, or one parked on a wait of its own, holds no
-place in a queue. A queue it cannot read
+`failed`; one parked on a wait of its own holds no place in a queue. A queue it cannot read
 fails the workstream read with a 503 sourced `workstream.runner_slot`, its
 cause as the caller may read it (`RunnerSlotsError`), as any unanswerable
 runtime-status input does, rather than reporting the queued work `running`;
@@ -787,30 +844,7 @@ A park, whose run stays open, fails when the release fails, since
 housekeeping reaps only for closed runs and the failed park's exit gives the
 slot back, and a rebase whose conflict narration fails ends, undone, the same
 way; the others, whose runs end next, log a failure
-(`releaseRunnerSlotBeforeExit`). `CheckHoldBoundary`
-gives the slot back once a read finds a run of a family that takes a slot
-held by its workstream pause (`releasePausedRunnerSlot`), and that release
-runs only while the pause stands: the pause is asked again inside the
-release's own transaction (`runnerslots.Store.ReleaseWhile`, one BEGIN
-IMMEDIATE on the system database both rows live on), which the pause's
-deletion cannot commit inside, so an unpause that deleted the pause first
-has taken the resumption over -- `queueForRunnerSlot` finds the slot the run
-holds and signals it -- and a release asked from a read the deletion has
-outrun erases nothing, freeing no slot for a new placement to take ahead of
-the resumption. The release writes the run's acknowledgement in its own
-transaction, and the unpause reads acknowledgements in the one that deletes
-the pause, so a slot given back is queued for its resumption with the
-deletion, and a run whose check comes after the deletion gives nothing back.
-Every such release is followed by the acknowledgement and a confirming read,
-which finds a pause deleted since gone and asks for the slot itself. A pause
-first seen by the confirming read is released there, and the
-run acknowledged and confirmed again. A failure fails the check, which
-retries; a held PR watch frees nothing, since the run may
-still be executing. A pause that lands after the check, while a restart hold
-or the wait for a runner keeps the run, is caught by the dispatch pass:
-`dispatchRunnerSlots` also releases the waiting runs of a workstream whose
-pause is the one hold left (`slotEligibility.pausedOnly`) and that still holds
-a slot on the runner, a prompt whose own check gives the slot back. A restart hold and the
+(`releaseRunnerSlotBeforeExit`). A restart hold and the
 wait for a runner are left out: a run they hold keeps its slot. A story
 waiting on its prerequisites waits in `pending`, entered from planning or
 editing before any run of it starts, so it has no slot to give back. The
@@ -849,7 +883,8 @@ with a `note`, as does an unparsed baseline, whose note says Go refreshes the
 target and rechecks or re-runs the baseline, and so does a current test, build or review judge-failure stop
 with a complete record (`judgeResumeFor`, server records only: the note says
 Go retries that judge if the branch is unchanged, and the dispatch resumes
-from the same helper); agent preflight, the baseline fetch and recheck, and the
+from the same helper), and so does a stop a pause left at a seam (`seamStopFor`:
+the note names the step Go continues at); agent preflight, the baseline fetch and recheck, and the
 Temporal singleton stay at press time, and the row is a snapshot. Nothing on
 this path signals, dispatches, deletes an ack, takes admission or fetches.
 
@@ -863,45 +898,19 @@ most one run-workflow describe to a read, plus one exact-run describe per
 parked acknowledgement. Story Detail gates Go on this row alone (TUI `story_detail.py`,
 web `storyCaps`); Workstream Detail's G does not read it yet.
 
-### Human-edit writes under a pause
+### The pause and the human editor
 
-An operator pauses a workstream for human work and unpauses it through two
-capability rows. The earlier `reserve` and `release` commands no longer exist:
+A pause is the `pause` capability row (`hashd workstream pause`,
+`POST /workstreams/{id}/pause`): a request the run stops for at its next stop
+point (WF.md "Workstream pauses"). It withholds no other row.
 
-| Action | Row | Command | Endpoint |
-|---|---|---|---|
-| pause | `pause` | `hashd workstream pause` | `POST /workstreams/{id}/pause` |
-| unpause | `unpause` | `hashd workstream unpause` | `DELETE /workstreams/{id}/pause` |
-| replan (ready pause) | `replan` | `hashd replan` | `POST /workstreams/{id}/replan` |
-| reset (ready pause) | `reset` | `hashd reset` | `POST /workstreams/{id}/reset` |
-| close (ready pause) | `close`, `close_no_changes`, `close_by_person` | `hashd close` | `POST /stories/{id}/close`, `POST /workstreams/{id}/close` |
-
-Every other execution and structural-edit row is withheld while a pause
-stands (`withholdWhilePaused`). On a `ready` pause the replan and reset rows,
-and the close rows on workstream and story reads (`storyCloseAvailability`),
-pass it: they are evaluated as their routes evaluate them, with the held run
-passing `no_active_work` and the execution claim, and are offered when their
-other guards pass. Their routes end the pause through
-`requireWorkstreamUnpauser` and the unpause release path. On a `waiting` or `unknown` pause, or a surface that
-did not read readiness, they are withheld with the not-ready reason
-(`humanEditWriteReadiness`). Like the unpause row they name no holder. Saved
-edits and an open worktree reset still withhold them.
-
-The story's owner can move it while `pause_readiness` is `ready` with
-`hashd story runner set <story> <runner> -y`. The placement move leaves the
-pause standing and does not resume execution. Unpause with the same
-`--request-id` continues the parked run on the destination; if no open run
-remains, run `hashd run <story>` after unpausing. Saved edits still refuse a
-move even with discard confirmation, as do an open command occurrence or a
-live attempt. The destination rebuilds from the published branch; checkout state is
-never transported. Once the move commits, hashd removes the story's checkout, its branch and its stage files from the runner it left. If that runner is offline or revoked, or the removal fails or does not answer, the move still stands: its answer carries a warning, also recorded in the story's history, naming the runner, the checkout path and what was left, with the steps to remove them by hand. Test consoles retained on that runner stay there until the story closes. With no completed micro-commits and no origin story branch,
-the destination rebuilds at the recorded base SHA without discard confirmation,
-never at today's base tip. Completed work without a published branch refuses the
-move before placement changes, with guidance to configure origin if missing and
-publish the branch before retrying. The plan, branch and target repository are
-rechecked under the placement write lock. The in-progress micro-commit restarts
-from the published branch or recorded base, and checkout notices report the
-completed rebuild.
+The runner picker and story runner POST share the workstream table's `runner_move`
+admission. At the first slot wait, the project cancellation fence and exact
+queue withdrawal run before the existing cancel-and-join. A slot grant wins
+if it lands before withdrawal. Teardown on a connected, unfenced runner uses
+the current placement and the checkout singleton. The placement CAS and any
+unpublished review gate exit publish after commit. Offline or revoked runners
+and fenced placements take the departure path with its left-files warning.
 
 Every completed micro-commit is published before its plan step is marked done,
 so runner loss or a move keeps completed progress without transferring local
@@ -928,39 +937,33 @@ the old provisioning fault and its occurrence in the placement event while
 clearing that standing fault; pending baseline decisions remain. These writes
 apply to new endings; past missing endings are not backfilled.
 
-A workstream pause offers three writes besides its own release, each a
-capability row rather than an FSM trigger -- none moves the workstream:
+The human editor's three writes are rows of the workstream table, each a
+self-loop -- none moves the workstream:
 
 | Row | Endpoint | Offered when |
 |---|---|---|
-| `human_edit_save` | `PUT /workstreams/{id}/files/content` | a pause stands AND its readiness is `ready` |
-| `human_edit_discard` | `POST /workstreams/{id}/human-changes/discard` | the same, AND something was saved under that pause |
-| `human_edit_commit` | `POST /workstreams/{id}/commit` | the same, AND something was saved under that pause |
+| `human_edit_save` | `PUT /workstreams/{id}/files/content` | nothing runs on the story (`no_active_work`) |
+| `human_edit_discard` | `POST /workstreams/{id}/human-changes/discard` | the same, AND a batch is saved (`has_saved_edits`) |
+| `human_edit_commit` | `POST /workstreams/{id}/commit` | the same, AND a batch is saved (`has_saved_edits`) |
 
-All three follow readiness, not the existence of the pause row: a
-pause is requested before work stops, and writing into a worktree an
-agent is still running in races it, so `checkHumanEditWriteContext` refuses a
-`waiting` or `unknown` pause and the rows must say so too
-(`humanEditWriteReadiness`). Discard and commit are the two exits from a saved
-batch and share one availability function, because they are available under
-identical conditions.
+Each route reads the workstream again and refuses a write its row does not
+offer now, a caller who may not change the story (`CanChange`), or a page
+read on another branch (`readHumanEditWrite`), and writes under the
+worktree's write lock (`lockHumanEditWrite`). A batch is keyed by
+`batch_id`, minted at its first Save (`humanEditBatchKey`); every later Save,
+the discard and the commit use it until the batch is gone.
 
-Authorization for all three is the release's: the pause's holder, or a
-server administrator (`requireHumanEditWriter`, the same policy as
-`requireWorkstreamUnpauser`). Solo mode reaches it through `serverAdministrator`.
+**Saved edits refuse execution.** While `saved_human_edits` holds a row for a
+workstream, admission refuses its execution
+(`server/internal/api/saved_human_edits.go`), and the refusal's next steps
+name `hashd story discard-changes <story>` and `hashd story commit-changes
+<story>` by the story's id. Every operator row is withheld
+while it stands -- except `human_edit_discard` and `human_edit_commit`, which
+are the two ways out of it.
 
-**Saved edits are a second, independent refusal.** While `saved_human_edits`
-holds a row for a workstream, admission refuses its execution AND the release
-refuses to hand the pause back (`server/internal/api/saved_human_edits.go`).
-That refusal does not depend on the hold store: the rows live in the project
-database, the hold in the system database, and the hold is released first, so
-a guard keyed on the pause would stop exactly when it started mattering.
-Every operator row is withheld while it stands -- except `human_edit_discard`
-and `human_edit_commit`, which are the two ways out of it.
-
-A discard restores each file to the content from before its first save under
-that pause. Neither Save nor discard releases the pause, resumes
-work, stages anything, or touches the index: a discard writes bytes and never
+A discard restores each file to the content from before its first save in
+the batch; its body must carry `confirmed: true`, the person's explicit yes,
+or it is refused and nothing is restored. Neither Save nor discard resumes work, stages anything, or touches the index: a discard writes bytes and never
 runs a git command, because `git checkout -- <path>` restores from the index
 and would erase whatever the agent left unstaged.
 
@@ -1062,19 +1065,12 @@ rather than treating it as unbounded -- and carried on the input, so editing
 config mid-commit cannot change the bound an execution started under.
 
 **Two collisions, both resolved by ownership rather than blanket exemptions.**
-Admission refuses work on a reserved workstream, and this operation runs under
-one: `admitUnderPause` accepts only the pause the request names,
-while a restart hold, a missing or different pause, and *another*
-pause's saved edits (`refuseForeignSavedHumanEdits`) all still refuse.
-Pause readiness counts every workstream-scoped execution, so a dispatched
-commit would make its own pause read `waiting`: the pause is a
-segment of the workflow ID (`humancommit:{project}:{workstream}:{pause}`)
-and `ownedHumanCommit` excludes exactly that execution for exactly that
-pause. A different pause's commit still holds this one waiting, no
-other family is touched, and the execution stays `Counted` in the inflight
-registry, so `/inflight` and restart see it like any other work. Because
-readiness deliberately does not count it, the `human_edit_commit` availability
-row checks the singleton itself and is withheld while that commit runs.
+The commit is admitted by `admitHumanCommit`: a restart hold refuses it, as
+it executes, and the batch's own saved edits do not, while saved edits under
+any other key still refuse (`refuseForeignSavedHumanEdits`). Its workflow ID
+carries the batch (`humancommit:{project}:{workstream}:{batch}`), and the
+`human_edit_commit` row checks that singleton itself and is withheld while
+that commit runs.
 
 Both server entries run on the **in-process** worker that `main.go` starts:
 `lockWorktreeWrite` is a process-local mutex, so the activity's exclusion is
@@ -1089,9 +1085,14 @@ reads the file inside its transaction and renames after the commit.
 ## PR Creation And Merge Actions
 
 `create_pr` maps to the existing PR-create endpoint/workflow; `start_merge`
-and `retry_merge` map to the merge endpoint/workflow. Creation stops at the
+maps to the merge endpoint/workflow. Creation stops at the
 PR lifecycle and never schedules a merge. PR push remains the separate
-`pr_push` capability.
+`pr_push` capability. At `final_review_with_concerns` the `create_pr` edge is
+internal, kept for the system's PR-tracking moves (`fsm.ReconcilePRTracking`,
+`runflow.EnsurePRTrackingState`), so no row offers PR create there, and
+the PR-create endpoint refuses it with `pr.create.final_review_decision`,
+naming reject and approve (`finalReviewPRCreateRefusal`), ahead of its
+existing-PR leg, so a PR held from a FIX round is no way past the decision.
 
 | Action | Row | Command | Endpoint |
 |---|---|---|---|
@@ -1142,9 +1143,9 @@ edge and recording its `story_rebase` result. An undone rebase leaves through
 one with `UndoOnly`.
 
 Landing work needs a current final review, with or without a PR. The
-`final_review_current` guard sits on `start_merge` and `create_pr` from
-`ready_to_merge` and `final_review_with_concerns`, on `start_merge` from
-`pr_open`, `pr_approved` and `merge_test_failed`; a PR's forge review and CI
+`final_review_current` guard sits on `start_merge` from `ready_to_merge` and
+`final_review_with_concerns`, on `create_pr` from `ready_to_merge`, on `start_merge` from
+`pr_open`, `pr_approved`, `merge_test_failed` and `merge_conflicts`; a PR's forge review and CI
 gates apply on top of it. Reconciliation of a stored forge landing is the
 exception on `start_merge`: `fsm.MergeAlreadyLanded`, bound by the API to the
 canonical forge record or stored merged watch observation for the linked
@@ -1159,8 +1160,7 @@ lock, retaining lifecycle locking, busy checks and ownership. PR create still
 requires currency. Begin checks the forge live and
 rechecks the open-PR currency and publication prerequisites before any mutation
 for every API-dispatched live-open result under its route's eligibility rules,
-so a watch update after admission cannot erase the check. Conflict recovery
-retains its currency-free `retry_merge` admission. "Current" has one definition,
+so a watch update after admission cannot erase the check. "Current" has one definition,
 `review.FinalReviewCurrencyOf` (`server/internal/stages/review/currency.go`):
 the latest final review's state (`review.FinalReviewState`, which the snapshot's
 `final_review_currency` also reads) is `verdict`, and the change hash it
@@ -1181,8 +1181,8 @@ whitespace fix, owned-file regeneration, and the verify phase's
 change between the approval and a link's entry hash breaks the chain. In
 `spec_mode repo` when the configured merge mode is PR, the merge gate's verify
 phase (`MergeGatePhaseVerify`) writes the story's SPEC update and, when the
-requirements destination is the lane's repository and base branch, its REQS
-burn as one ordinary lane commit (`merge_doc_update`) in the lane checkout,
+requirements destination is the workstream's repository and base branch, its REQS
+burn as one ordinary workstream commit (`merge_doc_update`) in the workstream checkout,
 after any verify-phase rebase and before the full test, holding no merge lock.
 The full test then runs on the tree containing that commit, the PR carries it,
 and `merge_gate_changes` keeps the approved final review current across it. The
@@ -1190,10 +1190,11 @@ step writes nothing in other spec modes or merge modes, in the prepare or
 legacy whole-gate phases, when `HEAD` is already a `merge_doc_update` commit
 (including a clean replay), or when nothing is staged; a REQS destination in
 another repository or branch is left untouched. Before any rebase hashd runs on
-a lane, if the lane's tip is a hashd `merge_doc_update` commit that would not
-apply cleanly on the rebase target, hashd drops that tip before rebasing the
-lane's other commits; a docs tip that applies cleanly stays and is replayed, a
-docs commit buried under any later lane commit is treated as ordinary history,
+a workstream, if the workstream's tip is a hashd `merge_doc_update` commit that would not
+apply cleanly once the workstream's other commits are replayed onto the rebase
+target, hashd drops that tip before rebasing the
+workstream's other commits; a docs tip that applies cleanly stays and is replayed, a
+docs commit buried under any later workstream commit is treated as ordinary history,
 and the docs are written again at the next merge gate (or inside the merge
 hold when the drop happened there). The gate
 link is recorded as `code_change` without the `code_change` payload key, so it
@@ -1206,22 +1207,25 @@ with "final-review currency could not be read", never "stale". The review packag
 function to `fsm.FinalReviewCurrency`; the unbound default refuses. Every
 surface reads the guard through the rows: `available_actions`, the merge
 and PR-create endpoints, which refuse with source
-`fsm.final_review_not_current` (or `fsm.final_review_currency_unreadable`)
+`fsm.final_review_not_current` (or `fsm.final_review_currency_unreadable`,
+and on merge `fsm.merge_gate_not_passed` when `merge_gate_passed` refuses
+because the latest run stopped or failed at `merge_gate`)
 and help naming `hashd run <ws>`, and the TUI, Web, bot and CLI controls,
-none of which checks currency itself. Its negation, `final_review_not_current`,
-guards the `rerun_final_review` self-loops at `ready_to_merge`, `pr_open` and
-`pr_approved`, with
+none of which checks currency itself. The composite negation of
+`final_review_current` and `merge_gate_passed`,
+`needs_final_review_or_merge_gate`, guards the `rerun_final_review`
+self-loops at `ready_to_merge`, `pr_open` and `pr_approved`, with
 `no_active_work` (a PR create keeps the workstream at `ready_to_merge` while
 it rebases and pushes), which is a
 pipeline-forward trigger: `hashd run` from those states without a current
-final review dispatches a run that re-runs the merge gate (reusing a recorded
-pass for the same tree) and the final review. The trigger is never fired and
-has no verb of its own.
+final review or after a merge-gate failure dispatches a run that re-runs the
+merge gate (reusing a recorded pass for the same tree) and the final review.
+The trigger is never fired and has no verb of its own.
 
 A merge has one route (`mergeflow.EffectiveMergeMode`): the PR route when the
 profile's `merge_mode` is `pr`, the request names `pr`, or the workstream has a
 linked PR, and otherwise the local branch tip. The admission row
-(`start_merge` / `retry_merge`) carries that route's dispatch refusal
+(`start_merge`) carries that route's dispatch refusal
 (`withMergeRouteRefusal`, `server/internal/api/workstream_availability.go`,
 over `mergeRouteRefusal`): no PR in a pr-mode project (`hashd pr create`), and
 unpublished local commits from `pr_open` / `pr_approved` (`hashd pr push
@@ -1239,7 +1243,7 @@ the read's head, pushed by this merge or not: it asks the forge again every
 preparation, each read re-recording the `pr_merge` stamp, all inside the
 existing bounds (WF.md, **Deadline inventory**, `pr_merge_mergeability_wait`);
 still unanswered after that, the merge records a blocked forge notice naming
-`hashd merge <id>` and returns the lane to where it was dispatched from, not
+`hashd merge <id>` and returns the workstream to where it was dispatched from, not
 from `pr_approved` to `pr_open`), a PR merged or closed on the forge. It decides only
 when the snapshot is of the PR's current published head (`origin/<branch>`)
 and its watch is running; no snapshot, one of another head, or a stopped
@@ -1252,9 +1256,7 @@ to poll now. An unavailable row's reason is that 409's diagnostic, and its
 `next_action` names the row that is the way forward when there is one in the
 list -- `create_pr`, `pr_push`, or `reject` for a change request -- and nothing
 for a wait. The unpublished-work comparison is local (`origin/<branch>`), with
-no forge call, and claims nothing when it cannot be made. The recovery states take precedence
-over the route (`mergeRecoveryState`), so dispatch refuses nothing there and
-the row keeps its FSM verdict. Dispatch reads the profile again after its
+no forge call, and claims nothing when it cannot be made. Dispatch reads the profile again after its
 reload under the lifecycle lock, so its route decision uses the configuration
 current at admission.
 
@@ -1366,7 +1368,7 @@ AI resolve follows where the merge gate left the workstream, not the mere fact
 that the gate failed: `rebase` and `conflict` park at `merge_conflicts`, where
 `start_resolve` exists, while `rebase_blocked` -- a rebase refused before it
 reached any file -- parks back at `active`, where resolve 409s and run is the
-working verb. WF.md's merge-gate section owns the two shapes.
+working verb. WF.md's merge-gate section owns the two shapes. At `merge_conflicts`, Merge is the retry after the conflict has been fixed by hand.
 `verify_failed` parks at `merge_test_failed` (`post_rebase_test_failed`),
 where `start_resolve` is offered too. `fixed` (`runflow.MergeGateFixed`) maps
 no exit state either: its stage move is in the FIX's own append. The runner's
@@ -1391,7 +1393,7 @@ dispatch and the `run` row both ask) unless it is dispatched with
 (`clarificationAnswerResumesBoundFix`). The operator's `add_commit` (whose
 contract rows return `ready_to_merge` and `merge_test_failed` to `active`) and
 `add_fix_commit` keep `no_active_work`, which the live run would fail. The
-repaired lane's completion leaves the stage at `implementing` until it is
+repaired workstream's completion leaves the stage at `implementing` until it is
 verified: `runflow.ReconcileMergeReadyPR` returns its forge observations with
 `ReadinessDeferred` and writes neither `EnsureReadyToMerge` nor
 `EnsurePRTrackingState` (an external merge still lands `merged`, straight
@@ -1406,7 +1408,7 @@ FIX round moves `implementing` -> `active` by the internal, unguarded
 `add_fix_commit` through `fsm.TransitionWorkstreamWithPlan` (`FixAppend.Transition`),
 its `state_changed` row in the FIX's transaction, published after commit.
 After the approval, verification and currency, the outer leg publishes the
-verified head to an open PR in either lane order, then its
+verified head to an open PR in either workstream order, then its
 `RunnerRecordRepairReadiness` (`runflow.RecordRepairReadiness`) moves
 `implementing` -> `ready_to_merge`, or -> `pr_open` when the PR is open, by
 the internal `merge_gate_fix_verified` with its `state_changed` row in one
@@ -1542,7 +1544,7 @@ run locally without requiring publication; dirty-source recovery is separate.
 
 In approved-PR chute verification, including preparation without a new rebase, each configured build, fast, full or required command that exits normally with a nonzero status runs once more immediately through `RunProjectCommand`. The repeat keeps the same checkout, HEAD, argv, environment and fast-check handoff under the existing merge lock and timeout policy. No fetch, rebase, classification, regeneration commit or side-effect restoration occurs between executions. A passing repeat continues verification; two failing exits stop through `FailPostRebaseTest` in `merge_test_failed`, with a structured diagnostic naming the command and both failures. A twice-failing fast check never substitutes the full suite or runs a third time. Both executions retain distinct references, complete console captures and individual outcomes even when the repeat passes; evidence-delivery errors fail explicitly. Cancellation, timeout, credential refusal, signals and launch failures keep their existing handling and never initiate a repeat. Other verification modes and other fast-selection fallback reasons are unchanged. This is local command verification, not a Temporal retry or a restarted preparation.
 
-**Test verdict cache.** In the approved-PR chute (`RunMergeApprovedLocked`), a clean rebase selects only the configured build, or no ordinary proof when the build is unconfigured or explicitly skipped. This local execution policy precedes file selection, migration-triggered full-proof rules and ordinary fast/full settings. Migration preparation and review stops still run, and the existing document-only exemption keeps its eligibility and omits the build too. Successful chute AI conflict resolution selects the configured build followed by the target repository’s `fast_test_cmd`, falling back to the existing full merge-gate command when no fast command is configured. This selection needs neither a fresh pre-rebase full-command receipt nor permission from ordinary fast/full settings. It reuses the both-sides touched-file handoff, fast verdict keys; a narrowed fast pass cannot discharge an unrestricted required command, even with identical argv. Resolution provenance is recorded only after the selected verification succeeds. Standalone recovery, earlier merge-gate verification, resolution eligibility and attempt counts remain unchanged; paths outside the chute keep their existing behavior. Further clean preparations in the same hold retain the earlier full-test proof as evidence without requiring a full-command receipt for each rebased tree. A preparation that needed no rebase reuses a recorded pass of the merge-gate test command for exactly the content the branch holds, and runs the command only when none is recorded. A command that runs there still validates its exit tree, so a pass on content the command changed is not recorded for reuse. The build uses the existing regeneration handling. Required commands remain independent: each preparation refreshes durable obligations, executes unpaid commands through the shared required-check loop and discharges only the commands actually paid. A build-only pass neither claims a full-command verdict nor retires unrelated failures. The `post_rebase_check` timeline and attempt evidence name the selected build or no-proof policy and the actual command executions, without manufacturing a full-test pass. A project test command's verdict is recorded under the project's `gate-receipts/` directory, one file per key. The key is the git tree of everything the command could observe (tracked changes and non-ignored untracked files, written through a scratch index so the worktree and its index are untouched), the argv with its working directory relative to the worktree root, and the resolved path and content digest of the executable argv[0] names there. Workstream, branch, destination SHA, worktree path and timeout are not part of it, nor is HEAD outside the clean-HEAD form below. When the per-commit fast check recorded the verdict, the key also carries the sha256 of the touched-file list it was handed: such a verdict is reused only for the same command, content and touched set, and never matches a full-command lookup. When the command ran with a project environment (the project's entries, with the target repo's over them by name), the key also carries the environment's digest, the sha256 of its entries' names, types and versions, never a value: every write to an entry gives it a new version, so a pass recorded under one environment is never reused for a run under another, and a key with no entries carries no digest. When the environment has a secret or a credential entry, the key carries the digest a second time as its credentials mark, and the store neither reuses nor records a verdict under such a key; the key still names the checkout, which the merge gate's judge-requested re-run compares before it runs: the checkout must still be the tested content the failed verification's key named. A checkout whose tree cannot name its content (a `.gitattributes` file or a converting attribute, `core.autocrlf` other than false, `core.filemode=false`, `core.symlinks=false`, `core.ignoreCase=true`, an assume-unchanged or skip-worktree index entry, or a submodule gitlink) is keyed by its HEAD commit instead, and only while the tree the worktree holds, written the same way through a fresh scratch index from every non-ignored file's bytes, is HEAD's tree; no stat data is consulted. A checkout with `core.ignoreCase=true`, whose tree would fold a new path into a tracked one, is never keyed that way. That key also carries a fingerprint of every HEAD path as it sits on disk, read without git's conversions (a file's bytes and permission bits, a symlink's target, and a checked-out submodule's own clean HEAD and fingerprint taken the same way; any other gitlink state is a miss), so an unchanged checkout still reuses a pass and any uncommitted byte is a miss, including one git normalises away (a line ending). A verdict is recorded only for a run that completed and left the key unchanged, with its complete redacted output, its duration and where and for which workstream it was recorded. The latest verdict for a key wins, and only a pass is reused: a recorded fail never short-circuits a run, and a pass is reused only within seven days of recording and when its recorded duration fits the reusing site's test timeout. Expired receipts are ignored, not pruned. The merge gate's suite and its post-rebase leg, and post-rebase verification on the landing, PR and resolve paths (the gate's command and test-kind required checks), read and write the cache; build commands are never cached. The merge gate's suite, post-rebase tests and required test checks collect the repo's build adapter facts as the test stage does, before side-effect cleanup. Required checks always execute as project commands without verdict lookup or recording; a failure whose every failing test the workstream's baseline recorded before the story, named from those facts alone (never the console output, and never on incomplete facts or on build-unproven facts without a build that passed on the same content), parks with no judge, FIX or recovery question and is offered to go-anyway through the `run_anyway` availability row, whose acceptance (`workstreams.merge_gate_acceptance`, the tests and tested revision) the next gate honours for exactly those failures at that revision ([WF: Merge-Gate Recovery Decision](../WF.md#merge-gate-recovery-decision)). The merge gate's judge-requested re-run of a suite or post-rebase test failure runs through the cache without reuse, so its verdict replaces the failed one; its re-run of a post-rebase build or a required check runs as a project command, uncached ([WF: Merge-Gate Recovery Decision](../WF.md#merge-gate-recovery-decision)). In the approved-PR chute alone, a clean rebase of a proven pre-rebase tree onto a target whose every change since the tip's fork point is a workflow-owned REQS/SPEC file (`specArtifactFiles` under `SpecMode.OwnsRepoArtifacts`, one `git diff-tree --no-renames` over the whole range, failing closed) is not verified at all: `DecidePostRebaseCheck` returns `document_only` after recovery, conflicts and the migration step and ahead of `workflow.post_rebase_test`, `gates.commit_check` and `fast_test_cmd`, and the verification runs only recorded repair checks. It reads no verdict beyond the proof and records none -- the keys are unchanged, so the documents stay part of tree identity -- and its `post_rebase_check` row (gate `document_only`) names the retained proof, the covered and new target revisions and the paths ([WF: Post-rebase check](../WF.md)). Every later preparation in the same hold of `RunMergeApprovedLocked` -- both `prepareAgain` paths, the behind-base push refusal and the base re-read before the forge merge -- takes it too: the loop keeps the exemption it was last verified by (`retainedDocumentOnly`: the proof, its covered target revision and the head the preparation left) in a local, never stored, and when `ProvePreRebasePass` finds no fresh proof but the pre-rebase tip is that head, the retained proof stands and the range runs from its covered revision to the new target (`documentOnlyAdvanceFrom`). Any other verification clears it; an activity retry starts again from the first preparation's lookup. The rule is pinned per attempt the way automatic rebase recovery is: `runPRApproved` sets `RunnerMergeInput.DocumentOnlyTargetExemption` on the lock input from a `workflow.GetVersion` change before `AcquireMergeLock`, and the runner reads it from that recorded stage input, never from its own binary version, so an attempt whose history predates the change keeps its original proof rules through replay, activity retries and every later preparation in its hold. The local merge leg records no such marker. Every other narrowed post-rebase verification reads the store twice: before the rebase it looks up a full-command pass for the pre-rebase tree as its proof, and its fast check reads and writes its verdict under the fast-check key, whose touched-file digest covers the both-sides list the merge gate's post-rebase fast check is handed -- the branch's own paths against the new merge base and the base's paths between the merge bases either side of the rebase -- so a verdict recorded against either side's list alone never matches it. When the fast check is selected, that proof also comes in a paired form for the plan's last micro-commit M: a passing test-stage run of the merge gate's own command for the workstream whose execution names M (the full leg), paired with a later passing test-stage fast-check run for the same workstream and M keyed to exactly the tree the rebase judges (the fast leg), both records admitted under the store's own reuse rules -- age, timeout fit, exec environment. The fast leg's tested commit must be the judged commit's parent, and the full leg's that same commit or a branch head the workstream's recorded clean sync rebases alone carried to it (`LookupStageMicrocommitPass`'s carried answer for the parent). A carried full leg pairs only with a fast leg handed both sides' paths, the base's taken from the merge base the full leg's tested commit sat on: the proof keys the judged tree's fast check with that list, as the test stage keyed the fast check standing in for the carried pass, so a fast pass handed the branch's paths alone never matches. The judged commit is also cross-checked against the newest commit the project's chain recorded for M, so it is M's own commit and not any replacement that merely shares the pair's tree and parent, and a rebase between the two passes that was not a recorded clean sync rebase, a rebase between the fast leg and the judged tree, or one over the recorded commit breaks the pairing. The fast leg's execution must carry the test stage's fast-check site, so a fast pass any other site recorded never pairs. A verification that narrows on the pair records one `test_verdict_reused` row naming both of its passes and, for a carried full leg, the rebase range it was carried across: its tested commit and the judged commit's parent. For the merge gate after a clean rebase, that is what counts as full evidence: the pre-rebase full pass -- or the pair, a carried one included -- plus the passing both-sides fast check on the rebased tree, whose acceptance is recorded by a `test_verdict_reused` row naming the full pass (the pair's row, or a single proof's own naming the full pass and the fast pass that rests on it); the gate then runs its other checks -- whitespace fix, up-to-date, diff and conflict-marker checks -- and finishes -- required verification, secret scan, Ready -- without running its suite again on the rebased tree, unless those checks commit over it (a whitespace normalisation): the suite then judges the head they ship, as at entry. The per-commit test stage counts the same evidence for the plan's last undone micro-commit after clean sync rebases ([WF: Phase 2: Implementation](../WF.md#phase-2-implementation), **Fast check in the test stage**): that micro-commit's full pass recorded on an earlier branch head that the workstream's recorded clean sync rebases alone carried to the head the stage runs on (`LookupStageMicrocommitPass`'s carried answer), plus a passing fast check on that head handed both sides' paths, the base's taken from the merge base the pass's tested commit sat on to the current one, so the chain's whole range is one list under one fast-check key. The stage narrows only on the merge gate's post-rebase decision (`DecidePostRebaseCheck`) with that pass as the proof and the migrations both sides added across the range read as the migration step reads them (`MigrationsAcrossRebase`, over the merge bases the list was taken between), and accepts its passing fast check only once a `test_verdict_reused` row naming the carried pass, the fast check's pass the verdict store retained and the range the full pass was carried across -- its tested commit and the head -- is recorded; a full decision or a list that cannot be taken or carried runs `merge_gate_test_cmd` on the head, and a fast check that fails or cannot resolve its test target, or whose pass is not retained or whose row cannot be recorded, is followed by it on the same tree, executed either way rather than answered from a recorded pass, and that run is the head's own full pass. The merge gate's own suite, when it needs no rebase, accepts the same pair, a carried one included, in place of running its command: a full pass recorded for exactly the tree it judges is reused as always, and when none is, the pair stands in, recording the same row and leading the gate's stage log with the same note. The gate's judge-requested re-run, a recovery verification and a FIX's required-verification command never consult the pair, and a pair-answered suite does not discharge a pending required verification: its recorded command runs even when it matches the configured suite. The per-commit test stage's test phase reads and writes it too, for the impl-phase test command and an automatic FIX's test-kind required verification, keyed by the argv run from the worktree root; its build phase and a build-kind required verification are not cached, and a run that exits non-zero but passes through baseline exclusion is recorded as a fail. The committed-breakage probe and the merge-gate base comparison read and write it as well. They look up the revision they would test before creating their throwaway worktree, with the key a fresh checkout of that revision would get, computed without a checkout; the lookup is a miss, and the site creates its worktree and runs, when that revision would be keyed by clean HEAD (a `.gitattributes` file or a converting attribute or setting, case folding, or a submodule gitlink) or when argv[0] resolves to a path inside the checkout. A verdict's provenance records which key form it used. Every reuse records a `test_verdict_reused` timeline row naming the command, the key form and its tree or HEAD commit, where and by whom the pass was recorded, and when. A reuse whose row cannot be recorded is not a reuse: the command runs as on a miss. A pass recorded by a runner other than a stage is reported by that runner and trusted on reuse. `hashd test [--] <command...>` also writes the cache: it runs the command in the current directory of a git worktree, computes the key before and after the run with the same key function, and posts a completed run whose key did not change to `POST /test-verdicts` with site `hashd test`. A report whose key carries a touched-file digest or a project environment digest is refused, since `hashd test` never computes one: it runs the command in the caller's own environment, without the project's entries. Its pass is reported by whoever ran it. The server attributes such a verdict only from records it holds, and the two attributions have separate conditions. The workstream is attributed when the request's forwarded run identity names a workstream whose live `runner_run_id` is that run; otherwise the verdict is attributed to no workstream and no commit. The commit is attributed, on top of that workstream, only when an implement-stage invocation is registered for it and its recorded micro-commit selection resolves; a live run outside implement, or one without a selection, keeps its workstream attribution with no commit.
+**Test verdict cache.** In the approved-PR chute (`RunMergeApprovedLocked`), a clean rebase selects only the configured build, or no ordinary proof when the build is unconfigured or explicitly skipped. This local execution policy precedes file selection, migration-triggered full-proof rules and ordinary fast/full settings. Migration preparation and review stops still run, and the existing document-only exemption keeps its eligibility and omits the build too. Successful chute AI conflict resolution selects the configured build followed by the target repository’s `fast_test_cmd`, falling back to the existing full merge-gate command when no fast command is configured. This selection needs neither a fresh pre-rebase full-command receipt nor permission from ordinary fast/full settings. It reuses the both-sides touched-file handoff, fast verdict keys; a narrowed fast pass cannot discharge an unrestricted required command, even with identical argv. Resolution provenance is recorded only after the selected verification succeeds. Standalone recovery, earlier merge-gate verification, resolution eligibility and attempt counts remain unchanged; paths outside the chute keep their existing behavior. Further clean preparations in the same hold retain the earlier full-test proof as evidence without requiring a full-command receipt for each rebased tree. A preparation that needed no rebase reuses a recorded pass of the merge-gate test command for exactly the content the branch holds, and runs the command only when none is recorded. A command that runs there still validates its exit tree, so a pass on content the command changed is not recorded for reuse. In chute and recovery modes the build and the test confirm a passing run's tree by its tracked content: the checkout fingerprint over the tree's paths (the snapshot tree's for the build, so the files a regeneration commits count, and HEAD's for the test) must at command exit match the committed tree, with HEAD unchanged, and untracked files a passing command leaves are handled by the gate side-effect policy (`build_side_effects`), not by tree confirmation. A key or git error a reading meets is logged with the workstream and the command, never dropped. A passing run whose input tree cannot be confirmed is an operational stop (`EvidenceError`), not a `merge_test_failed` park, while a passing run that changed tracked content or differs from the committed tree still parks at `merge_test_failed` with an authored Diagnostic naming the reason and the paths. The build uses the existing regeneration handling. Required commands remain independent: each preparation refreshes durable obligations, executes unpaid commands through the shared required-check loop and discharges only the commands actually paid. A build-only pass neither claims a full-command verdict nor retires unrelated failures. The `post_rebase_check` timeline and attempt evidence name the selected build or no-proof policy and the actual command executions, without manufacturing a full-test pass. A project test command's verdict is recorded under the project's `gate-receipts/` directory, one file per key. The key is the git tree of everything the command could observe (tracked changes and non-ignored untracked files, written through a scratch index so the worktree and its index are untouched), the argv with its working directory relative to the worktree root, and the resolved path and content digest of the executable argv[0] names there. Workstream, branch, destination SHA, worktree path and timeout are not part of it, nor is HEAD outside the clean-HEAD form below. When the per-commit fast check recorded the verdict, the key also carries the sha256 of the touched-file list it was handed: such a verdict is reused only for the same command, content and touched set, and never matches a full-command lookup. When the command ran with a project environment (the project's entries, with the target repo's over them by name), the key also carries the environment's digest, the sha256 of its entries' names, types and versions, never a value: every write to an entry gives it a new version, so a pass recorded under one environment is never reused for a run under another, and a key with no entries carries no digest. When the environment has a secret or a credential entry, the key carries the digest a second time as its credentials mark, and the store neither reuses nor records a verdict under such a key; the key still names the checkout, which the merge gate's judge-requested re-run compares before it runs: the checkout must still be the tested content the failed verification's key named. A checkout whose tree cannot name its content (a `.gitattributes` file or a converting attribute, `core.autocrlf` other than false, `core.filemode=false`, `core.symlinks=false`, `core.ignoreCase=true`, an assume-unchanged or skip-worktree index entry, or a submodule gitlink) is keyed by its HEAD commit instead, and only while the tree the worktree holds, written the same way through a fresh scratch index from every non-ignored file's bytes, is HEAD's tree; no stat data is consulted. A checkout with `core.ignoreCase=true`, whose tree would fold a new path into a tracked one, is never keyed that way. That key also carries a fingerprint of every HEAD path as it sits on disk, read without git's conversions (a file's bytes and permission bits, a symlink's target, and a checked-out submodule's own clean HEAD and fingerprint taken the same way; any other gitlink state is a miss), so an unchanged checkout still reuses a pass and any uncommitted byte is a miss, including one git normalises away (a line ending). A verdict is recorded only for a run that completed and left the key unchanged, with its complete output kept as captured (project-env secrets are still scrubbed by exact value through `commandexec`; URL userinfo and Authorization headers are not pattern-scrubbed because credentialed URLs are refused up front by `gitnet.RefuseCredentialedURLs` -- an admission that checks only the inputs hashd itself is handed, config values and clone and remote URLs, never the captured output, so a credential a command or hook prints itself is outside those protections and is captured as printed, and an agent's output is never scrubbed), its duration and where and for which workstream it was recorded. The latest verdict for a key wins, and only a pass is reused: a recorded fail never short-circuits a run, and a pass is reused only within seven days of recording and when its recorded duration fits the reusing site's test timeout. Expired receipts are ignored, not pruned. Only baseline commit associations (`commits` in the verdict index), the verdict files they hold, and the `content` entries that point at those files are evicted; execution records, story evidence, transcripts and `test_result` metadata are never deleted. When a story ends (close, close without changes, abandon, or its archive's completion after a merge), the verdict files its workstream recorded (`provenance.workstream_id`) are deleted and the `content` entries pointing at them cleared, except those still named by an unfinished workstream's references ((c) below) or by a commit association, which stay with the housekeeping sweep. A baseline commit association is kept while any of these holds: (a) it matches the current observed tip (`ReadObservedTarget`) of an applicable branch on its repository (the project's configured base branch, or per repo in multi-repo, and each unfinished workstream's target branch); (b) it matches an unfinished workstream's recorded `base_sha`; (c) its verdict reference is named by an unfinished workstream's `BaselineSource` (`verdict_reference`), `BaselineAcceptance`, `MergeGateAcceptance` baseline source, latest passing `post_rebase_check` row (`test_evidence` or carried `pre_rebase_pass`), or `merge_landed` row (`verdicts`); or (d) its verdict record was recorded by an unfinished workstream (`provenance.workstream_id`), where unfinished means any non-terminal stage (or a non-terminal linked story) or a merged workstream whose archive is unfinished. Any undecidable case (an empty or `NeedsObservation` tip, an unresolvable branch, or a failed read) is kept. Once none of (a) through (d) holds, the housekeeping sweep (`RunHousekeepingSweep`) reads retention through the read-only project database handle while holding the verdict store's writer lock and, under that lock, deletes the verdict file under `records/` unless a retained association or (c) still uses it, and then removes the association and every `content` entry that points at that file; an association whose verdict file is missing is removed by the next sweep unless it is retained or any repository is undecidable. A missing verdict file is a miss everywhere, including when a landing records its verification: the landing is recorded without that verdict and nothing fails, and the next provisioning, retry, or pass reuse at that commit runs the tests. A record file under `records/` that exists but cannot be read or decoded is likewise a miss everywhere, and is reported once per server process as a log warning naming the file. The merge gate's suite and its post-rebase leg, and post-rebase verification on the landing, PR and resolve paths (the gate's command and test-kind required checks), read and write the cache; build commands are never cached. The merge gate's suite, post-rebase tests and required test checks collect the repo's build adapter facts as the test stage does, before side-effect cleanup. Required checks always execute as project commands without verdict lookup or recording; a failure whose every failing test the workstream's baseline recorded before the story, named from those facts alone (never the console output, and never on incomplete facts or on build-unproven facts without a build that passed on the same content), parks with no judge, FIX or recovery question and is offered to go-anyway through the `run_anyway` availability row, whose acceptance (`workstreams.merge_gate_acceptance`, the tests and tested revision) the next gate honours for exactly those failures at that revision ([WF: Merge-Gate Recovery Decision](../WF.md#merge-gate-recovery-decision)). The merge gate's judge-requested re-run of a suite or post-rebase test failure runs through the cache without reuse, so its verdict replaces the failed one; its re-run of a post-rebase build or a required check runs as a project command, uncached ([WF: Merge-Gate Recovery Decision](../WF.md#merge-gate-recovery-decision)). In the approved-PR chute alone, a clean rebase of a proven pre-rebase tree onto a target whose every change since the tip's fork point is a workflow-owned REQS/SPEC file (`specArtifactFiles` under `SpecMode.OwnsRepoArtifacts`, one `git diff-tree --no-renames` over the whole range, failing closed) is not verified at all: `DecidePostRebaseCheck` returns `document_only` after recovery, conflicts and the migration step and ahead of `workflow.post_rebase_test`, `gates.commit_check` and `fast_test_cmd`, and the verification runs only recorded repair checks. It reads no verdict beyond the proof and records none -- the keys are unchanged, so the documents stay part of tree identity -- and its `post_rebase_check` row (gate `document_only`) names the retained proof, the covered and new target revisions and the paths ([WF: Post-rebase check](../WF.md)). Every later preparation in the same hold of `RunMergeApprovedLocked` -- both `prepareAgain` paths, the behind-base push refusal and the base re-read before the forge merge -- takes it too: the loop keeps the exemption it was last verified by (`retainedDocumentOnly`: the proof, its covered target revision and the head the preparation left) in a local, never stored, and when `ProvePreRebasePass` finds no fresh proof but the pre-rebase tip is that head, the retained proof stands and the range runs from its covered revision to the new target (`documentOnlyAdvanceFrom`). Any other verification clears it; an activity retry starts again from the first preparation's lookup. The rule is pinned per attempt the way automatic rebase recovery is: `runPRApproved` sets `RunnerMergeInput.DocumentOnlyTargetExemption` on the lock input from a `workflow.GetVersion` change before `AcquireMergeLock`, and the runner reads it from that recorded stage input, never from its own binary version, so an attempt whose history predates the change keeps its original proof rules through replay, activity retries and every later preparation in its hold. The local merge leg records no such marker. Every other narrowed post-rebase verification reads the store twice: before the rebase it looks up a full-command pass for the pre-rebase tree as its proof, and its fast check reads and writes its verdict under the fast-check key, whose touched-file digest covers the both-sides list the merge gate's post-rebase fast check is handed -- the branch's own paths against the new merge base and the base's paths between the merge bases either side of the rebase -- so a verdict recorded against either side's list alone never matches it. When the fast check is selected, that proof also comes in a paired form for the plan's last micro-commit M: a passing test-stage run of the merge gate's own command for the workstream whose execution names M (the full leg), paired with a later passing test-stage fast-check run for the same workstream and M keyed to exactly the tree the rebase judges (the fast leg), both records admitted under the store's own reuse rules -- age, timeout fit, exec environment. The fast leg's tested commit must be the judged commit's parent, and the full leg's that same commit or a branch head the workstream's recorded clean sync rebases alone carried to it (`LookupStageMicrocommitPass`'s carried answer for the parent). A carried full leg pairs only with a fast leg handed both sides' paths, the base's taken from the merge base the full leg's tested commit sat on: the proof keys the judged tree's fast check with that list, as the test stage keyed the fast check standing in for the carried pass, so a fast pass handed the branch's paths alone never matches. The judged commit is also cross-checked against the newest commit the project's chain recorded for M, so it is M's own commit and not any replacement that merely shares the pair's tree and parent, and a rebase between the two passes that was not a recorded clean sync rebase, a rebase between the fast leg and the judged tree, or one over the recorded commit breaks the pairing. The fast leg's execution must carry the test stage's fast-check site, so a fast pass any other site recorded never pairs. A verification that narrows on the pair records one `test_verdict_reused` row naming both of its passes and, for a carried full leg, the rebase range it was carried across: its tested commit and the judged commit's parent. For the merge gate after a clean rebase, that is what counts as full evidence: the pre-rebase full pass -- or the pair, a carried one included -- plus the passing both-sides fast check on the rebased tree, whose acceptance is recorded by a `test_verdict_reused` row naming the full pass (the pair's row, or a single proof's own naming the full pass and the fast pass that rests on it); the gate then runs its other checks -- whitespace fix, up-to-date, diff and conflict-marker checks -- and finishes -- required verification, secret scan, Ready -- without running its suite again on the rebased tree, unless those checks commit over it (a whitespace normalisation): the suite then judges the head they ship, as at entry. The per-commit test stage counts the same evidence for the plan's last undone micro-commit after clean sync rebases ([WF: Phase 2: Implementation](../WF.md#phase-2-implementation), **Fast check in the test stage**): that micro-commit's full pass recorded on an earlier branch head that the workstream's recorded clean sync rebases alone carried to the head the stage runs on (`LookupStageMicrocommitPass`'s carried answer), plus a passing fast check on that head handed both sides' paths, the base's taken from the merge base the pass's tested commit sat on to the current one, so the chain's whole range is one list under one fast-check key. The stage narrows only on the merge gate's post-rebase decision (`DecidePostRebaseCheck`) with that pass as the proof and the migrations both sides added across the range read as the migration step reads them (`MigrationsAcrossRebase`, over the merge bases the list was taken between), and accepts its passing fast check only once a `test_verdict_reused` row naming the carried pass, the fast check's pass the verdict store retained and the range the full pass was carried across -- its tested commit and the head -- is recorded; a full decision or a list that cannot be taken or carried runs `merge_gate_test_cmd` on the head, and a fast check that fails or cannot resolve its test target, or whose pass is not retained or whose row cannot be recorded, is followed by it on the same tree, executed either way rather than answered from a recorded pass, and that run is the head's own full pass. The merge gate's own suite, when it needs no rebase, accepts the same pair, a carried one included, in place of running its command: a full pass recorded for exactly the tree it judges is reused as always, and when none is, the pair stands in, recording the same row and leading the gate's stage log with the same note. The gate's judge-requested re-run, a recovery verification and a FIX's required-verification command never consult the pair, and a pair-answered suite does not discharge a pending required verification: its recorded command runs even when it matches the configured suite. The per-commit test stage's test phase reads and writes it too, for the impl-phase test command and an automatic FIX's test-kind required verification, keyed by the argv run from the worktree root; its build phase and a build-kind required verification are not cached, and a run that exits non-zero but passes through baseline exclusion is recorded as a fail. The committed-breakage probe and the merge-gate base comparison read and write it as well. They look up the revision they would test before creating their throwaway worktree, with the key a fresh checkout of that revision would get, computed without a checkout; the lookup is a miss, and the site creates its worktree and runs, when that revision would be keyed by clean HEAD (a `.gitattributes` file or a converting attribute or setting, case folding, or a submodule gitlink) or when argv[0] resolves to a path inside the checkout. A verdict's provenance records which key form it used. Every reuse records a `test_verdict_reused` timeline row naming the command, the key form and its tree or HEAD commit, where and by whom the pass was recorded, and when. A reuse whose row cannot be recorded is not a reuse: the command runs as on a miss. A pass recorded by a runner other than a stage is reported by that runner and trusted on reuse. `hashd test [--] <command...>` also writes the cache: it runs the command in the current directory of a git worktree, computes the key before and after the run with the same key function, and posts a completed run whose key did not change to `POST /test-verdicts` with site `hashd test`. When the command returns, `hashd test` kills the command's process group, as `commandexec` does for the project test command, so a process the command left in that group is stopped. A report whose key carries a touched-file digest or a project environment digest is refused, since `hashd test` never computes one: it runs the command in the caller's own environment, without the project's entries. Its pass is reported by whoever ran it. The server attributes such a verdict only from records it holds, and the two attributions have separate conditions. The workstream is attributed when the request's forwarded run identity names a workstream whose live `runner_run_id` is that run; otherwise the verdict is attributed to no workstream and no commit. The commit is attributed, on top of that workstream, only when an implement-stage invocation is registered for it and its recorded micro-commit selection resolves; a live run outside implement, or one without a selection, keeps its workstream attribution with no commit.
 
 ## Standing Rulings
 
@@ -1557,7 +1559,8 @@ told not to raise again. Rulings are the entries of
 | Record rulings with a reject | `POST /workstreams/{id}/reject` (`dismissals`) | `trigger:reject` | `hashd reject --dismiss "<finding-ref>: <reason>"` |
 | List the rulings | `GET /workstreams/{id}/acknowledged-concerns` | read | `hashd workstream acknowledged` |
 
-The POST is append-only and allowed in every state, like feedback. Its body
+The POST is append-only and allowed in every state, unlike feedback, which the
+terminal workstreams refuse. Its body
 takes exactly one of `finding_ref` (an internal reference `hashd review show` prints
 or a stored `forge#<id>` thread reference `hashd show` prints) or
 `covers` (free text), a required `reason`, an optional `class` and an optional
@@ -1753,7 +1756,7 @@ Answer paths, accepted Arc planning and `draft_failed` are unchanged.
 
 An implementing story takes no edit: its criteria and content change only in
 planning, which `hashd replan` returns it to. Its `update_criteria` refusal
-(`story.content_locked`) names the replan that keeps the most of its lane:
+(`story.content_locked`) names the replan that keeps the most of its workstream:
 from the micro-commit in progress, or whole when none is undone
 (`implementingReplan`). `POST /stories/{id}/edit` on it is refused
 (`edit.state_ineligible`) with the full replan as its next step
@@ -1780,9 +1783,17 @@ The server's in-process broker delivers live notifications through
 consumers; full subscriber buffers drop frames. This SSE endpoint has no replay;
 clients recover state and recorded history through REST reads.
 
-FSM transition paths and notification emitters record durable events in SQLite
-alongside live publication. State mutation, event recording, and delivery are not
-universally atomic; a delivered frame does not prove its event row was saved.
+FSM workstream and story transitions (the `fsm.TransitionWorkstream` family and
+`fsm.TransitionStory`) insert their `state_changed` / `story_changed` row in the
+CAS transaction that writes the status, through `RecordStateChanged` /
+`RecordStoryChanged`, from the status the CAS compared against to the new one; a
+failed insert rolls the status back, and a refused or no-op transition writes
+nothing. They publish the frame only after that transaction commits: themselves
+when they own the commit, otherwise through the caller's collector
+(`fsm.CollectTransitionPublication`), which the caller runs after its own
+commit. Notification emitters record durable events in SQLite alongside live
+publication. A delivered frame does not by itself prove an event row: some
+frames, such as `PublishStoryChanged`'s, record none.
 The project-scoped emitters whose frames can carry `attention` -- the
 `Emit*`/`Record*` paths for `state_changed`, `operation_result`,
 `story_changed`, `clarification_changed`, `run_failed`,
@@ -2206,11 +2217,15 @@ Removal does not stop running work. A run that started before removal re-creates
 
 ## Agent credentials and auth preflight
 
-Remote runner assignments using project or server credential source receive only the selected shared registration's scope and non-secret identity; the runner gives the agent a loopback forwarder address and placeholder key, and each request through the assignment's agent proxy reads the shared key on the server and sends it upstream in the declared API-key header form. The server refuses proxy requests and health reports when the launch-selected source differs from the project's current source. Each upstream response identifies the registration it used to the runner's forwarder, which observes it before removing that metadata from the agent's response; health and limit writebacks therefore follow replacement keys within the selected scope.
+Remote runner assignments receive the ladder's inputs: the owner's registration (a proxy sign-in with no secret, a push sign-in access-only) and every shared key the ladder can select, in ladder order, as non-secret identity; the runner walks the same ladder a server-local launch walks, probing the owner's harness login in its own home. A shared rung gives the agent a loopback forwarder address and placeholder key, and each request through the assignment's agent proxy reads the shared key on the server and sends it upstream in the declared API-key header form. The forwarder pins the rung its launch selected, and the server authorizes the request against that rung; health reports name the same rung, and usage limits are recorded only on a subject the attempt's ladder could have produced. Each upstream response identifies the registration it used to the runner's forwarder, which observes it before removing that metadata from the agent's response; health and limit writebacks therefore follow replacement keys within the selected rung.
 
-The project-wide `agents.credential_source` selects `owner` (the default), `project`, or `server` for every agent launched by its stages. Under `owner`, the personal registration and harness-login policy below applies, and shared registrations are never read. For server-local runs, `project` reads only that project's shared API key and `server` reads only the server's shared API key, in both solo and team mode. Neither shared source falls back to a personal registration, an owner harness login, project credential variables, or the host environment. A missing or dead shared key refuses at preflight and launch, naming the selected scope, `hashd agents login <agent> --scope project|server --method api-key`, and the alternative of setting `agents.credential_source` back to `owner`.
+Every launch picks its account by one ladder, on the server host and on any runner, in solo and team mode: the owner's (or requester's) sign-in on the launching machine first, then the project key, then the team key, then the existing sign-in refusal. The owner rung is the personal registration and harness-login policy below: a live registered credential stands in for the harness-login probe, a manual one is ignored, a sign-in probe that could not answer refuses at once and never falls through to a shared key, and a dead registration or a signed-out login moves on to the shared rungs. A shared rung is skipped, never refused, when its key is missing or dead or the agent's API-key proxy form does not cover the launch's stage transports. In solo mode the host-environment fallback and a profiled agent's project credential variable stay, but only after both shared keys were found unavailable, so a registered key is never skipped in favour of an unverified host login. The `agents.credential_source` setting that used to pick one scope for all of a project's runs is removed; a forward migration clears stored copies, and the runs that setting used to send through a shared key now use the owner's sign-in wherever the owner has one.
 
-Shared keys reach server-local runs only through the agent's declared API-key proxy: the run gets a loopback forwarder and a placeholder key, every other declared credential variable is cleared, and no owner credential file is materialized. Claude and Codex declare an API-key proxy. Claude's upstream is fixed to https://api.anthropic.com, its base URL is the forwarder's origin, and the key is sent in `x-api-key`. Codex's upstream is fixed to https://api.openai.com, its base URL is the forwarder's origin with the `/v1` prefix Codex appends its request paths to, and the key is sent as `Authorization: Bearer <key>`; a provider or `base_url` set in a Codex `config.toml` does not apply to shared-key runs. An agent without an API-key proxy form, or a launch path its proxy cannot hold to the shared key (Codex's app-server chat transport), is refused before launch, naming the stage and the alternatives of owner source or a different stage agent. The existing local proxy wiring resolves the selected shared registration anew for each upstream request. Completion health and usage-limit subjects identify the shared registration; credential provenance records project (with its name) or server, while work ownership, cost, usage, and lineage attribution continue to identify the work owner.
+Before dispatch the server can answer the same ladder for a runner without contacting it. `credinject.Service.RunnerSignIn` walks `credentialFor` as `Check` does (nothing launched, materialized or refreshed), with one substitution: the owner's-own-sign-in rung is not probed but answered from the runner's stored login observation for the story owner and agent (`runners.login_observations`), which the caller reassesses with `credinject.ReassessLoginExpiry` first. A recorded `signed_in` or `close_to_expiry` is usable. A recorded `signed_out` (an expired login included), `unreadable` or `unsupported` is a sign-out carrying the record's reason: the ladder continues to the shared keys and solo's host and project-environment fallbacks exactly as a launch would, and refuses only when none answers, with the sign-in Diagnostic naming the runner and the recorded reason. A live registration, a shared key covering the stage transports, an agent hashd keeps no credential for, and solo's fallbacks are usable as the ladder already decides, and a dead registration with no shared key refuses whatever the record says. With no record, or one that says `unknown`, the verdict is undetermined: the work goes ahead and the runner's own preflight decides. `hashd run` (`POST /stories/{id}/run`) asks it for every runner, local and remote alike, through `refuseRunnerSignIn` (`server/internal/api/runner_signin_gate.go`) for each agent the project assigns, after the offline check for a placed story and right after runner choice for an unplaced one, before a workstream is claimed, provisioned or dispatched; a refusal is 409 with preflight's credential Diagnostic and the `hashd story runner set` step that moves the story to another runner. `hashd story edit` (`POST /stories/{id}/edit`), `hashd story answer` (`POST /stories/{id}/answer`) and the edit that a story round's final individual answer resumes are refused the same way, through `editPlacement`, for the one agent the `pm_edit` stage launches. The check runs right after the story is placed (a runner chosen there stays) and before the edit is dispatched. No edit starts, pending clarifications are neither superseded nor answered, and the story stage does not change. The 409 carries the same Diagnostic and move-story step. For the final-answer resume the saved answer stays, and the refusal says to retry with `hashd story edit` once the sign-in is fixed, which renders the saved answers. Plan, clarify, split, criterion return, AC amendment and Arc proposal dispatches share `planningPlacement` without this check.
+
+`hashd status` (`GET /status`) reports the same verdict as warnings, from stored records only, and never refuses. It takes an optional `project` query parameter; the CLI sends the selected project when there is one (`--project`, the current project, `HASHD_PROJECT`, or the only configured project on a local server). A given project passes the shared project-visibility check (`requireProjectVisibility`), and a project the caller cannot view fails the request; nothing else does. For the caller (`ResolveActingUserID`; an unconfigured identity gets no warnings), status takes the project's assigned agents (`preflight.ReadAssignedAgentStages`), or the server's default stage agents with no project, and every non-revoked runner whose Fleet login owners (`RunnerLoginOwners`, read in one `AuthReadSnapshot`) include the caller, local and remote alike. Each owner-login refusal (`credential_source` `harness_login`) is one warning per runner and agent: the verdict's own Diagnostic, naming the runner, the agent, the recorded reason and the sign-in step. A refusal from an earlier rung, such as a dead registration, holds on every runner and is reported once for its agent. No runner is contacted, so no record or an `unknown` one warns nothing; a read error is logged and skipped. The CLI renders each warning in full, in server order, under the Health line after any refresh problems; with none, its output is unchanged.
+
+Shared keys reach runs only through the agent's declared API-key proxy: the run gets a loopback forwarder and a placeholder key, every other declared credential variable is cleared, and no owner credential file is materialized. Claude and Codex declare an API-key proxy. Claude's upstream is fixed to https://api.anthropic.com, its base URL is the forwarder's origin, and the key is sent in `x-api-key`. Codex's upstream is fixed to https://api.openai.com, its base URL is the forwarder's origin with the `/v1` prefix Codex appends its request paths to, and the key is sent as `Authorization: Bearer <key>`; a provider or `base_url` set in a Codex `config.toml` does not apply to shared-key runs. An agent without an API-key proxy form, or a launch path its proxy cannot hold to the shared key (Codex's app-server chat transport), is never selected on a shared rung: the ladder answers with the next rung or, when nothing else answers, the sign-in refusal. The existing local proxy wiring resolves the selected shared registration anew for each upstream request. Completion health and usage-limit subjects identify the shared registration; credential provenance records project (with its name) or server, while work ownership, cost, usage, and lineage attribution continue to identify the work owner.
 
 Agent authentication preflight delegates to the agent CLI's own status command. New agents declare `verify_auth` in `server/internal/config/defaults.yaml`; exit 0 means authenticated, non-zero means unauthenticated. If an agent has no reliable auth-status verb, omit `verify_auth` and skip preflight auth guessing rather than inspecting private credential files.
 
@@ -2247,11 +2262,70 @@ the launch policy's own rule) is named in the read's one-line `notice` with
 `hashd agents logout <agent>`. A lost mutation reply, or a connection lost
 after sending, answers 503 for a read to settle, and nothing repeats the
 mutation.
+The runner's login entry (`runners.login_observations`, the owner's record the
+pre-dispatch check reads) is written by `recordRunnerLogin` from every runner
+answer the server sees for it: each `GET /agents/{agent}/login?runner_id=` read
+(`observeRunnerLogin`), and each sign-in, complete-sign-in and sign-out reply,
+recorded for the acting owner and agent on that runner. The runner reads the
+login (`credinject.ObserveLocalLogin`) for a mutation reply only once its
+attempt has ended; until then the reply says `unknown`, which the server never
+records (`recordRunnerLoginReply`), so a recorded refusal stands while an
+attempt runs. When an attempt ends the runner reads the login and delivers the
+reading on the check-in that end wakes (`POST /runner/check-in`, body
+`logins`), which records it in the check-in's transaction
+(`api.RecordRunnerLogins`), so the finished state is recorded whether or not
+anyone reads Fleet again. The runner keeps an undelivered reading across its
+connections, so a check-in that fails, or a stream that ends first, leaves it
+for the next check-in, a new connection's first included. Every entry is dated
+by the runner's `observed_at`, and an observation older than the recorded one,
+to the nanosecond, never replaces it. `hashd agents login`
+and `hashd agents logout` (an already signed-out logout included), on the
+server's local runner or a paired one, end with that same `?runner_id=` read
+(the local runner, or the paired runner's own ID), so the command records what
+the runner now reports; a read that fails or finds the runner unavailable is
+reported as a Diagnostic, never as a refreshed record. On a paired runner with
+no hashd connection of the person's own, the command does not read through the
+default server and fails with that Diagnostic, naming Fleet as the step that
+refreshes the record. A later successful sign-in thus replaces a recorded
+refusal.
+A runner's own sign-in refusal is recorded the same way. When a run's
+preflight fails, or an edit's `pm_edit` launch is refused or fails, because the
+runner refused the story owner's own sign-in there (the
+`credinject.credential_missing` refusal, or a launch classified
+`agent_needs_login`, whose `credential_source` is `harness_login`), the server
+records that runner's entry for the owner and agent as `signed_out`, with the
+refusal's title as its reason and dated when the runner observed it (the
+`observed_at` that `agents.SignInDiagnostic` stamps), so a refusal landing
+after a newer reading of that login (a sign-in since) does not replace it,
+where it lands the failure:
+`RunnerWriteResult` and `RunnerNotifyRunOutcome` for the run's failed
+preflight, for every such refusal among preflight's problems (the leading
+Diagnostic and each of its `additional_problems`, whichever problem leads),
+and `EditFinalizeFailure` for the edit, all through
+`api.Server.RunnerSignInRefused`. pm's rebuilt `agent_auth` failure carries the
+refusal's `agent`, `runner_id`, `owner_id`, `credential_source` and
+`observed_at` in its Data for this, and a launch that found the agent needs a
+login is that sign-in's Diagnostic, naming the runner and its sign-in
+recovery; the runner's checks are unchanged. A recorded refusal among
+preflight's `additional_problems` is also kept whole in the failure's
+`related`, so the failure renders its runner and sign-in recovery whichever
+problem leads. The next `hashd run` or edit for
+that owner and agent on that runner is then refused before dispatch. A refusal
+from an earlier rung of the ladder (a dead registration,
+`credinject.credential_dead`) records nothing and is surfaced unchanged. For a
+recorded refusal the surfaced failure also names the `hashd story runner set`
+step that moves the story to another runner once, after the failure's existing
+help: on the run's `run_failed` payload (its Diagnostic and next steps) and on
+the failed preflight stage's Diagnostic that the retained standing error
+reads, and in the edit's failure Diagnostic. A record
+write that fails is logged, and the failure lands without it.
 
 
-Team-server runs act as the linked story owner: users register their own agent credentials (`hashd agents login <agent>`), stored sealed in `agent_credentials` on the system DB (`server/internal/agentcred`), and `server/internal/credinject` injects them into agent subprocesses via the `agents.CredentialInjector` hook in `RunStageWithOptions`. The Web Agent logins page (settings, account scope) leads each row with the agent's own sign-in, read per agent from `GET /agents/{agent}/login`: whether the user is signed in, which login runs use, and the `hashd agents login <agent>` command; registering a credential there is the fallback. The TUI settings modal (`s`) does the same: each agent row leads with the agent's own sign-in, read off the UI thread from `GET /agents/{agent}/login` through `hashd_client.server_client.get_agent_login`, and its credential form (paste or lift) is the fallback. In both, removing a registered credential also runs the agent's own sign-out in that row's login folder on the server machine, through the selected-runner sign-out (DELETE /agents/{agent}/login with the server's local runner_id) after DELETE /agents/{agent}/credentials succeeds, and the removal and the sign-out are reported as two outcomes. Under the owner credential source, policy is registered-credential-wins in both modes; with nothing registered, a claude or codex run uses the owner's own signed-in harness login on the host that runs the agent (`credinject` login folders), and with neither, team mode refuses the run at its preflight stage and at launch. Claude, codex, OpenCode, Copilot, Qwen and Kimi runs are *profiled* (their `agents.<name>.run_home` declaration in `defaults.yaml`, read through `config.AgentRunHome`): every run starts from its own home, `<homes>/<owner>/<agent>/runs/<run>-*/` (0700), where `<homes>` is the one agent-homes store the server shares with its local runner, in that runner's own root (`runnerlayout.AgentHomesRoot` under `runnerlayout.LocalRunnerRoot`, `<ops>-runner`), set as `HOME` (for claude also `CLAUDE_CONFIG_DIR=<home>/.claude`; for OpenCode `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` inside it, empty `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`, and `OPENCODE_DB` alone in the owner home `<owner>-opencode/`, whose session database is kept; for Copilot empty `GH_CONFIG_DIR` and `XDG_CONFIG_HOME`, its `COPILOT_HOME` being the owner home `<owner>-copilot/`, whose `session-state/` is kept; for Qwen empty `QWEN_RUNTIME_DIR`, `QWEN_CODE_TRUSTED_FOLDERS_PATH`, `QWEN_CODE_MCP_APPROVALS_PATH`, `QWEN_CODE_HOOK_APPROVALS_PATH` and `QWEN_CODE_MEMORY_BASE_DIR`, its `QWEN_HOME` being the owner home `<owner>-qwen/`, whose `projects/*/chats` is kept; for Kimi `KIMI_CODE_HOME` the owner home `<owner>-kimi/`, whose `sessions/` is kept), seeded with a `.gitconfig` holding only the project's `git_name`/`git_email` and `safe.directory` for the worktree, and removed when the run's `Done` fires and at server start. Nothing in the server user's home reaches the run: no agent config, plugins, skills or MCP servers, no `~/.gitconfig`, no `gh` login. A profiled run never uses the host's own agent login, in either mode: with no live registered credential it runs on the owner's own signed-in harness login (claude, codex) when there is one, and otherwise only on a credential variable in the effective launch environment, after project auth-mode filtering and declared-env precedence (`agentAPIKeyEnvVars`, checked through `agents.HasCredentialEnv`), and otherwise refuses with the `credinject.credential_missing` Diagnostic naming `hashd agents login <agent>`. The stage preflight and doctor's agent row ask that policy (`agents.CredentialCheck`, `credinject.Service.Check`) instead of the agent's `verify_auth`, which reads the host login. A project-level run (detect, project describe) uses the credential of the person who asked for it, the server owner on a single-user server. A launch that names nobody is refused before it starts. Single-user host fallback is left only for an agent that is not profiled, and every supported agent is. Credential health lives on the row (`unverified/ok/expired/revoked/conflict/no_entitlement`): the run classifier's auth family marks dead credentials, so the next dispatch fails fast pointing at re-registration. File-kind credentials materialize into refcounted per-user homes under `<homes>` — plaintext exists only while runs hold a reference. A push sign-in (#2893) is an agent's own login file registered as its subscription (claude, codex: agents declaring `push_login` beside `login_expiry` in `defaults.yaml`). Only the server refreshes it: at a launch, in the runner credentials reply (`runnerAgentCredential`, against the assignment's whole-stage deadline) or the server's own launch (`Service.PushAccess`, against the run's context deadline), `LocalStore.PushAccess` runs the agent's declared refresh protocol on a temporary copy when the access token expires before that deadline, under one lock per (owner, agent), and re-seals the result before it is used. A refresh is a sign-in-again refusal (failure `agent.needs_login`, whose next step signs in again in the owner's chosen delivery) only when the agent's protocol refuses it in its reply -- codex's `account/read` answering with no account, or a reply error the agent classifier reads as an auth refusal -- or when it completes leaving no usable sign-in in the login file (other than claude's unchanged, below). Every other outcome is the server's or the provider's, never `agent.needs_login`, and points at retrying: the agent not starting (not installed: `credinject.push_no_binary`), its output ending before the reply, the deadline or cancellation, an unsuccessful exit, or a reply error naming a network or provider fault, all as `credinject.push_refresh_failed` with the cause kept and, for a fault the classifier recognises, the failure code it maps to (`agent.transient`, `agent.upstream_overloaded`); a credential store or refresh home failing is `credinject.push_refresh_store` or `credinject.push_refresh_home`. The reply is read only for that classification and never kept or reported. A refused server-kept sign-in stands as one critical `agent_sign_in` alert to its owner (team: that owner, none for an unowned credential; solo: the server owner) until a new sign-in, a successful renewal, or removal of the credential or user; it stands against a registration whatever its sign-in mode, manual included, and no mode change ends it: the refusal and its delivery or clear intent commit together, the alert writer consumes the intent in the alert's own transaction (`prepareAgentSignInRefusal`), so a repeat refusal, a restart's replay (`RestoreAccountAlerts`) or a dismissal never raises it twice. It carries the refusal Diagnostic rendered whole and the recovery steps for the owner's current sign-in mode (`credinject.SignInAgainSteps`): `--push` or `--proxy` sign-in for those modes, and for manual, whose stored sign-in a plain `hashd agents login` does not replace, a `--push` sign-in followed by `hashd agents mode <agent> manual`; the alert's action is the first step. Any mode change rewrites the standing alert's steps in place, delivering nothing again and leaving a dismissed alert dismissed, and a restart re-reads each delivered alert from its registration's current mode. Claude's stream-JSON initialize replies `success` whether its refresh was refused or could not reach the provider, so a claude refresh is judged by its login file: emptied is a refusal, left unchanged and expired is a refresh that did not complete (`credinject.push_refresh_failed`). The launch gets an access-only projection: the declared variable (claude's `CLAUDE_CODE_OAUTH_TOKEN`) or the login file with only the declared copy fields (codex), never the refresh token, and nothing is written back. The server also keeps every stored push sign-in renewed whatever its sign-in mode, manual included: `LocalStore.Refresh` is the `agent` participant of the sign-in refresh action, registered at server construction beside the existing credential stores and run by the housekeeping sweep (**Sign-in refresh health reports**). It visits every owner's registrations, unowned ones included, in solo and team mode alike and with no project or run, and under the same (owner, agent) lock renews one only once its declared login expiry has passed, storing the result through `UpdateSecretOf` and projecting nothing: a renewed sign-in reaches a run only through `PushAccess` and `ProxyAccess`, which still keep to the selected mode. A refusal there stands and alerts as above; one sign-in's failure stops no other. There is no new route, worker or timer. A push sign-in's sign-in mode (`agentcred.ConfigDelivery`, consulted only through `credinject.SignInMode` and `IsManual`/`IsProxy`; #2893 step 5) is `manual`, `push` or `proxy`, unset reading as auto, which is push here. Set to manual, the sign-in stays stored and unused: `credentialFor` and the runner credentials reply treat it as nothing registered, so the run takes the owner's own sign-in on its host and the registration never leaves the server. A push sign-in set to `proxy` (only for an agent declaring `proxy:`) reaches its runs by proxy instead (#2893 step 4): the runner credentials reply carries no secret, and `credinject.Service.Resolve` opens a loopback forwarder (`Service.OpenProxy`; `runnerconnect.OpenLoopbackForward`, shared with the Git transport) and gives the run only its address and a random placeholder in the agent's declared variables. On a runner the forwarder sends each declared path over the paired connection to `POST /runner/assignments/{id}/agent-proxy/{agent}/<path>` (runner-authenticated, `runnerAgentProxyOperation`; served only while the attempt runs, for an agent its stage launches, as `credentialAssignment` and `agentCredentialScope` decide); a launch on the server fronts the same handler in process. `Server.agentProxy` puts `LocalStore.ProxyAccess`'s token on the request -- the push sign-in through the same `PushAccess`, refreshed only once it has expired, since a proxied request needs it only when sent, and taken only while the registration it read still goes by proxy -- strips the run's own credential and cookie headers, merges the declared headers, and streams the provider's answer back unchanged. The materialized credential file is removed when the last reference is released and at server start; codex keeps its `sessions/` directory (the rollouts `codex exec resume` reads); copilot its `session-state/` (what `copilot --resume` reads); qwen each project's `projects/<cwd>/chats/` (what `qwen --resume` reads); and kimi its `sessions/` (what `kimi --session` reads) in the owner's home across runs and restarts, and every other agent home is removed whole. A claude run home is removed whole too, after its session files (`.claude/projects/<cwd>/<id>.jsonl`, nothing else) are copied into the owner's `<owner>-claude/projects/`; a resume copies its one session file back into the new run home by id. Startup salvages sessions from abandoned run homes before deleting them; a failed copy retains the source, and an older abandoned session cannot replace a newer saved one. Codex runs always take the owner home as `CODEX_HOME`, whatever the credential method, so their sessions stay there. Claude's project settings source keeps loading (repo `CLAUDE.md`, rules, skills, settings); on a run carrying a registered credential the launch's `--settings` carries a credential guard above it (`agents.claudeCredentialGuardFor`): it pins the endpoint, the credential, provider, proxy and telemetry-exporter env variables the run does not set, the command keys it can make inert, plugin enablement, and deny rules on editing the settings files and `.mcp.json`. The launch is refused (terminal `failure_code: agent.profile_refused`, source `agents.claude_project_settings_refused`) for what no pin can hold: credential helpers, hooks, a credential variable the run itself sets, or an unparsable file. Managed settings are untouched. When hashd injects MCP servers for Claude, it passes `--mcp-config` without `--strict-mcp-config`, so Claude's own MCP discovery stays on; only the `browser_classify` launch keeps an empty strict config (`--mcp-config {"mcpServers":{}} --strict-mcp-config`), and launches with no injected servers pass no MCP flags. The run home removes host-user MCP configuration. When `mcp.project_servers` is on, hashd injects the servers the repository's root `.mcp.json` defines at the story's pinned base commit (`repomcp.Read` in `RunStageWithOptions`): absent, no-servers, and no-pinned-source inject none, while a refused read refuses the launch before the agent starts with no fallback to the working tree, lane, or branch tip. Servers the harness discovers on its own come from the working tree and its other sources, not the pinned base, and the harness's own precedence decides a shared name. Each attempt's transcript meta records the MCP configuration hashd delivered as `mcp_delivery`: `project_servers`, `project_servers_source`, `project_source_outcome` (`disabled`, `absent`, `no_servers`, `servers`, or `no_pinned_source`), `repository` and full `commit` when a pinned read ran, and every delivered server in `servers` (`name`, `origin` as `project` or `hashd`, `transport` as `stdio` or the definition's declared type, plus `command` and sorted `env_keys` for `stdio` servers — env variable names only, never env values, header values, args, or harness-substituted values). Launches refused for MCP reasons record no attempt. What the agent reported loading or connecting at start-up (claude's `system`/`init` frame: plugins, skills, MCP servers, slash commands, subagents, plus the settings files in its config directory) remains stored separately on each attempt's transcript meta as `agent_profile`; a field the agent version does not report reads `not reported by this agent version`. Each such run also replaces the agent's latest report for the project, `<project>/runs/agent_profiles/<agent>.json` (with the run's stage, run id and time), and doctor lists that per-stage agent, or "not reported yet". Doctor starts no agent: a read endpoint must not spend tokens or run a project's hooks. hashd never installs, pins, or updates agent binaries: it detects, reports (`hashd agents`, doctor), and refuses with the install hint. OpenCode subscription sign-ins are deliberately unsupported for server-side credentials (Anthropic prohibits subscription OAuth in third-party harnesses); OpenCode registers by provider API key only.
+Team-server runs act as the linked story owner: users register their own agent credentials (`hashd agents login <agent>`), stored sealed in `agent_credentials` on the system DB (`server/internal/agentcred`), and `server/internal/credinject` injects them into agent subprocesses via the `agents.CredentialInjector` hook in `RunStageWithOptions`. The Web Agent logins page (settings, account scope) leads each row with the agent's own sign-in, read per agent from `GET /agents/{agent}/login`: whether the user is signed in, which login runs use, and the `hashd agents login <agent>` command; registering a credential there is the fallback. The TUI settings modal (`s`) does the same: each agent row leads with the agent's own sign-in, read off the UI thread from `GET /agents/{agent}/login` through `hashd_client.server_client.get_agent_login`, and its credential form (paste or lift) is the fallback. In both, removing a registered credential also runs the agent's own sign-out in that row's login folder on the server machine, through the selected-runner sign-out (DELETE /agents/{agent}/login with the server's local runner_id) after DELETE /agents/{agent}/credentials succeeds, and the removal and the sign-out are reported as two outcomes. Under the ladder's owner rung, policy is registered-credential-wins in both modes; with nothing registered, a claude or codex run uses the owner's own signed-in harness login on the host that runs the agent (`credinject` login folders), and with neither, team mode refuses the run at its preflight stage and at launch. Claude, codex, OpenCode, Copilot, Qwen and Kimi runs are *profiled* (their `agents.<name>.run_home` declaration in `defaults.yaml`, read through `config.AgentRunHome`): every run starts from its own home, `<homes>/<owner>/<agent>/runs/<run>-*/` (0700), where `<homes>` is the one agent-homes store the server shares with its local runner, in that runner's own root (`runnerlayout.AgentHomesRoot` under `runnerlayout.LocalRunnerRoot`, `<ops>-runner`), set as `HOME` (for claude also `CLAUDE_CONFIG_DIR=<home>/.claude`; for OpenCode `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` inside it, empty `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`, and `OPENCODE_DB` alone in the owner home `<owner>-opencode/`, whose session database is kept; for Copilot empty `GH_CONFIG_DIR` and `XDG_CONFIG_HOME`, its `COPILOT_HOME` being the owner home `<owner>-copilot/`, whose `session-state/` is kept; for Qwen empty `QWEN_RUNTIME_DIR`, `QWEN_CODE_TRUSTED_FOLDERS_PATH`, `QWEN_CODE_MCP_APPROVALS_PATH`, `QWEN_CODE_HOOK_APPROVALS_PATH` and `QWEN_CODE_MEMORY_BASE_DIR`, its `QWEN_HOME` being the owner home `<owner>-qwen/`, whose `projects/*/chats` is kept; for Kimi `KIMI_CODE_HOME` the owner home `<owner>-kimi/`, whose `sessions/` is kept), seeded with a `.gitconfig` holding only the project's `git_name`/`git_email` and `safe.directory` for the worktree, and removed when the run's `Done` fires and at server start. Nothing in the server user's home reaches the run: no agent config, plugins, skills or MCP servers, no `~/.gitconfig`, no `gh` login. A profiled run never uses the host's own agent login, in either mode: with no live registered credential it runs on the owner's own signed-in harness login (claude, codex) when there is one, and otherwise only on a credential variable in the effective launch environment, after project auth-mode filtering and declared-env precedence (`agentAPIKeyEnvVars`, checked through `agents.HasCredentialEnv`), and otherwise refuses with the `credinject.credential_missing` Diagnostic naming `hashd agents login <agent>`. The stage preflight and doctor's agent row ask that policy (`agents.CredentialCheck`, `credinject.Service.Check`) instead of the agent's `verify_auth`, which reads the host login. A project-level run (detect, project describe) uses the credential of the person who asked for it, the server owner on a single-user server. A launch that names nobody is refused before it starts. Single-user host fallback is left only for an agent that is not profiled, and every supported agent is. Credential health lives on the row (`unverified/ok/expired/revoked/conflict/no_entitlement`): the run classifier's auth family marks dead credentials, so the next dispatch fails fast pointing at re-registration. File-kind credentials materialize into refcounted per-user homes under `<homes>` — plaintext exists only while runs hold a reference. A push sign-in (#2893) is an agent's own login file registered as its subscription (claude, codex: agents declaring `push_login` beside `login_expiry` in `defaults.yaml`). Only the server refreshes it: at a launch, in the runner credentials reply (`runnerAgentCredential`, against the assignment's whole-stage deadline) or the server's own launch (`Service.PushAccess`, against the run's context deadline), `LocalStore.PushAccess` runs the agent's declared refresh protocol on a temporary copy when the access token expires before that deadline, under one lock per (owner, agent), and re-seals the result before it is used. A refresh is a sign-in-again refusal (failure `agent.needs_login`, whose next step signs in again in the owner's chosen delivery) only when the agent's protocol refuses it in its reply -- codex's `account/read` answering with no account, or a reply error the agent classifier reads as an auth refusal -- or when it completes leaving no usable sign-in in the login file (other than claude's unchanged, below). Every other outcome is the server's or the provider's, never `agent.needs_login`, and points at retrying: the agent not starting (not installed: `credinject.push_no_binary`), its output ending before the reply, the deadline or cancellation, an unsuccessful exit, or a reply error naming a network or provider fault, all as `credinject.push_refresh_failed` with the cause kept and, for a fault the classifier recognises, the failure code it maps to (`agent.transient`, `agent.upstream_overloaded`); a credential store or refresh home failing is `credinject.push_refresh_store` or `credinject.push_refresh_home`. The reply is read only for that classification and never kept or reported. A refused server-kept sign-in stands as one critical `agent_sign_in` alert to its owner (team: that owner, none for an unowned credential; solo: the server owner) until a new sign-in, a successful renewal, or removal of the credential or user; it stands against a registration whatever its sign-in mode, manual included, and no mode change ends it: the refusal and its delivery or clear intent commit together, the alert writer consumes the intent in the alert's own transaction (`prepareAgentSignInRefusal`), so a repeat refusal, a restart's replay (`RestoreAccountAlerts`) or a dismissal never raises it twice. It carries the refusal Diagnostic rendered whole and the recovery steps for the owner's current sign-in mode (`credinject.SignInAgainSteps`): `--push` or `--proxy` sign-in for those modes, and for manual, whose stored sign-in a plain `hashd agents login` does not replace, a `--push` sign-in followed by `hashd agents mode <agent> manual`; the alert's action is the first step. Any mode change rewrites the standing alert's steps in place, delivering nothing again and leaving a dismissed alert dismissed, and a restart re-reads each delivered alert from its registration's current mode. Claude's stream-JSON initialize replies `success` whether its refresh was refused or could not reach the provider, so a claude refresh is judged by its login file: emptied is a refusal, left unchanged and expired is a refresh that did not complete (`credinject.push_refresh_failed`). The launch gets an access-only projection: the declared variable (claude's `CLAUDE_CODE_OAUTH_TOKEN`) or the login file with only the declared copy fields (codex), never the refresh token, and nothing is written back. The server also keeps every stored push sign-in renewed whatever its sign-in mode, manual included: `LocalStore.Refresh` is the `agent` participant of the sign-in refresh action, registered at server construction beside the existing credential stores and run by the housekeeping sweep (**Sign-in refresh health reports**). It visits every owner's registrations, unowned ones included, in solo and team mode alike and with no project or run, and under the same (owner, agent) lock renews one only once its declared login expiry has passed, storing the result through `UpdateSecretOf` and projecting nothing: a renewed sign-in reaches a run only through `PushAccess` and `ProxyAccess`, which still keep to the selected mode. A refusal there stands and alerts as above; one sign-in's failure stops no other. There is no new route, worker or timer. A push sign-in's sign-in mode (`agentcred.ConfigDelivery`, consulted only through `credinject.SignInMode` and `IsManual`/`IsProxy`; #2893 step 5) is `manual`, `push` or `proxy`, unset reading as auto, which is push here. Set to manual, the sign-in stays stored and unused: `credentialFor` and the runner credentials reply treat it as nothing registered, so the run takes the owner's own sign-in on its host and the registration never leaves the server. A push sign-in set to `proxy` (only for an agent declaring `proxy:`) reaches its runs by proxy instead (#2893 step 4): the runner credentials reply carries no secret, and `credinject.Service.Resolve` opens a loopback forwarder (`Service.OpenProxy`; `runnerconnect.OpenLoopbackForward`, shared with the Git transport) and gives the run only its address and a random placeholder in the agent's declared variables. On a runner the forwarder sends each declared path over the paired connection to `POST /runner/assignments/{id}/agent-proxy/{agent}/<path>` (runner-authenticated, `runnerAgentProxyOperation`; served only while the attempt runs, for an agent its stage launches, as `credentialAssignment` and `agentCredentialScope` decide); a launch on the server fronts the same handler in process. `Server.agentProxy` puts `LocalStore.ProxyAccess`'s token on the request -- the push sign-in through the same `PushAccess`, refreshed only once it has expired, since a proxied request needs it only when sent, and taken only while the registration it read still goes by proxy -- strips the run's own credential and cookie headers, merges the declared headers, and streams the provider's answer back unchanged. The materialized credential file is removed when the last reference is released and at server start; codex keeps its `sessions/` directory (the rollouts `codex exec resume` reads); copilot its `session-state/` (what `copilot --resume` reads); qwen each project's `projects/<cwd>/chats/` (what an ACP `session/resume` reads); and kimi its `sessions/` (what `kimi --session` reads) in the owner's home across runs and restarts, and every other agent home is removed whole. A claude run home is removed whole too, after its session files (`.claude/projects/<cwd>/<id>.jsonl`, nothing else) are copied into the owner's `<owner>-claude/projects/`; a resume copies its one session file back into the new run home by id. Startup salvages sessions from abandoned run homes before deleting them; a failed copy retains the source, and an older abandoned session cannot replace a newer saved one. Codex runs always take the owner home as `CODEX_HOME`, whatever the credential method, so their sessions stay there. Claude's project settings source keeps loading (repo `CLAUDE.md`, rules, skills, settings); on a run carrying a registered credential the launch's `--settings` carries a credential guard above it (`agents.claudeCredentialGuardFor`): it pins the endpoint, the credential, provider, proxy and telemetry-exporter env variables the run does not set, the command keys it can make inert, plugin enablement, and deny rules on editing the settings files and `.mcp.json`. The launch is refused (terminal `failure_code: agent.profile_refused`, source `agents.claude_project_settings_refused`) for what no pin can hold: credential helpers, hooks, a credential variable the run itself sets, or an unparsable file. Managed settings are untouched. Beside Claude's guard, the declared repository-config check (`agents.repoConfigGuardFor`, from each agent's `repo_config` declaration in `defaults.yaml`) reads the checkout files the declaration names -- Qwen's `.qwen/settings.json` and `.qwen/.env`/`.env`; Kimi declares none, its config living only in `KIMI_CODE_HOME`; Copilot declares none too: its repository settings, hooks and workspace MCP load only from a trusted working directory, which a hashd launch never grants -- before every launch carrying a registered credential and before every later attempt in the same invocation, and refuses with the same terminal `failure_code: agent.profile_refused` (source `agents.repo_config_refused`) when the repository sets a declared key or a declared file does not parse. When hashd injects MCP servers for Claude, it passes `--mcp-config` without `--strict-mcp-config`, so Claude's own MCP discovery stays on; only the `browser_classify` launch keeps an empty strict config (`--mcp-config {"mcpServers":{}} --strict-mcp-config`), and launches with no injected servers pass no MCP flags. The run home removes host-user MCP configuration. When `mcp.project_servers` is on, hashd injects the servers the repository's root `.mcp.json` defines at the story's pinned base commit (`repomcp.Read` in `RunStageWithOptions`): absent, no-servers, and no-pinned-source inject none, while a refused read refuses the launch before the agent starts with no fallback to the working tree, workstream, or branch tip. Servers the harness discovers on its own come from the working tree and its other sources, not the pinned base, and the harness's own precedence decides a shared name. Each attempt's transcript meta records the MCP configuration hashd delivered as `mcp_delivery`: `project_servers`, `project_servers_source`, `project_source_outcome` (`disabled`, `absent`, `no_servers`, `servers`, or `no_pinned_source`), `repository` and full `commit` when a pinned read ran, and every delivered server in `servers` (`name`, `origin` as `project` or `hashd`, `transport` as `stdio` or the definition's declared type, plus `command` and sorted `env_keys` for `stdio` servers — env variable names only, never env values, header values, args, or harness-substituted values). Launches refused for MCP reasons record no attempt. What the agent reported loading or connecting at start-up (claude's `system`/`init` frame: plugins, skills, MCP servers, slash commands, subagents, plus the settings files in its config directory) remains stored separately on each attempt's transcript meta as `agent_profile`; a field the agent version does not report reads `not reported by this agent version`. Each such run also replaces the agent's latest report for the project, `<project>/runs/agent_profiles/<agent>.json` (with the run's stage, run id and time), and doctor lists that per-stage agent, or "not reported yet". Doctor starts no agent: a read endpoint must not spend tokens or run a project's hooks. hashd installs or updates an agent binary only on request: `hashd runner tool update <runner> <agent>`, `hashd runner tool update --all` and `hashd runner tool install <runner> <agent>`, offered to the runner's owner or an administrator (`AuthorizeRunnerManage`) on a connected runner, run as the runner's user without sudo, using the proven installer's declared `update` or hashd's own install into its tools directory (`hashd_install`) (**Dispatched operations and their visibility**, `DispatchAgentTool`). It never pins a version; otherwise it detects, reports (`hashd agents`, doctor, `hashd runner show`), and refuses with the install hint. OpenCode subscription sign-ins are deliberately unsupported for server-side credentials (Anthropic prohibits subscription OAuth in third-party harnesses); OpenCode registers by provider API key only.
 
 OpenCode registers by API key only: its credential's `model` carries the provider in OpenCode's `provider/model` notation, a stage may select another model from that same provider, and a different provider is refused rather than run on the host's credentials. Subscription logins stay excluded.
+
+agy runs on Google Cloud's agent platform (Vertex AI) from a personal Application Default Credentials registration: `hashd agents login agy --method adc --options project=<id> --options location=<region>`, with the ADC JSON from `--file <path>` or piped stdin (`... < <path>`). The CLI never reads `~/.config/gcloud` on its own; on a terminal without `--file` it refuses and names both routes. The method comes from agy's declared `credential` block on its `agent-platform` auth method (`server/internal/config/defaults.yaml`), which `agentcred.Supported` adds after the API key, so an API key stays agy's default. The JSON is one of the four ADC types Google's auth libraries read, checked at registration against the block's `document` shape: `service_account` (a service-account key), `authorized_user` (what `gcloud auth application-default login` writes), `impersonated_service_account` (`gcloud auth application-default login --impersonate-service-account`), and `external_account` (workload or workforce identity federation). Non-JSON, a missing or unknown `type` and a missing required field are refused naming only the declared types and fields, never the pasted content. `adc` is personal-only: a `--scope project|server` registration is refused (`agent_credentials.shared.personal_only`, the same command without `--scope` as its help) before the generic shared-API-key refusal, in the API and the CLI. `project` and `location` are required on `adc` and refused on `--method api-key`, personal or shared. Every refusal precedes sealing, so an existing personal or shared agy registration stays in place. Each run materializes the JSON at 0600 in the owner's agent home and points `GOOGLE_APPLICATION_CREDENTIALS` at it, with the project and location on `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`; no agy settings file is written. Agent Platform API keys (`GOOGLE_API_KEY`, Express Mode) and agy's `oauth-business` sign-in are not supported.
 
 ### Stage-agent resolution
 
@@ -2444,6 +2518,15 @@ and the code graph**. Injection of repository-declared MCP servers from the
 pinned `.mcp.json` is controlled separately by `mcp.project_servers`; see
 docs/AGENT_MANAGEMENT.md, **`mcp.project_servers`**.
 
+AI stages read the project's configured trackers through the read-only
+connector tools on `hashd-tools`, which the launcher gives every stage that
+names a project, chat included (`mcpServerDefinitions`). Those tools run on
+the server with the work owner's account; the agent's environment holds no
+connector or credential. A read-only run (an invocation shape with
+`writes: false`), chat included, sees and calls only the tools declared
+read-only. The declaration: docs/CONNECTORS.md, section 3,
+**Connector-Provided Tools**.
+
 ### Agent error classification
 
 The agent launcher (`agents.RunStageWithOptions`) classifies final agent output as `success`,
@@ -2503,11 +2586,16 @@ The classifier reads only the agent's own text. Each agent declares, beside
 its `stdout_format`, the paths inside its JSON stdout events that carry tool
 traffic -- its tool calls and their output (`tool_output_fields`: codex's
 `item.command`, `item.aggregated_output`, `item.arguments` and `item.result`;
-claude's `tool_use` and `tool_result` content blocks and `tool_use_result`);
+claude's `tool_use` and `tool_result` content blocks and `tool_use_result`;
+opencode's `part.state`, the whole state of a tool call);
 `agents.agentOwnText` drops them before the final classification and the
 retry decision read the stream, so a file the agent read, a command it ran or
 a test it wrote that quotes an error never decides the failure. An agent that declares none is
-read whole.
+read whole. An agent may also declare `error_event`, where its stream states a failed
+provider request (opencode: an `error` event, its status at
+`error.data.statusCode` and its message at `error.data.message`); that status
+is routed as claude's and codex's structured errors are, so a 401 there is an
+auth failure, and a status that routing does not decide classifies as before.
 
 The same stream counts the agent's tool calls for `code_tool_calls`. An agent
 that declares `tool_calls` (codex: the `item.completed` event, its `item`, the
@@ -3395,6 +3483,13 @@ forge feedback route (`forgeForProject`) and project clone
 precedence: the CLI login, then the stored token, in solo; the stored token
 alone in team.
 
+Every AI stage gets hashd-read; its PR/MR tools read the project's forge
+through hashd-server as the run's owner (`Server.ForgeFor`), and no forge
+credential reaches the agent's environment. The launcher adds the server to
+every launch that names a project (`mcpServerDefinitions`,
+`server/internal/agents/mcp_config.go`), chat included; only chat's is bound
+to a conversation.
+
 Git network operations against origin take the owner's stored credential.
 `GitCredentialForWorkstream`, beside `ForgeForWorkstream`, resolves inside
 the worker activity for the linked story's owner through
@@ -3477,6 +3572,27 @@ and `gh` login are never used. A nil source, which the server's resolver
 answers only for a local-filesystem destination, keeps git's argv and
 environment exactly as before.
 
+Credentialed URLs are also refused up front, before any side effect, through
+one shared check (`gitnet.RefuseCredentialedURLs`, HTTP 422 with
+`config.credentialed_url`) that shares URL parsing with
+`authenticatableRemote`. A URL is credentialed when its userinfo carries a
+password on any scheme, or when it is `http`/`https` with any userinfo
+(candidates whose authority contains `@` and fail to parse fail closed); SSH
+login names (`ssh://git@host/path` and scp-style `git@host:path`) are accepted.
+The check runs at `POST /ingress/clone` (`clone_url`),
+`POST /projects/{name}/set-remote` (`url`), `POST /projects` (every raw
+configured fetch and push remote on the registered repo, and on each repo in
+`repos` for multi-repo projects, read without `insteadOf` expansion),
+`POST /projects/{name}/repos` (the repo's raw configured fetch and push
+remotes), `PUT /projects/{name}/config`, `PUT /config`, and
+`PUT /projects/{name}/config/batch` (walking scalars, lists, and maps
+recursively so a credentialed value writes nothing). The refusal names the
+input and shows the URL with userinfo stripped (never the credential), with
+help lines in order: (1) the corrected URL without userinfo, (2)
+`hashd forge login` for a forge credential, and (3)
+`hashd project env set <NAME> --secret` for any other credential. Project env
+entries are not checked and are where non-forge credentials belong.
+
 The host key is pinned at `hashd forge login ssh`: the server reads the key
 the forge's SSH host presents on port 22 (`forge.ScanHostKey`, trust on
 first use; `ssh.dev.azure.com` for an Azure DevOps organisation,
@@ -3500,7 +3616,21 @@ from there git and forge code run on the runner exactly as on the server. A
 credential the owner has not stored is refused (`forge.credentials.missing` for
 `git`, `runner.credentials.forge_unbound` for `forge`) with the command that
 stores the one the transport takes, `hashd forge login ssh --host <host>` for an
-SSH origin.
+SSH origin. An `mcp` request (`{"mcp":{}}`) names nothing: a name or URL a
+runner sends is never a grant. The server checks the project's
+`mcp.project_servers` setting, reads the assignment's pinned `.mcp.json` itself
+from its own clone at the workstream's `base_sha` without fetching, validates
+every auth-bearing definition, opens the stored work owner's personal `mcp`
+account for each exact pinned URL (raising the same per-server omission notice
+when an account is missing or unusable), and answers the granted headers and
+omissions uncached (`Cache-Control: no-store`) alongside the stage's other
+credentials. The runner (`RemoteStagePort.agentHost` -> `OwnerAuthMCP`) opens
+its per-attempt loopback proxy from those grants (`runnerconnect.ResolveOwnerAuthMCP`),
+holding each header value only in that attempt's proxy memory (never journalled,
+written to a stage record, or put into a Diagnostic). MCP traffic goes straight
+from the runner to each pinned upstream over the runner's own network with
+standard TLS verification, so a remote runner needs network reach to every
+owner-authenticated MCP server it uses.
 
 Local projects (a successfully inspected configured repository with no `origin`)
 use that repository on the hashd server as the runner's origin. The stable
@@ -3666,13 +3796,43 @@ onboarding, not a workstream operation, and its forge authentication is
 outside the owner's-credential-only rule, so it keeps its token fallback
 (recorded at the call site in `egress_dispatch.go`). Its
 https-only check, private-host check (`assertRemoteHostAllowed`) and network
-guard stay in force for both: the SSRF proxy rides into the authenticated
+guard stay in force for both, and the guard is proxy-aware: every CONNECT
+git makes -- the remote and each redirect target -- selects direct or
+proxied access with net/http's own environment matching
+(`http.ProxyFromEnvironment`: the same `HTTPS_PROXY`/`https_proxy`
+precedence and `NO_PROXY` rules the server's other HTTPS requests follow,
+never a second matcher; `ALL_PROXY` is no rule). Direct access keeps the
+resolve-check-pin dial; a proxied destination is refused only for what the
+local resolver can see -- a non-public literal, or any non-public address
+in the local resolution, `isNonPublicIP` unchanged, while a name that
+resolves to nothing locally is allowed because the upstream proxy resolves
+it -- and its tunnel is requested from the upstream proxy by the remote's
+original name and port, carrying the proxy URL's credentials, over `http`
+or `https`; git's CONNECT is acknowledged only after the upstream grants
+the tunnel, git keeps end-to-end TLS with the remote's own name, and no
+failure falls back to a direct connection. The upstream proxy determines
+the final address a name resolves to: the local checks stay in force but
+cannot pin it. The same matching makes the private-host check proxy-aware
+(`project.remote.unresolvable` stays the DNS-failure refusal of the check before git starts, when no proxy applies,
+a non-public destination stays `project.remote.forbidden_host` wherever it
+is discovered, the preflight and the guard's own 403 alike). The SSRF proxy
+rides into the authenticated
 child as a command-line config entry (`gitnet.Child.Config`, read before
 gitnet's own entries) rather than a leading `-c`, which gitnet refuses, and
 global and system git config stay pointed at `/dev/null`. The credential is
-chosen and validated under that same environment (`gitnet.Child.Environ`),
-so a host-level rewrite the push ignores cannot choose another key's
-binding, or none, for the URL the push reaches. A
+chosen and validated under the environment the guarded child actually
+receives (`gitnet.Child.Environ`): the server's own environment with every
+proxy variable removed -- `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and their
+lower-case forms, plus `ALL_PROXY`/`all_proxy` -- so libcurl cannot honour a
+`NO_PROXY` past the forced `http.proxy`, no second, unguarded route reaches
+git, and a host-level rewrite the push ignores still cannot choose another
+key's binding, or none, for the URL the push reaches; only the guard reads
+the proxy setting and holds the upstream proxy's credentials. A guard
+failure -- an upstream tunnel refusal, a 407
+from the proxy, an unreachable or unsupported proxy -- is the reason in the
+clone and push failure Diagnostics (`project.ingest.clone_failed` /
+`project.egress.push_failed`), the proxy named with its user name and never
+its password (STORY-1008's redaction). A
 credential failure is `SetRemote`'s error as itself, not
 `project.egress.push_failed`, and the handler answers it through
 `forgeResolutionError`: the sign-in Diagnostic for a refusal, 500 for an
@@ -3739,7 +3899,9 @@ The workstream git operations that pass a resolver, each as the linked story's o
   through `forgeResolutionError` (the sign-in Diagnostic at 4xx for a
   refusal, 500 for an `*InfrastructureError`) and clears nothing in the
   baseline gate; any other fetch failure still refuses with the 500 naming
-  the redacted git output. The same refresh runs before a plain Go at a
+  the git output (kept as captured aside from exact-value scrubbing of any
+  injected forge credential; credentialed URLs are refused up front by
+  `gitnet.RefuseCredentialedURLs`). The same refresh runs before a plain Go at a
   `baseline_unparsed` provisioning stop; there a moved base is recorded and
   the run dispatches to provisioning, which judges the baseline at the new
   head, rather than clearing to active.
@@ -3787,10 +3949,11 @@ could not be authenticated -- leaves as the non-retryable
 `GitCredentialRefused` error, its details naming the text the opened PR is
 missing, so no retry adopts it incomplete. A credential failure in a step after
 the merge landed (the final-review comment, the note and close after a local
-merge, the read for the commit a PR merge landed as) stops that step's forge
-calls and records its failed `operation_result` with the credential's own
-title, explanation and sign-in help, the read as `pr_merge_commit_read`; the
-merge stands. A verification read stopped by one keeps its write's row as
+merge) stops that step's forge calls and records its failed
+`operation_result` with the credential's own title, explanation and sign-in
+help; the merge stands. One that stops the read confirming an accepted PR
+merge records it as `pr_merge_commit_read`, and the merge returns to its PR
+state unrecorded. A verification read stopped by one keeps its write's row as
 unknown, with the credential's title and explanation in the detail, its help,
 and the whole Diagnostic as `credential_failure`.
 
@@ -3809,6 +3972,38 @@ Workstream display state is a combination of:
 The canonical user-facing state model lives in `WF.md`. Derived display fields
 such as `runtime_status`, transitional status, and current errors are computed
 server-side so CLI, TUI, bot, and future clients do not drift.
+One function in `server/internal/api/story_status.go` (`deriveStoryStatus`,
+then the waits in `storyStatusWaits`) answers a story's `runtime_status`,
+`waiting_reason` and capacity wait, and the dashboard, the typed detail, the
+list, the snapshot, the in-flight list and chat serve that answer. The waits it
+reads, each off the record the wait already keeps: the runner's return (the
+runner return hold), the merge's turn in the merge queue (the `acquire_lock`
+substage, at `pr_open`, `pr_approved` or `merging`, "waiting for its turn to
+merge") and, at `pr_open` without that stamp, its wait for the forge (the
+standing merge-stop notice with verdict `await_forge`, "waiting for the
+forge") -- both only while the merge workflow is open, reusing the merge answer
+the read's collection already has, else probed under the read's runner-probe
+batch or its activity memo -- and the runner slot queue. Last, a status still
+idle after those reads `waiting` while its story holds the lane in planning
+after a replan in any state but `approved` (`withStoryHold`, the rule of
+`laneHoldingStory`), with the reason `story: <label>`, the story's status as
+the shared `story_status` tone label names it. A single-row read takes the
+story's status from one story read; the list, the dashboard and the in-flight
+scan from one join per project (`ListOpenWorkstreamStoryStatuses`), never a
+story read per row. That wait is display only: gates read the publish-free
+status, and `withWorkInFlight` reads the idle under it. A merge whose liveness
+cannot be read fails the read with a 503, as an unreadable runner queue does;
+the dashboard instead reads that row `unknown` with its activity diagnostic.
+After the waits the same answer decides the short label every read serves
+(`servedTransitionalStatus`: alive by the server's clock, and served only while
+the story is in no wait, else served empty with its expiry; `runtime_status`
+is unchanged by it, and clients render it without judging an expiry), whether
+work executes (`withExecuting`: a served label, or running with no hold
+acknowledgement of the story standing, served as `show_activity` on the
+dashboard rows, the typed detail and the snapshot) and
+whether the next steps are withheld (`withWorkInFlight`: the snapshot's
+`work_in_flight` and `steps_withheld`, which follow the status after the waits,
+so work waiting for a slot over an idle story withholds them).
 
 AI-resolve dispatch captures the preserved `merge_gate` origin or an unfinished
 FIX publication in `ResolveInput`. The latter is identified by the next undone
@@ -3820,8 +4015,8 @@ Before each dispatch, after a completed resolution or a scheduled FIX
 (`continueRun`), the resolve runs `awaitHoldBoundary` at
 `workflows.ResolveContinuationBoundary`, site `resolve-continuation-<n>`, each
 its own `GetVersion` change: held, it is acknowledged like any boundary and
-released by `ReleaseAcks` -- `StartupReleaseAfterReady` after a restart, an
-exact-request unpause after a pause -- and the completed result stays in its
+released by `ReleaseAcks` -- `StartupReleaseAfterReady` after a restart --
+and the completed result stays in its
 history, so nothing is resolved, recovered or rolled back again. Startup
 recovery (`listInterruptedWorkstreams`) is not broadened for it: the
 acknowledged resolve is the preserved hand-off. Only
@@ -3872,17 +4067,17 @@ recorded gate failure, it reports an unconfigured gate as the failure, and the
 unconfigured hard-fail itself stays with the merge, which is landing work.
 
 A recorded command failure creates an obligation independent of repair retention.
-A completed passing execution of that exact argv by hashd for the same lane,
+A completed passing execution of that exact argv by hashd for the same workstream,
 ordered after the corresponding failure, pays it once. A go-anyway acceptance
 for exactly that execution's revision and failures also pays a test obligation
 without rewriting its nonzero process outcome or failure evidence. Later rebases (including
 document-only target advances) do not revive a paid obligation. Another recorded
 failure renews only its command; replacing `current_failure` preserves other
 unpaid commands and prior discharges. Configuration changes and skip flags do
-not pay obligations. Manual `hashd test`, base comparisons, other lanes,
+not pay obligations. Manual `hashd test`, base comparisons, other workstreams,
 narrowed checks and incomplete outcomes cannot pay them.
 
-The server narrows execution reads by lane and command before decoding evidence.
+The server narrows execution reads by workstream and command before decoding evidence.
 New failure anchors keep the server's durable execution-order floor; historical
 anchors use their corresponding failed execution's insertion order, or the
 original failure's server timestamp when available. `repair.created_at` never
@@ -3902,7 +4097,7 @@ FIX binding, spent allowance and reset/checkpoint-reset/replan retirement
 boundaries remain intact. Merge and FIX gates consume this same outstanding-command
 projection. Each qualifying execution pays its command even if a later check
 blocks the gate. Discharged commands add no execution beyond ordinary gate
-policy. Reused verification retains its original lane and execution order;
+policy. Reused verification retains its original workstream and execution order;
 a configured-suite match or a full/fast pair alone cannot discharge a check.
 Assigned context reads retain the raw repair separately for recovery ownership
 and allowance decisions.
@@ -3929,7 +4124,8 @@ current merge-gate failure (`RecordMergeGateFailure` under
 `MergeGateRecoveryKey`). With `ResolveParams.DeferRecovery` set, as
 `ResolveAttempt` sets it, an established failure then returns
 `AIResolutionRecoveryPending` with a `ResolveRecoveryPending` -- the failure's
-identity (the command redacted), and the record's report and payload -- and
+identity (the command kept as captured; credentialed URLs are refused up front
+by `gitnet.RefuseCredentialedURLs`), and the record's report and payload -- and
 leaves the workstream at `resolving` with the tree at the tested revision.
 `ResolveWorkflow` runs the `ResolveRecover` activity for it, under
 `resolveRecoveryActivityChange` and a StartToClose of `resolveRecoverySeconds`,
@@ -4028,8 +4224,8 @@ all done. The add-commit route refuses through `refuseForRecoveryQuestion`
 before dispatching, and `PrepareAddCommit` asks again before its planner
 runs and `FinishAddCommit` at the write. `AddCommitWorkflow` runs those two as server
 activities around the planner call, which is the `plan_add` whole stage on the
-story's runner, in its held checkout -- the local runner's for an unplaced
-story, so every add-commit takes the one path. The server renders the prompt
+story's runner, in its held checkout (an unplaced workstream is refused before
+dispatch, pointing at `hashd story runner set`). The server renders the prompt
 (`PrepareAddCommit`); the runner resolves the `plan_add` launch through the
 stage port and runs the agent with the owner's credentials
 (`runflow.RunPlanAddStage`); its outcome -- the reply, a failed call, or a
@@ -4382,7 +4578,7 @@ Where each consumer landed:
 | Site | Reads | Why |
 |---|---|---|
 | `fsm/current_errors.go` suppress branch | publish-free | Emptying the error surface on `running` is right for a runner producing the next verdict, wrong for a publish producing none |
-| `api/current_errors.go` (detail + list/dashboard paths) | publish-free | Same; feeds `hashd show`, the TUI error panel and the dashboard `[!N]` marker, and the error half of each lane read's `attention_count`, to which `unresolvedPRThreads` (`api/pr_readiness.go`) adds the current PR's unresolved review threads from its `pr_watch` snapshot ([The attention total](../WF.md#stopped-operation-records)). The same file also computes `current_notices` -- see [Stopped-operation records](../WF.md#stopped-operation-records) |
+| `api/current_errors.go` (detail + list/dashboard paths) | publish-free | Same; feeds `hashd show`, the TUI error panel and the dashboard `[!N]` marker, and the error half of each workstream read's `attention_count`, to which `unresolvedPRThreads` (`api/pr_readiness.go`) adds the current PR's unresolved review threads from its `pr_watch` snapshot ([The attention total](../WF.md#stopped-operation-records)). The same file also computes `current_notices` -- see [Stopped-operation records](../WF.md#stopped-operation-records) |
 | `api/snapshot.go` `LoopExit` / `LoopProgress` gates | publish-free | A push does not put a loop in flight; the publish-inclusive value made the panel claim a live attempt whenever someone pressed push |
 | web `RunnerBusy` | publish-free | Hides the whole merge/pr/push/close bar **and** the approve/reject/reset card — a push took approve/reject off the page, with no reason shown, for the minutes a pre-push hook ran |
 | web `canReset` | publish-free | Reset is an operator verb |
@@ -4401,11 +4597,10 @@ Where each consumer landed:
 
 `ComputeRuntimeStatus` itself, the `RuntimeStatus*` constants and `RuntimeStatusValues` are the derivation and its vocabulary, not consumers — a publish-derived `running` is produced there deliberately. The `interrupted` check in the web review section is unaffected: publish liveness never yields `interrupted`.
 
-`paused` is produced in `server/internal/fsm/runtime_status.go` from a standing `workstream_pause` over an underlying `running` or `idle`, with the hold's readiness served as `pause_readiness`. It is a reported value only: every gating consumer above keeps reading the pre-pause derivation, display consumers render `paused` with its readiness, and the publish-free twin never reads `paused`.
 
 **Not consumers of `runtime_status`** — they compare the literal string `"running"` against a different state machine, and no publish input reaches them: `web/internal/service/http_service_plan.go` and `hashd_tui/watch/plan.py` (×5) read the **discovery / plan-run** status; `hashd_tui/watch/detail_display.py` reads a **per-stage record's** `status` inside a run. Listed so this table reads as the closed inventory it is, rather than costing the next reader the same re-derivation.
 
-The same probe backs the affordance, not only the status — and the two halves are at different stages of delivery. **Create is enforced end-to-end**: the `no_active_work` guard (`server/internal/fsm/guards_activity.go`) asks about the create wherever one can run and sits on both `create_pr` edges, `requirePRCreateAvailable` 409s on it, and the TUI withholds P while the row is blocked, so a second `pr create` is not offered and does not reach the Temporal singleton. The reason does not ride the footer -- that is a key legend, not a status line -- it rides `hashd show`, whose next-steps block prints the blocked action with its failed guard's reason (`printActionSuggestion` over `firstGuardFailureReason`, `cli/show.go`). **Push is enforced server-side and read by the two panel clients**: the `pr_push` capability row (`server/internal/api/workstream_availability.go`) reads `available: false` with the reason while a push runs, and `requirePRPushAvailable` (`server/internal/api/mutations_pr.go`) 409s on that row, so a blind second press is refused with the reason rather than reaching the Temporal singleton — which stays the backstop for the race the row cannot see, a push whose start visibility has not caught up with. The row is also unavailable while a merge workflow is open for the workstream, with `no_active_work`'s merge reason (`fsm.ActiveMergeReason`), so a plain or `--sync` push cannot be dispatched over a running PR-mode merge. The endpoint passes the workstream's status at dispatch to the push workflow as `expected_status`, and the push's terminal transition is source-checked against it; a workstream that moved during the push is left where it is and the push records a failed outcome instead. The TUI's P key takes its presence and its press from that row once a PR exists -- a blocked row withholds the key, the same as a verb that does not apply (`_server_gated_binding("P", "push", "create_pr", CAPABILITY_PR_PUSH)` in `watch/detail.py`, with merge mode still deciding whether PR is the route); the web reads `wsGateAction(vm, "pr_push")` and disables the `hashd pr push` button on it (`web/internal/web/page_workstream_detail.templ`). The CLI is the one surface that does not: `actionSuggestion` (`cli/show.go`) has no `pr_push` case, so `hashd show` drops the row entirely and a push during a push still collects the 409 on press. Adding that case is the follow-up. Server binds the guard's publish sources (`fsm.PushActivity`, `fsm.CreateActivity` in the activity providers) and the read helper to one memoized probe, so what the row reports and what the derived status says cannot disagree; the guard keeps the probe's lookup failure (`publishExecution.Err`) where the derived status reads it as not open.
+The same probe backs the affordance, not only the status — and the two halves are at different stages of delivery. **Create is enforced end-to-end**: the `no_active_work` guard (`server/internal/fsm/guards_activity.go`) asks about the create wherever one can run and sits on the operator's `create_pr` edge from `ready_to_merge`, `requirePRCreateAvailable` 409s on it, and the TUI withholds P while the row is blocked, so a second `pr create` is not offered and does not reach the Temporal singleton. The reason does not ride the footer -- that is a key legend, not a status line -- it rides `hashd show`, whose next-steps block prints the blocked action with its failed guard's reason (`printActionSuggestion` over `firstGuardFailureReason`, `cli/show.go`). **Push is enforced server-side and read by the two panel clients**: the `pr_push` capability row (`server/internal/api/workstream_availability.go`) reads `available: false` with the reason while a push runs, and `requirePRPushAvailable` (`server/internal/api/mutations_pr.go`) 409s on that row, so a blind second press is refused with the reason rather than reaching the Temporal singleton — which stays the backstop for the race the row cannot see, a push whose start visibility has not caught up with. The row is also unavailable while a merge workflow is open for the workstream, with `no_active_work`'s merge reason (`fsm.ActiveMergeReason`), so a plain or `--sync` push cannot be dispatched over a running PR-mode merge. The endpoint passes the workstream's status at dispatch to the push workflow as `expected_status`, and the push's terminal transition is source-checked against it; a workstream that moved during the push is left where it is and the push records a failed outcome instead. The TUI's P key takes its presence and its press from that row once a PR exists -- a blocked row withholds the key, the same as a verb that does not apply (`_server_gated_binding("P", "push", "create_pr", CAPABILITY_PR_PUSH)` in `watch/detail.py`, with merge mode still deciding whether PR is the route); the web reads `wsGateAction(vm, "pr_push")` and disables the `hashd pr push` button on it (`web/internal/web/page_workstream_detail.templ`). The CLI is the one surface that does not: `actionSuggestion` (`cli/show.go`) has no `pr_push` case, so `hashd show` drops the row entirely and a push during a push still collects the 409 on press. Adding that case is the follow-up. Server binds the guard's publish sources (`fsm.PushActivity`, `fsm.CreateActivity` in the activity providers) and the read helper to one memoized probe, so what the row reports and what the derived status says cannot disagree; the guard keeps the probe's lookup failure (`publishExecution.Err`) where the derived status reads it as not open.
 
 ## Story identity
 
@@ -4443,7 +4638,7 @@ Evidence keeps its recorded text: no event, transcript, attachment, capture, int
 | `suggestions.depends_on` | `server/contracts/schema.sql` (`suggestions.depends_on`); `server/queries/suggestions.sql`; written by `rewriteSuggestionDependsOn` (`server/internal/reqs/suggestion_batch.go`) from the numbers `validateSuggestionBatchDependsOn` resolved; decoded by `reqs.DecodeSuggestionLinks` (`server/internal/reqs/suggestion_links.go`) for `server/internal/api/suggestion_actionability.go`, the served suggestion reads (`server/internal/api/suggestions.go`) and discovery's open-suggestion context (`server/internal/pm/discovery_section.go`) | Mixed JSON array of `storyref.Link`: a story dependency is its target's `stories.number` within the row's project, read back by `storyref.Targets` and served as its stored id (`story_number_label` once the story is deleted); an `S-<suggestion id>` reference to a sibling suggestion is kept text, which `reqs.SuggestionRef` picks out and actionability resolves as a suggestion. Migration 000142 rewrote each entry that `story_ref_number(entry, 0)` -- the multi-kind parse, which refuses a bare number -- resolved in the row's project; `S-` entries, blanks, bare numbers and entries that named no story stay as recorded, are served as recorded and are never satisfied as a story, a `null` entry became blank text, and a list the textual reader could not parse -- one already holding a number included -- was left byte-identical and marked in `suggestions.links_legacy` (bit 1), so it stays unreadable. Order and duplicates are kept | Operator ruling (CLQ-459, 2026-10-21): "suggestions.depends_on -> STORY-0386, extend its scope to this dependency link.": done |
 | `suggestions.data.deferred_from` | `suggestions.data` key `deferred_from` (`reqs.DeferredFromKey`), written by `SaveDeferredSuggestions` (`server/internal/reqs/suggestion_batch.go`) from the planned story it is given (`storyref.LinkFor`); matched by `DeleteAvailableDeferredSuggestions` (`server/queries/suggestions.sql`, a stored integer equal to `story_number`, never kept text or a marked value) to replace a planned story's deferred suggestions on re-plan; served in the suggestion's `data` by `reqs.SuggestionLinks.ServedData` | `storyref.Link` inside JSON: the planned story's `stories.number` within the row's project, so a re-plan after a retype still replaces its own rows, and served as the story's stored id. A value that named no story when migration 000142 ran is kept as its text, and one that was already not text is kept and marked in `suggestions.links_legacy` (bit 2); neither links a story or is matched by a re-plan | Operator ruling (CLQ-463, 2026-10-21): "STORY-0386: extend its scope to suggestions.data.deferred_from, beside suggestions.depends_on, which the same writer (SaveDeferredSuggestions) stores.": done |
 | `workstreams.story_id` | `server/contracts/schema.sql` (`workstreams.story_number`, `story_id`; unique `idx_workstreams_project_story` on (project, `story_number`) and `idx_workstreams_project_story_text` on kept text; the workstream delete trigger `workstreams_ad`); `server/queries/workstreams.sql` (`InsertWorkstream`, `CountWorkstreamsForStory`, `CountWorkstreamsPerStory`, `ListWorkstreamIDsForProjectStory`, `GetWorkstreamForProjectStory`, `WorkstreamIDReserved`, `ListDetachedWorkstreamStoryStatuses`, and every read returning a workstream row); `LockStoryToWorkstream` (`stories.sql`); `ListStoryRunsForRunDirPrune` and `ListClosedStoryWorkstreamsWithRuns` (`runs.sql`); `CountPendingClarificationsForStory` (`misc.sql`); the workstream-recorded attribution of the report call reads (`agent_calls.sql`); `server/internal/upgrade/m025_facts.go` (`managedRootWorkstreams`, which reads a database before it migrates) | `workstreams.story_number`: the linked story's `stories.number` within the workstream's project, `story_id` then NULL. `InsertWorkstream` stores the number the story-run claim passes from its resolved story, and canonicalizes a direct caller's text as `InsertClarification` does. Ownership (one implementation workstream per (project, number), terminal rows included), the story-run lock and its refusal, `storyref.ResolveWorkstream`, the edit gate's and the `story_has_no_workstreams` guard's count, the dashboard's per-story count, sole-implementation and archive checks, run-dir pruning, pending-question counts, report attribution, ID reservation and the delete trigger all key on (project, number), with no textual fallback and no lookup across projects. NULL, blank, malformed, unknown and deleted-target text stays in `story_id` as recorded with no number; it names no story, keeps the text uniqueness it had, and on delete is linked to no implemented story, as before. Every workstream read serves textual `story_id` (CLQ-467): the story's stored id, `story_number_label(story_number)` once the story is deleted, or the kept text. Migration 000199 resolved each `story_id` by `story_ref_number` on its trimmed text within the row's project; the down migration writes the stored id or label back, and refuses, before changing anything, when that text equals another workstream's kept text in its project, which the restored text index cannot hold | STORY-0387 ("Migrate workstream ... story links"): done |
-| `arc_proposals` and its links | `server/contracts/schema.sql` (`arc_proposals.story_number` with `FOREIGN KEY (project, story_number) REFERENCES stories(project, number) ON DELETE CASCADE`, whose parent key is `idx_stories_project_number`; `idx_arc_proposals_story`, `idx_arc_proposals_story_version`, `child_story_ids`); `server/queries/arc_proposals.sql`; `server/internal/reqs/arc_proposal.go` (the operation writers key the row on the resolved story's number, `arcProposalStoryNumber`, and match a row to its story by `ArcProposalOfStory`; `ApproveArcProposal` writes `child_story_ids`, `DecodeArcChildren` reads it and `ArcChildTargets` reads its links back) | `story_number`: the story's `stories.number` within the row's project; every query keys on (project, number), and `ListProjectLatestArcProposalOperationAttempts` joins it to the story for its stored id. `child_story_ids`: a JSON object mapping each child key to an `ArcChildRecord`, whose `story_id` is a `storyref.Link` -- the child's number, or text that named no story when migration 000141 ran -- and whose optional `release` records the child's release `status` and `error`, which the migration kept byte-for-byte; a null `story_id`, which the textual reader read as blank, became blank text, and a value that is no record (the flat key-to-ID map approvals wrote before child records) was kept verbatim. A mapping whose record already held a number, which no writer stored and the textual reader refused, was kept whole and marked in `child_story_ids_legacy`, so `DecodeArcChildren` still refuses it rather than reading it as links; an approval writing a mapping clears the mark. The release recording (`RecordArcChildRelease`) reads each child by its number in the operation's project and refuses a child that does not resolve, never looking up served text. Reads serve each child's stored id, or `story_number_label` for a child deleted since, in the flattened key-to-ID wire form | STORY-0386 ("Arc proposal links"; "every ... Arc proposal record survives"), preserving each child's nested `story_id` and its `release` record: done |
+| `arc_proposals` and its links | `server/contracts/schema.sql` (`arc_proposals.story_number` with `FOREIGN KEY (project, story_number) REFERENCES stories(project, number) ON DELETE CASCADE`, whose parent key is `idx_stories_project_number`; `idx_arc_proposals_story`, `child_story_ids`); `server/queries/arc_proposals.sql`; `server/internal/reqs/arc_proposal.go` (the operation writers key the row on the resolved story's number, `arcProposalStoryNumber`, and match a row to its story by `ArcProposalOfStory`; `ApproveArcProposal` writes `child_story_ids`, `DecodeArcChildren` reads it and `ArcChildTargets` reads its links back) | `story_number`: the story's `stories.number` within the row's project; every query keys on (project, number), and `ListProjectLatestArcProposalOperationAttempts` joins it to the story for its stored id. `child_story_ids`: a JSON object mapping each child key to an `ArcChildRecord`, whose `story_id` is a `storyref.Link` -- the child's number, or text that named no story when migration 000141 ran -- and whose optional `release` records the child's release `status` and `error`, which the migration kept byte-for-byte; a null `story_id`, which the textual reader read as blank, became blank text, and a value that is no record (the flat key-to-ID map approvals wrote before child records) was kept verbatim. A mapping whose record already held a number, which no writer stored and the textual reader refused, was kept whole and marked in `child_story_ids_legacy`, so `DecodeArcChildren` still refuses it rather than reading it as links; an approval writing a mapping clears the mark. The release recording (`RecordArcChildRelease`) reads each child by its number in the operation's project and refuses a child that does not resolve, never looking up served text. Reads serve each child's stored id, or `story_number_label` for a child deleted since, in the flattened key-to-ID wire form | STORY-0386 ("Arc proposal links"; "every ... Arc proposal record survives"), preserving each child's nested `story_id` and its `release` record: done |
 | Arc workspace reads | `server/internal/api/story_arc.go` (`storyArcChildren`, `StoryArcChild.ID` / `.DependsOn`); `server/internal/api/story_arc_proposal.go`; `server/internal/types/wire_story_arc_proposal.go`; rendered by `packages/hashd-tui/src/hashd_tui/watch/arc_proposal_workspace.py` and `web/internal/web/section_story_overview.templ` | Stored IDs of the Arc and its children as served on the wire, read back from the links behind them: the Arc's children by `stories.arc_number`, each child's `depends_on` and each Arc proposal child record by number (`reqs.ArcChildTargets` for the served `child_story_ids`) | Served label: STORY-0383 ("the Arc proposal workspace reads ... carry the label"). Delivered (STORY-0383). Links behind the reads: STORY-0386 ("the Arc proposal workspace behave the same before and after a story is retyped"): done. Client rendering: STORY-0384 ("web (including the Arc proposal workspace)"): done |
 | `clarifications`, including Arc bindings | `server/contracts/schema.sql` (`clarifications.story_number`, `story_id`, `arc_operation_id`, `arc_execution_id`; `idx_clarifications_story`); `server/queries/misc.sql` (`InsertClarification`, `CountClarificationsByStory`, `ListAnsweredStoryClarifications`, `SupersedePendingStoryClarifications`, `ListPendingArcClarificationsByExecution`, `CancelPendingArcClarificationsByExecution`); `server/internal/api/mutations_clarify.go`; `server/internal/reqs/arc_proposal.go`; `clarifications.data.source_story_id`, written for breakdown proposals by `buildClarificationRow` (`server/internal/reqs/clarifications.go`) and decoded by `breakdownProposalData` (`server/internal/api/plan_split_apply.go`) | `clarifications.story_number` and integer `data.source_story_id`: targets’ `stories.number` within the row’s project, independently resolved; `InsertClarification` canonicalizes direct inputs too. Counts, lists, superseding, terminal filtering, applied stamps and edit restoration match project and number with no textual fallback. NULL, blank, malformed, unknown and deleted-target text stays as recorded; kept numeric-looking text remains text. Row reads and mutation returns serve textual `story_id` (CLQ-467): the target’s stored ID, its STORY label when deleted since conversion, or kept text. Answer rewrites preserve integer source links exactly. `arc_operation_id` / `arc_execution_id` keep their exact operation/attempt IDs and project/execution selection; `arc_proposals` links and lifecycle are unchanged | STORY-0387 ("clarification ... story links"; "arc_execution_id binding"), `data.source_story_id` included as a clarification story link: done |
 | `events` | `server/contracts/schema.sql` (`events.story_id`, `idx_events_story`); `server/queries/events.sql` (`RecordEvent`, `ListStoryEvents`, `ListStoryEventsBefore`, `ListStoryEventsByType`, `ListStoryEventWindow`, `CountStoryEvents`); `server/internal/eventbus` | `events.story_number`: the story's `stories.number`, from the stored story row at write and backfilled from `story_number(story_id)`; `story_id` keeps its recorded text | STORY-0388 ("Story-scoped reads of events, timeline rows, attention history"): done |
@@ -4663,7 +4858,7 @@ The Arc's children may not change a public contract until the operator has agree
     - The commands the ruling names: `hashd show [id]`, `close [id]`, `assign <id>`, `unassign <id>`, `log [id]`, `answer [entity]`, `answer show <entity>`, `run [id]`, `approve [id]`, `review [id]`, `review findings ID`, `watch [id]`, `flow status <story-id|workstream-id>`, `chat [context]`, and `chat session list [context]` / `new [context]`.
     - Under the same rule, every argument that names a workstream. This list is a sweep of every cobra command in `server/internal/cli` (`Use:` lines, `cmd.Use` assignments and string flags), not only the ones a review named:
       - Positional: `hashd use [id]`, `open <id>`, `merge <id>`, `reject [id]`, `replan [id]`, `reset [id]`, `skip [id]` (its first argument), `conflicts [id]`, `docs [id]`, `refresh [id]`, `diff <id>`, `pr push [id]` / `create [id]` / `feedback [id]`, `archive delete <id>`, `review list <ws>`, `code stats [workstream-id]`, `project gitleaks list <workstream-id>`, `directives workstream <ws>`, `directives edit workstream <ws>` and `directives ai-edit workstream <ws>`.
-      - Every `hashd workstream` subcommand: `use [id]`, `feedback <ws-id>`, `edit-commit <ws-id>`, `add-commit <ws_id>`, `remove <id>`, `pause` / `unpause` / `reserve` / `release <ws-id>`, `commit <ws-id>`, `adjudicate <id>`, `acknowledge [<ws>]`, `acknowledged <ws>` and `cost <ws-id>`.
+      - Every `hashd workstream` subcommand: `use [id]`, `feedback <ws-id>`, `edit-commit <ws-id>`, `add-commit <ws_id>`, `remove <id>`, `pause <ws-id>`, `commit <ws-id>`, `adjudicate <id>`, `acknowledge [<ws>]`, `acknowledged <ws>` and `cost <ws-id>`.
       - Flags: `hashd directives all --workstream` (`-w`); `hashd code --workstream`, a persistent flag on every `code` query subcommand; `hashd code stats --ws`; `hashd doctor flows --workstream`; `hashd chat session list --target` and `chat session new --target` with `--target-kind workstream`; and the hidden plumbing flag `hashd code mcp-shim --workstream`.
       - The same sweep's story arguments not listed under **CLI, story arguments** above: `hashd chat session list --target` and `chat session new --target` with `--target-kind story`. With `--target-kind clq`, `--target` names a clarification and is not a story reference.
 - **Agreed. A bare number is refused** at `hashd lineage <target>` and `hashd lineage export <target>`, where it could be a commit SHA. The refusal is a Diagnostic naming the prefixed forms.
@@ -4720,32 +4915,32 @@ inconsistent abandoned Arcs and attached children are preserved.
 |----------------------|-------------|
 | spec_mode admission (REQS/SPEC writers) | A REQS/SPEC writer that follows spec_mode acts only when the project's resolved mode admits it, read from `(*config.ProjectConfig).ResolveSpec` (`server/internal/config/spec_mode.go`) and never from whether a file exists. `config.SpecModeRefusal` refuses the REQS/SPEC document save and create routes, `hashd docs` (at dispatch and again when the docs run executes) and discovery (at admission and when it runs) in `external` and `none`; there every REQS writer stands down on `SpecMode.HasDocuments`: the Planner REQS apply below (`reqs.ApplyPlanningAnnotationsDetailed`), `reqs.CleanupWipMarkersForStory` (strip and burn), `reqs.CleanupTerminalWipMarkers`, `reqs.ReconcileSplitScope` (and `reqs.SplitScopeFinished` owes nothing) and the merge archive's REQS burn. Each of those `reqs` writers rereads the mode under the REQS lock (`reqs.lockedSpecMode`), and a settings write leaving a mode with documents for one without holds that lock across its write (`api.refuseStrandingWipClaims`). In `local` each of those `reqs` writers -- and the WIP markers of the Planner REQS apply below, the sweep's push retries, `reqs.RecordRequirementBurned`'s locator, `reqs.SyncCheckout`, the pm refine and edit attempts and discovery's `reqs.ReadDocumentAtDefaultBranch` -- resolves `reqs.ResolveWorkspace` to the hashd-owned document store (`reqs.EnsureLocalStore`, `{ops_dir}/projects/{name}/documents/`) and commits there, as do the REQS and SPEC document routes (`api.documentLocation`); a writer whose snapshot predates a switch between `local` and `repo` decides from the current mode (`reqs.liveSpecConfig`) and, like `reqs.SyncCheckout`, resolves again under the lock (`reqs.lockedWorkspace`); recorded under `commitrecord.DocumentsRepository`, with no push, never touching the project repository's REQS; the merge archive's REQS burn and descoped-criteria append commit in the store too: `ArchiveRequirementsTarget` names `commitrecord.DocumentsRepository` on `reqs.LocalStoreBranch`, which `reqs.ResolveTargetRepoPath` resolves to the store, so on any runner the archive acquires it from the server Git service and publishes only there, whatever the archive's push setting (`mergeflow.ArchiveDelivers`), with `HandleRunnerGit` holding the REQS lock across that receive-pack, and its `requirement_burned` locator names it. The archive (and its M032 documentation publication) registers, generates and publishes SPEC in `repo` and `local` (`mergeflow.ArchiveAdmission`), in `local` in the store beside the REQS burn, through the same requirements destination, with nothing registered in a project repository; an archive finishes under the mode its documentation was prepared in and refuses a retry under a mode admitting other documents or another store (`ArchiveDocuments.Store`) while that documentation is unpublished. The runner reads its archive's spec_mode before the archive's records, and asks for the store that mode admits (`RunnerArchiveRead.Store`): the server answers only that store's REQS target (`ArchiveRequirementsTarget`) and SPEC path, whatever the current mode, so one store's settings never refuse an archive bound for the other. Naming the store creates nothing; `ServerGitAssignment` creates it when a runner fetches it, after the archive's spec_mode refusal, and serves it outside `local` only once it exists. The merge's managed-file sweep (`mergeflow.AutoCommitProjectFiles`) and the worktree editor's managed documents treat REQS.md and SPEC.md as workflow-owned only while `SpecMode.OwnsRepoArtifacts` holds (`repo` and `none`); a settings write moving the mode off `repo` is refused while REQS holds WIP claims. Semantics: WF.md, **Spec Mode**. |
 | REST field/criteria edits and availability | `api.MutateStoryContent`, `reqs.StoryContentLocked`; authorization and eligibility checked inside the mutation. |
-| Draft descope's criterion return (`descope-ac` on a draft) | `api.startCriterionReturn` marks the story (`pm.MarkCriterionReturnPreparing`, the preparation's execution ID under `criterion_return`) through `api.MutateStoryContent`, refused unless the story is as the route read it, before starting `criterionreturn:{project}:{number}`; every other criteria change is refused while the mark stands. The workflow's leg, `api.Server.PrepareCriterionReturn`, admits only a draft still marked by its execution and prepares with no transaction held. A no-text outcome checks REQS under `reqslock`, then descopes the criterion and records `ReturnNoText` in one `MutateStoryContent` write. A return of prose rechecks the mark, ownership and unchanged story, publishes directly through `reqs.ReconcileSplitScope` (which acquires `reqslock` itself), then runs one `MutateStoryContent` write (admitted only while the story is unchanged and `CanChange` passes as the requester) that descopes the criterion, records `ReturnRecorded` and removes the mark; nothing is held under `criterion_return`, and draft approval neither publishes nor resumes a criterion return. `workflows.RecordCriterionReturnOutcome` clears a mark that is still the execution's when the preparation did not finish, in the same transaction as its `operation_result` and `story_changed`. |
+| Draft descope's criterion return (`descope-ac` on a draft) | `api.startCriterionReturn` admits the story's runner placement (`planningPlacement`; a refusal leaves the story unmarked), then marks the story (`pm.MarkCriterionReturnPreparing`, the preparation's execution ID under `criterion_return`) through `api.MutateStoryContent`, refused unless the story is as the route read it, before starting `criterionreturn:{project}:{number}`; every other criteria change is refused while the mark stands. The workflow's begin leg (`api.Server.BeginCriterionReturn`, after the runner check) and apply leg (`api.Server.ApplyCriterionReturn`, after the story's runner prepared the return) admit only a draft still marked by its execution and run with no transaction held; the begin leg settles a release that already landed without the runner. A no-text outcome checks REQS under `reqslock`, then descopes the criterion and records `ReturnNoText` in one `MutateStoryContent` write. A return of prose rechecks the mark, ownership and unchanged story, publishes directly through `reqs.ReconcileSplitScope` (which acquires `reqslock` itself), then runs one `MutateStoryContent` write (admitted only while the story is unchanged and `CanChange` passes as the requester) that descopes the criterion, records `ReturnRecorded` and removes the mark; nothing is held under `criterion_return`, and draft approval neither publishes nor resumes a criterion return. `workflows.RecordCriterionReturnOutcome` clears a mark that is still the execution's when the preparation did not finish, in the same transaction as its `operation_result` and `story_changed`. |
 | Chat descope completion | Action params bind to the preparation's `flow_execution_id` before dispatch. `RecordCriterionReturnOutcome` completes pending actions in its outcome transaction with full review data. Binding to an already-completed preparation reconciles its exact recorded outcome; older completions cannot overwrite a newer execution. |
-| Planner/edit acquisition and results | `reqs.AcquireStoryContent`, `pm.finishStory` / `failStory`; planning also matches the dispatch handoff marker, `content_owner` is supplied by the Temporal adapters, and `UpdateStoryStatusCAS` revokes it on stage exit. An acquisition that moves the story into `drafting` or `editing` records its pre-entry status and data (`reqs.ClaimOriginKey`, `reqs.NewClaimOrigin`) in the same write; every exit from those stages removes the record. Before its transaction `pm.finishStory` settles only its own owner's REQS-write marker (`reqs.SettleContentApplying`). `pending` is a restorable origin of `editing`: an edit whose recorded origin is `pending` (`pm.editReturnsToPending`) lands through `pm.finishStory` back in `pending` (`edit_complete`) instead of `draft`, and `failStoryAs` returns it there (`draft_fail`) with its prior content and no `failure_cause` instead of `draft_failed`, recording the failed `operation_result` and the dropped edit as for any edit. A success leg that ended unreported goes to `pm.RunResultLost`, whose `failStoryAs` with `ownedOnly` writes nothing, feedback included, unless its execution still owns the story in stage. `pm.saveDroppedEdit` appends only a dropped-edit record, checks no owner, and is detached from cancellation so a stopping worker still saves the feedback. Planning carries the acquired prompt snapshot through result acceptance, reusing the edit prompt/criteria helpers. |
+| Planner/edit acquisition and results | `reqs.AcquireStoryContent`, `pm.finishStory` / `failStory`; planning also matches the dispatch handoff marker, `content_owner` is supplied by the Temporal adapters, and `UpdateStoryStatusCAS` revokes it on stage exit. An acquisition that moves the story into `drafting` or `editing` records its pre-entry status and data (`reqs.ClaimOriginKey`, `reqs.NewClaimOrigin`) in the same write; every exit from those stages removes the record. Before its transaction `pm.finishStory` settles only its own owner's REQS-write marker (`reqs.SettleContentApplying`). `pending` is a restorable origin of `editing`: an edit whose recorded origin is `pending` (`pm.editReturnsToPending`) lands through `pm.finishStory` back in `pending` (`edit_complete`) instead of `draft`, and `failStoryAs` returns it there (`draft_fail`) with its prior content and no `failure_cause` instead of `draft_failed`, recording the failed `operation_result` and the dropped edit as for any edit. A refusal carrying an already-done answer whose reference verifies (`verifiedAlreadyDone`, through the close's `verifyCloseRef`) lands through the same `failStoryAs` exit in `already_done` instead (trigger `already_done`, `pm.alreadyDoneLanding`), storing the verified `types.StoryAlreadyDone` under `already_done` with no `failure_cause`; a reference that does not verify stays an ordinary refusal. A success leg that ended unreported goes to `pm.RunResultLost`, whose `failStoryAs` with `ownedOnly` writes nothing, feedback included, unless its execution still owns the story in stage. `pm.saveDroppedEdit` appends only a dropped-edit record, checks no owner, and is detached from cancellation so a stopping worker still saves the feedback. Planning carries the acquired prompt snapshot through result acceptance, reusing the edit prompt/criteria helpers. |
 | Tracker target repository | `pm.ApplyTrackerTargetRepo` (`server/internal/pm/tracker_target_repo.go`), one `reqs.MutateStoryContent` write checked by `reqs.CheckContentOwner` for the planning execution (from `PlanningRoute`), or by `reqs.CheckStageOwner` for the edit execution in the stage it holds (`editing` or `arc_proposal`, the stage its capture also names), after `attachments.PrepareCaptures`. It records `tracker_target_repo` from the projection that execution's capture pinned for the story's `import_reference`, and sets `target_repo` only for a story with none, none preset, and a primary or active repo of exactly that name; it writes only when the record or the target changes. |
 | Forced acceptance (`force_accept`, pending -> approved) | `POST /stories/{id}/approve?force=true&expected_updated_at=...` through `acceptStory` with the `forceAcceptEligible` precondition, followed in the same precondition by the size-verdict rule (`approve.size_verdict`, waived by `confirm_split=true`): status still `pending`, `updated_at` still the reviewed revision, no pending blocking clarification and every prerequisite `implemented` or `abandoned`, all re-read inside the same `reqs.WithStory` transaction as the CAS and the `story_changed` event row, so it and dependency release's `unblock` (pending -> queued) cannot both take the story. Open edit or planning workflows, or an in-flight check that cannot complete, refuse it before the write. The story read's `force_accept` availability row evaluates the same precondition for the Web. |
 | No-changes close's met requirement (`abandon`) | `hashd close <story> --no-changes`: one `MutateStoryContent` write of `requirement_met` after the story's `abandon` transition, in the workstream close's transaction, so a refused abandon rolls it back; `reqs.burnsRequirement` reads it. |
 | Retry, dependency release, timeout and failed dispatch | `TransitionStoryContent` checks the inspected/handoff row; the retry route records the story's pre-entry state (`reqs.ClaimOriginKey`) in its `retry` move to `drafting`, since the planner's later acquisition does not move the story; housekeeping rechecks editing expiry inside its mutation (`recoverEditingStories`, `server/internal/api/housekeeping.go`) and returns a timed-out edit to `draft`, or to `pending` when its recorded origin is `pending`, recording for an edit from any state, in the same write and before the owner goes, a `failed` edit `operation_result` and the feedback `pm.RunEditBegin` recorded in the entry's `reqs.ClaimOrigin` as a `timeout` dropped edit (`pm.RecordEditTimedOut`), beside the "editing timed out" `story_changed`. Dependency release reports a stopped story only after its failure transition commits. |
 | Repository routing and workstream claim | `mutations_story_run.go`: snapshot check, row replacement, linkage and FSM transition commit before orphan cleanup or dispatch. |
 | Split application | `applyPlanSplitProposalTx`: source snapshot, pending proposal and its server-stamped `source_content_hash`; manual extraction uses the current handler snapshot. The proposal itself is inserted by `RunPlanSplit` under `reqs.WithStory`, which rechecks in the insert's transaction that `SplitSourceHash` still equals the hash the proposal was planned from and that the content is not locked (`StoryContentLocked`), and otherwise inserts nothing and fails the split with `plan_split.source_changed`; an ordinary split holds no story ownership, the content hash is its whole fence. The operator's `POST /stories/{id}/answer` reaches it (a draft story, or an accepted one whose pending set is a breakdown proposal; any other answer on an approved story is refused before a write), and in autonomous mode the split step reaches it itself for the proposal of a split the autonomous size take requested (`PlanSplitInput.AcceptProposal`, `ActivityHost.AcceptSizeSplit` -> `Server.AcceptSizeSplit` -> `answerSplitProposal` with the breakdown rows only, under the answer route's admission). No clarification reaches it for an Arc: both answer routes refuse a `breakdown_proposal` on an arc-type story with a 409 before any write (`arcBreakdownAnswerRefusal`). An Arc's children come only from its approved Arc proposal (`applyArcProposal`, through this writer); they are created `feature` with its `arc_id`, never Arcs; outside supervised mode a child waiting on nothing is inserted `pending` with an empty `depends_on`, and the approval's release leg (`ReleaseArcDecisionChildren`) runs `recoverStrandedDependents`, whose `unblock` release (`TransitionStoryContent`) queues it for planning; its planning-slot acquisition moves it to `drafting`. The recovery scan releases an empty list only for an Arc child: a story that predates `depends_on` reads `[]` from the column default and has no `arc_id`. |
-| Arc proposal operation (`request_arc_proposal` / `cancel_arc_proposal`) | `server/internal/reqs/arc_proposal.go`, every write inside `reqs.WithStory` and every move through `fsm.TransitionStory`, each phase change recording `story_changed` in the transaction and publishing after commit. `ReserveArcProposal` re-checks the caller's eligibility rule (the API's `arcProposalEligibilityRefusal`) inside the write, records `ArcProposalSourceRevision` before writing ownership, moves draft/approved -> `arc_proposal`, inserts the queued `arc_proposals` row and sets `content_owner` to the execution through `MutateStoryContent`. Ownership lifetimes are one per-phase rule, `arcProposalHeld`, read by `arcProposalFence`: `content_owner` names the execution while the operation's work runs or waits on its exit (`queued`, `planning`, an unresolved `failed`, `needs_input`, `applying`) and is absent at `proposal_ready`, where the row's execution is provenance only and grants no write authority; at `editing` it names the agent edit's own execution once that acquires, decided by `arcProposalSourceEditFence`, not `arcProposalHeld`; the `pm:{project}` planning slot is a separate scheduler, held only while the plan step runs and never during review. `BeginArcProposalPlanning` (queued -> planning), `StoreArcProposal` (planning -> proposal_ready) and `FailArcProposal` (queued/planning -> failed, the whole Diagnostic) admit only the story's current row for that execution while the story is `arc_proposal` and `content_owner` is that execution; `StoreArcProposal` releases the story in the same write, removing `content_owner` through `MutateStoryContent` after its CAS, and also requires the source revision unchanged since the reservation, keys the children A, B, ... AA, ... in proposal order, resolves `depends_on` titles to keys and stores the whole proposal under the story's next `proposal_version`. `AskArcProposal` (planning -> `needs_input`), which `PlanArcProposal` takes instead of the store for a validated result carrying `questions`, admits the same way and requires the same unchanged source revision; in one write it keeps `content_owner`, stores any proposal returned alongside the questions whole on the row as evidence with `proposal_version` NULL (`AskArcProposalCAS`) -- never a version, the review target or approvable -- and creates the questions as one round of blocking clarifications through `CreateArcQuestionRound`, bound to the row's `operation_id` and the asking execution; its publisher announces `story_changed`, then the round's `clarification_changed`, after commit. The same writes serve every attempt kind, each admitted only for the attempt's own execution while it is the effective row of the story's latest operation. For a revision attempt, or a retry whose chain (`retried_execution_id`) starts at one, `PlanArcProposal` builds the plan_split revision input from the stored rows whole (`arcProposalAttemptPlan`: the target version's stored proposal, the revision's guidance, the initial guidance and every earlier revision record with its target version and status), and the revision store, `StoreArcProposal`, keeps every carried key, gives each new child the next key no child in the operation's history has used, stores each child's `derived_from`, refuses an unresolvable key or derivation as `arc_proposal.validation`, and writes the result on the attempt's own row as the operation's new review target, never the target version's row; a revision's failure writer is the same `RecordArcProposalFailure` / `FailArcProposal`, which leaves the attempt `failed` with its guidance and the target unchanged. The help recorded on a failed attempt, by `RecordArcProposalFailure` and by the request routes' recorded dispatch failures, has one builder, `ArcProposalFailureHelp`: a revision chain's retry, revision cancel, target read and bound target discard, or an initial chain's whole-operation cancel, retry and read, each with its CLI command and followed by the Arc proposal workspace, never a route or a concrete version: every Arc help line takes its command from one builder, `reqs.ArcProposalCommand` (`hashd show <story>`, the decisions and source edit with `--arc-version <version>`, cancel and retry, each naming the story's project with `--project <project>`), which `TestArcProposalHelpNamesRealCommands` holds to the CLI's commands and flags. `CancelArcProposal` marks the current row cancelled, returns the story to the row's `origin_status` and then removes `content_owner` in one write, except for a revision chain over a stored target, whose cancel is the `cancel_arc_revision` row below; with no live operation it refuses with `ErrNoArcProposal`, a `proposal_ready` row is refused with `ArcProposalReadySource` (a stored proposal ends only by a bound decision), an `editing` row with `ArcProposalReadySource` and `ArcProposalEditingReason`, and an `applying` row with `ArcProposalApplyingSource` (its application may already have reached REQS). A reserve against a story already in `arc_proposal` is refused before the eligibility rule runs. A refused fence is `ErrStoryOwnership` (execution) or `ErrStoryChanged` (source revision) and writes nothing. `ArcProposalSourceRevision` hashes `SplitSourceHash`'s column fields and only the operator-authored data keys `arcProposalSourceKeys` lists, so ownership and run bookkeeping never change it; `SplitSourceHash` is unchanged. None of these writes touches the story's type, title, problem, criteria, non-goals, `depends_on`, `target_repo`, size estimate, REQS or clarifications, except that `AskArcProposal` creates its attempt's round and an exit ending an attempt in `needs_input` cancels that attempt's pending questions. An initial chain parked in `needs_input` reaches `cancel_arc_proposal` through this server availability rule (`arcProposalExitAvailability` reading the extended `arcProposalHeld`), not a new FSM row: `CancelArcProposal` ends it as it ends a failed one and, in the same write, flips the round's still-pending clarifications (`arc_execution_id` = the asking attempt) to `cancelled` through `CancelPendingArcClarificationsByExecution`, column and data `status` together, answered ones keeping their answers; it returns the flipped rows and the route publishes their `clarification_changed` after the `story_changed` publisher. Entry is `POST /stories/{id}/arc-proposal` and `POST /stories/{id}/arc-proposal/cancel` (`server/internal/api/story_arc_proposal.go`): the request refuses on `arcProposalRequestRefusal` (`arcProposalEligibilityRefusal`, then the edge's guards through `storyTransitionRefusal`, the rule its `request_arc_proposal` row reads) and on an open or unanswerable `arcproposal` workflow probe before `ReserveArcProposal`, then dispatches; a definite start failure, or an AlreadyStarted run whose memo names another execution, is recorded through `FailArcProposal`. The dispatch runs detached from the request once the reservation is written, and after the start the request re-reads the operation and, when its execution was cancelled meanwhile, cancels that execution's run. The cancel route without a binding runs `CancelArcProposal`, which returns the cancelled execution, then cancels its run. Both cancels go through `cancelArcProposalRun`: only the open run whose memo names that execution, by its exact run ID, so a later request's run under the reused workflow ID is never stopped; every `arc_proposal` story carries the decision rows `discard_arc_proposal` and `approve_arc_proposal`, the `cancel_arc_revision` row and, in every phase but `proposal_ready` and while not `Revising`, a `cancel_arc_proposal` row, withheld at `applying` with `ArcProposalApplyingReason` and at `editing` with `ArcProposalEditingReason` (`arcProposalExitAvailability`). The CLI's `hashd story arc cancel <story>` (`server/internal/cli/story_ops.go`) posts this route with no binding, and the server decides between this cancel and the revision cancel. The Web workspace's cancel control (`POST /ui/stories/{project}/{id}/arc-proposal/cancel`, `web/internal/web/handlers_arc_proposal.go`) posts the unbound cancel route. |
-| Arc proposal revision cancel (`cancel_arc_revision`) | `reqs.CancelArcProposal`'s `Revising` branch, in the same `reqs.WithStory` write as the whole-operation cancel, reached only by `POST /stories/{id}/arc-proposal/cancel` with neither binding parameter. The branch is chosen by `reqs.ArcRevisionCancelRefusal`, the one rule the story read's `Cancel revision` row (`arcProposalExitAvailability`) also reads: admitted while the effective row of the story's latest operation is a revision attempt, or a retry whose chain starts at one (`arcProposalChainRoot`), in `queued`, `planning`, `failed` or `needs_input`, over a stored review target. `needs_input` is reached through this server availability rule, not a new FSM row, and for an attempt there the same write also cancels the round's pending questions (`CancelPendingArcClarificationsByExecution`, answered ones kept), which the route publishes as `clarification_changed` after `story_changed`. It takes the `cancel_arc_revision` self-edge through `fsm.TransitionStory` before the phase CAS, marks only that attempt `cancelled` (its failure Diagnostic kept), removes `content_owner` through `MutateStoryContent` and records `story_changed` in the transaction, publishing after commit. The target row is not written: `ResolveArcProposalAttempts` makes it effective again at `proposal_ready`, stale when the source changed, and `ArcRevisionStatus` reads the attempt's revision record `cancelled`. No Autonomous policy runs and no awaiting-decision marker is recorded. A `Revising` operation the rule does not admit is refused with `ArcRevisionCancelSource`, writing nothing. A revised operation with no chain left to cancel -- the cancel lost to the chain's completion, another cancel, or a later edit, approval or discard of the target -- is refused with `reqs.ArcRevisionStale` (`story.arc_proposal.stale`, bound to the target, naming its version and fate and `GET /stories/{id}`) whatever the story's status, and so is a revise or retry whose attempt was cancelled during its dispatch (`arcProposalCancelledDuringStart`). The route then asks `cancelArcProposalRun` to stop the cancelled execution's run, and the write stands whatever that returns; the attempt's late output is refused by `arcProposalFence`. `hashd story arc cancel <story>` is the CLI's Cancel revision: the same unbound post, which takes this branch while a revision chain's attempt is current. The Web workspace's Cancel revision control, offered only while this row is available and separate from its whole-operation cancel, posts the same unbound `POST /ui/stories/{project}/{id}/arc-proposal/cancel` (`web/internal/web/handlers_arc_proposal.go`'s `CancelArcProposal`), its confirmation naming the read's `attempt_target_version` as the version that becomes the review target again. |
-| Arc proposal discard (`discard_arc_proposal`) | `reqs.DiscardArcProposal` in one `reqs.WithStory` write, reached only by `POST /stories/{id}/arc-proposal/cancel` with both `arc_proposal_version` and `arc_source_revision` (one without the other is a 400 before any read; with neither the route is the unbound cancel). `reqs.ResolveArcProposalBinding` loads the operation by (project, story, `proposal_version`) -- the execution is the version's own, never the caller's -- and admits it only under `arcProposalFence` at `proposal_ready` (the story with no `content_owner`) with the named revision equal to the row's `source_revision` -- not the story's `ArcProposalSourceRevision` now, which only the approval also requires, so a proposal whose source was edited since planning still has its discard exit -- and, when the binding names an attempt (`ArcProposalBinding`'s attempt execution; no route sends one yet), that attempt equal to the operation's current attempt. It also admits the operation's target behind a stranded revision chain (`reqs.ArcRevisionStranded`: the effective row a revision attempt, or a retry whose chain starts at one, the attempts `reqs.ArcRevisionCancelRefusal` admits, in `failed` or `needs_input`) when `arcProposalFence` admits that attempt at `failed` or `needs_input`, holding the story as `content_owner`, under the same planned-against source comparison; `needs_input` is reached through this server availability rule, not a new FSM row. A queued or planning revision is still refused, and approve and revise are refused while any attempt is failed or in `needs_input`. A version that already recorded its discard for that revision is a replay that writes nothing; anything else is a `story.arc_proposal.stale` Diagnostic naming the version's fate (no such version, cancelled, discarded, approved, applying, replaced by vN, the current phase), the current attempt when it is another, and the story's status once it has left `arc_proposal`, with `hashd show <story>` and the refused action's CLI command as help (`reqs.ArcProposalCommand`); the round answer's stale refusal keeps its own help. The admitted write records the decision through `DecideArcProposalCAS` (`proposal_ready` -> `discarded`, `decided_by` = the requesting user, `decided_at`), takes `discard_arc_proposal` to `origin_status` through `fsm.TransitionStory` (a ready proposal holds no `content_owner`, so there is none to remove), and records `story_changed` (published after commit). Behind a stranded revision chain the same single write first marks that attempt `cancelled` through `setArcProposalPhase`, a `failure_diagnostic` kept, so `ArcRevisionStatus` reads its revision record `cancelled`, cancels the pending questions of an attempt in `needs_input` (`CancelPendingArcClarificationsByExecution`, answered ones kept), and after the transition removes its `content_owner` through `releaseArcProposalOwner`; it records one `story_changed` and runs no Autonomous policy, and the route publishes the cancelled questions' `clarification_changed` after it. It keeps the story's source fields as they are at the discard, never restoring the proposal's planned-against source, touches no type, ID, child, dependency, REQS or other clarification and cancels no workflow. The `discard_arc_proposal` availability row reads the same resolver on the proposal the read serves; with no stored proposal (queued, planning, failed, needs_input) it is withheld with `reqs.ArcProposalUndecidable`, the sentence the bound discard's refusal carries, except behind a stranded revision chain, where it reads the resolver on the target's binding (its version and planned-against `source_revision`) and an offered row's note names `arc_proposal_version` and `arc_source_revision`, beside the `Cancel revision` row and, for a failed chain, `Retry`; `retry_arc_proposal` stays withheld at `needs_input`, since `ResolveArcProposalRetry` requires `failed`. The CLI's `hashd story arc discard <story> --arc-version <version>` (`server/internal/cli/story_ops.go`) posts the cancel route with the named version and the `source_revision` of one story read. It refuses a missing or non-positive version before any request and a read serving no `arc_proposal` before the post, and never compares the version with the read's `proposal_version`, so a version no longer at review gets the route's stale refusal. The Web workspace's discard control (`POST /ui/stories/{project}/{id}/arc-proposal/discard`) posts the cancel route with both `arc_proposal_version` and `arc_source_revision` as rendered from the read its confirmation showed, and sends nothing when either is missing or unparseable. Behind a failed revision chain the same control is the failed-revision Discard, separate from Cancel revision: it posts `POST /ui/stories/{project}/{id}/arc-proposal/discard` with the target's binding, the read's `proposal_version` and `source_revision`, its confirmation naming that version beside the row's served note. |
-| Arc proposal revision (`revise_arc_proposal`) | `reqs.ReviseArcProposal` runs in one `reqs.WithStory` write under `reqs.ResolveArcProposalBinding` with `ArcProposalRevise`: admitted only under `arcProposalFence` at `proposal_ready` with no `content_owner`, the named revision equal to the target's planned-against `source_revision`, with no comparison against the story's current `ArcProposalSourceRevision`, so a stale target can be refreshed; a revise records no decision, so there is no replay. It refuses a request with no execution or with guidance that is empty after trimming. It inserts a queued `revision` attempt of the target's operation whose `target_proposal_version` is the named version, whose `source_revision` is the story's `ArcProposalSourceRevision` at the write, whose `revision_guidance` is whole, and which keeps the target's initial `guidance` and `origin_status`; the target row is not written. It sets `content_owner` to the attempt's execution through `MutateStoryContent`, takes the `revise_arc_proposal` self-edge through `fsm.TransitionStory` and records `story_changed`, published after commit. A refusal is the `story.arc_proposal.stale` Diagnostic and writes nothing. Entry is `POST /stories/{id}/arc-proposal` with both `arc_proposal_version` and `arc_source_revision` and a `guidance` body (`server/internal/api/story_arc_proposal.go`): one binding parameter without the other is a 400 naming the missing one, and the binding with guidance empty after trimming is a 400 (`story.arc_proposal.revise`), both before anything is read; without either parameter the route is the request (`requestArcProposal`), never a revise. `reviseArcProposal` refuses on `arcProposalReviseRefusal` (the resolver with `ArcProposalRevise`, its stale refusal the 409) and on `arcProposalAttemptPreflight` before the write, then dispatches the attempt through `dispatchArcProposalAttempt`, which publishes the write's `story_changed` once the start is answered and settles a failed or refused start on the attempt. The response names the target version and whether the attempt is a revision or, for a stale target (`reqs.ArcProposalStale`), a refresh. The `revise_arc_proposal` availability row, labelled "Refresh proposal" while the review target is stale (`arcProposalTargetStale`) and "Revise proposal" otherwise, is decided by the same rule, `arcProposalReviseRefusal` (the resolver with `ArcProposalRevise` in `arcProposalExitAvailability`'s binding loop), on the binding the story read serves: offered only while that stored target is the effective row at `proposal_ready`, its note naming the binding and that guidance is required; withheld with `reqs.ArcProposalUndecidable` while an attempt that stored nothing is current, and with the stale Diagnostic's Explanation otherwise. A row the binding admits is still withheld, with `openArcProposalRefusal`'s title, while the story's Arc proposal workflow (`arcproposal:{project}:{number}`, or a legacy `arcproposal:{project}:{story}` run started before the move to the number) is open or the probe cannot answer; the run's close observer (`observeArcProposalClose`) brings it back with one live `story_changed` frame and no `events` row. The CLI's `hashd story arc revise <story> --arc-version <version> -f <guidance>` (`server/internal/cli/story_ops.go`) posts this route with the named version, the read's `source_revision` and the guidance whole (inline text, or a client-side file's content), under discard's version and read rules; blank guidance is refused before any request. The Web workspace's Revise / Refresh control, offered only on this row and labelled as served (`POST /ui/stories/{project}/{id}/arc-proposal`, `web/internal/web/handlers_arc_proposal.go`), posts this route with the `guidance` as typed and exactly the `arc_proposal_version` and `arc_source_revision` rendered from the read its field was opened on, and sends nothing when either is missing or unparseable. |
-| Arc proposal retry (`retry_arc_proposal`) | `reqs.RetryArcProposal` runs in one `reqs.WithStory` write under `reqs.ResolveArcProposalRetry`, the one rule the story read's `Retry` row (`arcProposalExitAvailability`) also reads: admitted only while the story is `arc_proposal`, the named attempt is the latest operation's current attempt and its effective row, `failed`, and still holds the story (`arcProposalFence` at `failed`); anything else is the `story.arc_proposal.stale` refusal of the attempt-only binding (`arcProposalStale` with `ArcProposalBinding{AttemptExecutionID}`, no version), naming the current attempt and its phase and writing nothing. It refuses a request with no execution or no named attempt before the transaction. It reads `db.ArcProposalSourceRevision` at the write, takes the `retry_arc_proposal` self-edge through `fsm.TransitionStory`, inserts a queued `retry` attempt whose `retried_execution_id` is the failed attempt and whose `operation_id`, `origin_status`, `guidance`, `target_proposal_version` and `revision_guidance` are copied from it (no target for an initial chain), with that `source_revision` and the requesting user, sets `content_owner` to the new execution through `MutateStoryContent`, taking over from the failed attempt, and records `story_changed`, published after commit. The failed row is not written: its phase, failure Diagnostic and transcript stay. Planning resolves the chain through `arcProposalAttemptPlan` / `arcProposalChainRoot` unchanged. Entry is `POST /stories/{id}/arc-proposal/retry` with `arc_attempt` (`server/internal/api/story_arc_proposal.go`): a missing or empty `arc_attempt` is a 400 (`story.arc_proposal.retry`) before anything is read; `retryArcProposal` admits through `arcProposalAttemptAdmission` (the resolver, then `arcProposalAttemptPreflight`, with the fresh-read re-check when the open-workflow refusal may be the winner's), persists the attempt under a new `arcproposal-` execution and dispatches it through `dispatchArcProposalAttempt`. The `Retry` row is offered only when the resolver admits the current attempt and `openArcProposalRefusal` passes, its note naming `arc_attempt`; it is withheld with the resolver's stale Explanation, and with the probe's title while the workflow is open or cannot be probed. The CLI's `hashd story arc retry <story>` (`server/internal/cli/story_ops.go`) posts this route with the `arc_attempt` its one story read serves (`attempt_execution_id`), refusing before the post when the read serves no operation or no attempt. The Web workspace's Retry control (`POST /ui/stories/{project}/{id}/arc-proposal/retry`, `web/internal/web/handlers_arc_proposal.go`), offered only while this row is available, posts this route with exactly the `arc_attempt` rendered from the read its confirmation showed (that read's `attempt_execution_id`), and sends nothing when it is missing or empty. |
-| Arc question round answer and resume (`resume_arc_proposal`) | `reqs.AnswerArcRound` runs in one `reqs.WithStory` write. It admits the round only while its asking attempt is the current attempt, in `needs_input`, and still holds the story (`arcProposalFence` at `needs_input`); otherwise it writes nothing and refuses with a `story.arc_proposal.stale` Diagnostic naming the resume attempt when one already names the asking attempt in `resumed_execution_id`, else the stale refusal of the attempt-only binding (`arcProposalStale` with `ArcProposalBinding{AttemptExecutionID}`). Each answer is saved verbatim through the `status='pending'` CAS (`UpdatePendingClarificationAnswer`) by `reqs.MergeArcClarificationAnswer`, which records when and by whom and never resolves an option selection; a question no longer pending refuses the whole write. Answers that leave the round partly pending resume nothing. Answers that complete it are refused, saving nothing, unless the caller ran the attempt pre-write checks (`reqs.ErrArcRoundCompletes`); with them the same write takes the `resume_arc_proposal` self-edge through `fsm.TransitionStory`, inserts a queued `resume` attempt whose `resumed_execution_id` is the asking attempt and whose `operation_id`, `origin_status`, `guidance`, `target_proposal_version` and `revision_guidance` are copied from it, planned against `db.ArcProposalSourceRevision` and requested by the answering user, sets `content_owner` to the new execution through `MutateStoryContent`, and records `story_changed`; the asking row is not written. The phase and the answered questions' `clarification_changed` are published after commit. `arcProposalChainRoot` follows a resume's `resumed_execution_id` as it follows a retry's `retried_execution_id`, so a resume plans, cancels, discards and fails (`ArcProposalFailureHelp`) as its chain, and a failed resume is retried through `retry_arc_proposal`. The admission rule is `reqs.ResolveArcRound`, which the write re-runs, the routes check before it and the `Answer questions` row reads. Entry is the two existing answer routes, no new one, through one handler, `(*Server).answerArcRound` (`server/internal/api/story_arc_round.go`): `POST /clarifications/{id}/answer` routes a row with `arc_execution_id` there before its superseded and pending checks, its restart-hold admission and `saveClarificationAnswer`, so an Arc row never reaches `resumeStoryAfterFinalAnswer` and a late answer to a cancelled question gets the stale refusal; `POST /stories/{id}/answer` routes there (`routeStoryAnswerToArc`), after its owner guard and blank check and before its own restart-hold admission, draft guard and `pendingBreakdownProposalClarifications`, when the story's latest operation has a pending round, the text answering every pending question of that round and no other clarification; when that latest round has nothing pending and the story no ordinary pending question, it refuses through `reqs.ResolveArcRound` on that round -- the 409 naming the resume, or the stale refusal naming the cancel, discard or later attempt that won -- under a restart hold as well; any other story takes the ordinary bundle answer. The handler guards the owner first; answers that complete the round as read before the write are admitted through `arcProposalAttemptAdmission` with `reqs.ResolveArcRound` as its refusal (restart hold, `openArcProposalRefusal`, config), so a refusal saves nothing, and answers another answer completes meanwhile (`reqs.ErrArcRoundCompletes`) are sent again with those checks run. The write runs with `requestingUserID` and a new `arcproposal-` execution, refusals mapped through `arcProposalAttemptErr`; an elected resume is dispatched through `dispatchArcProposalAttempt`, whose definite start failure moves the resume to `failed` with its Diagnostic and `ArcProposalFailureHelp` (`settleArcProposalStart`), and the response says the answers are saved, never to answer again, keeping the dispatch's own recovery (`arcRoundResumeFailed`): the settled failure's help names the resume's retry, while an unconfirmed start or a resume cancelled during its start keeps its own next steps. An incomplete answer publishes after commit and answers naming each unanswered question by ID and text. `arcProposalExitAvailability`'s `resume_arc_proposal` row, labelled `Answer questions`, is offered only when `reqs.ResolveArcRound` admits the current attempt, at `needs_input`, its note naming the two answer routes; it is withheld with the rule's stale Explanation otherwise. The TUI workspace's `a` form (`ArcProposalWorkspaceScreen`) and the Web workspace's Answer questions control (`POST /ui/stories/{project}/{id}/arc-proposal/answer`, `web/internal/web/handlers_arc_proposal.go`) send `POST /clarifications/{id}/answer` once per unanswered question, in round order, each with its own answer as typed. |
-| Arc review-time source edit (direct) | `POST /stories/{id}/update-criteria` and `POST /stories/{id}/update-fields` through `(*Server).MutateStoryContent` (`server/internal/api/mutations_plan.go`) -> `reqs.MutateStoryContent`, the same writer as any direct field edit. Inside the edit's write, a story in `arc_proposal`, or an edit that sends a binding, is admitted by `arcSourceEditAdmission` (`server/internal/api/story_arc_proposal.go`): first the one held-story rule, `arcProposalRefusal` decided with the story's latest operation, which admits a source edit only at `proposal_ready` with no `content_owner` and an origin `StoryContentLocked` leaves editable (every lifecycle verb stays withheld in every phase; `queued`, `planning`, `failed`, `editing` and `applying` refuse naming the phase and `GET /stories/{id}`); then the binding, `arc_proposal_version` and `arc_source_revision` in the body (both required while held; one without the other is a 400 before any read), through `reqs.AdmitArcProposalSourceEdit`, which reuses `ResolveArcProposalBinding`'s version lookup and `story.arc_proposal.stale` refusal and admits only the story's current operation at `proposal_ready` planned against the named revision under `arcProposalFence`. Only an admitted edit skips the `StoryContentLocked` refusal. The write never touches the `arc_proposals` row or its stored proposal; its `story_changed` (recorded in the transaction, published after commit) says when the edit made vN stale. Edit and approval both run under `reqs.WithStory`, so an approval after the edit fails the resolver's source check and an edit after an approval, discard or cancel is refused naming that state. The `update_criteria` availability row reads the same rule and names the binding in its note. |
-| Arc review-time source edit (agent) | The existing story edit route, workflow and PM section, with the story held in `arc_proposal` at phase `editing` (never the story `editing` status). `POST /stories/{id}/edit` (`server/internal/api/mutations_edit.go`): `StoryEditBody` carries the direct edit's binding (`ArcSourceEditBinding`, both halves required for a held story, one without the other a 400 before any read); a held story is admitted by `arcProposalStartEditRefusal` (`server/internal/api/story_arc_proposal.go`: `arcProposalRefusal` for a source edit, then the origin status's own `start_edit` edge and guards through `storyTransitionRefusal`), entered by `reqs.EnterArcProposalSourceEdit` under the binding, and dispatched through `temporal.DispatchEdit` with `EditInput.ArcSourceEditEnteredAt` naming the editing generation; a failed dispatch ends the phase through `EndArcProposalSourceEdit` with the dispatch's Diagnostic. The `start_edit` row (`arcProposalStartEditAvailability`, "Edit source requirements") reads the same rule; the Web UI offers it as that row's control, and the CLI form is `hashd story edit <ID> --arc-version <version> -f <feedback>` (`newStoryEditCmd`, `server/internal/cli/story_ops.go`), which sends the named version with the `arc_proposal.source_revision` of one story read. In `server/internal/pm`, `RunEditBegin` acquires through `AcquireArcProposalSourceEdit` (stage `arc_proposal`, the prompt snapshot shown with the origin status) and a blocked begin ends the phase; `finishStory` writes the content as an ordinary edit does and, instead of an FSM transition, ends the phase with `EndArcProposalSourceEdit` in the same transaction; `failStoryAs` (failure, refusal, `RunResultLost`) ends it at `proposal_ready` with the whole Diagnostic in `edit_diagnostic`, its recovery step the Arc review's (`ArcSourceEditRecoveryHint`), never `hashd story edit`; a late result fails the owner and phase fence and writes nothing; the workflow takes no size offer. Housekeeping (`recoverArcProposalSourceEdits`, `server/internal/api/housekeeping.go`) ends an acquired edit past `editingTimeout` (from `editing_started`), recorded as timed out, and an unacquired entry once its start window (`arcDecisionStartSettled` on the entry's `phase_changed_at`) has passed and `temporal.EditWorkflowID` is confirmed not open, recorded as never started. The operation writes are `server/internal/reqs/arc_proposal.go`'s, each inside `reqs.WithStory` recording `story_changed` for publication after commit: `EnterArcProposalSourceEdit` admits the binding through `AdmitArcProposalSourceEdit` and moves `proposal_ready` -> `editing` through `BeginArcProposalSourceEditCAS`, conditioned on the admitted ready generation's `phase_changed_at`, clearing `edit_diagnostic`, writing no owner; `AcquireArcProposalSourceEdit` sets `content_owner` and `editing_started` only while the operation is `editing` in that generation and unowned (`arcProposalSourceEditFence`); `EndArcProposalSourceEdit`, named by that owner or, before any acquire, by the generation alone, moves `editing` -> `proposal_ready` through `EndArcProposalSourceEditCAS` with a failure whole in `edit_diagnostic` and removes `content_owner`, `editing_started` and `content_applying`; while the row it reads carries `content_applying` it holds that REQS lock across the write and refuses (`fsm.GuardFailed`) while the lock is held or unverifiable, so no caller decides the marker from an earlier read. A late or foreign owner, another generation or another phase is `ErrStoryOwnership` and writes nothing; `ResolveArcProposalBinding` admits no decision and `CancelArcProposal` refuses at `editing`. |
-| Arc proposal approval (`proposal_ready` -> `applying`) | `reqs.BeginArcProposalApply` in one `reqs.WithStory` write, reached by the Arc decision service `(*Server).approveArcProposal` (`server/internal/api/story_arc_decision.go`): `POST /stories/{id}/approve` with both `arc_proposal_version` and `arc_source_revision` and no `force`, `continuation` or `expected_updated_at` (a partial binding or such a combination is a 400 before any read; with neither the route is the story's own approval, which refuses a held story). `reqs.ResolveArcProposalBinding` decides it as it decides the discard, admitting `proposal_ready` and `applying`, and also requires the story's `ArcProposalSourceRevision` now to equal the row's `source_revision`: at `proposal_ready`, only while the approval's probe before the write found no `arcdecision` run of the story open (an open one refuses 409 and an unanswered probe 503, writing nothing) and only in the ready generation read before that probe (`BeginArcProposalApplyCAS` is conditioned on its `phase_changed_at`; a generation written since refuses 409), `BeginArcProposalApplyCAS` moves the operation to `applying` recording the decider (`decided_by`, or `decided_by_policy` for the Autonomous policy) and clearing an earlier attempt's `decision_diagnostic`, and the same write sets `content_owner` to the operation's execution through `MutateStoryContent`, refusing a story that has any owner, with `story_changed` published once the `arcdecision` start is answered; at `applying` nothing is written, and an open run of another execution or an earlier attempt refuses the retry with 409; an `approved` operation replays its `child_story_ids`. A definite start failure of a fresh approval (refused, never attempted, or held by another execution's run) writes through `reqs.ReturnArcProposalStartToReady`, which returns the operation to `proposal_ready`, releasing `content_owner` in the same write, only while its start window (`arcDecisionStartSettled`) is open as that transaction reads it and otherwise records the failure at `applying`; an approval at `applying` inside that window dispatches nothing, so no competing application can run while the operation may still return to ready. Any other start failure -- a retry's, one held by the execution's run of an earlier applying attempt, or one whose run may be the execution's own -- through `reqs.RecordArcProposalApplyFailure`. The run's input and memo carry the applying attempt (`ApplyingSince`, the applying write's `phase_changed_at`); an AlreadyStarted run stands as this approval's start only when its memo names this execution and this attempt. `reqs.CancelArcProposal` refuses an `applying` operation. At `proposal_ready` the `approve_arc_proposal` row's note states each proposed child's mode-derived consequence from the shared plan-ready rule (`arcChildPlanReady`), and a mode that cannot be read withholds the row and refuses the approval with 409, writing nothing. The CLI's `hashd story arc approve <story> --arc-version <version>` (`server/internal/cli/story_ops.go`) posts `POST /stories/{id}/approve` with only `project`, the named version and the read's `source_revision`, under the discard command's version and read rules. The Web workspace's approve control at `proposal_ready` and its retry control at `applying` both post `POST /ui/stories/{project}/{id}/arc-proposal/approve` (`web/internal/web/handlers_arc_proposal.go`), which sends this route with exactly the `arc_proposal_version` and `arc_source_revision` rendered from the read its confirmation showed, and nothing when either is missing or unparseable. |
-| Arc proposal Autonomous approval | The `arcproposal` workflow's leg after a stored proposal (`autoApproveArcProposal`, `server/internal/temporal/workflows/arc_proposal.go`) calls `ActivityHost.ApproveArcProposalAutonomously`, wired to `(*Server).ApproveArcProposalAutonomously`, which reads the mode through `config.LoadProjectConfig` + `EffectiveAutonomy` and, in `autonomous` mode, approves the stored version and source revision through `approveArcProposal` with the decider `decided_by_policy`, writing exactly what the approve route's Arc branch writes; any other mode writes nothing. An unreadable config, a refusal by the decision service, and the leg's exhausted retries, write through `reqs.RecordArcProposalReadyDiagnostic` (`RecordArcProposalReadyDiagnosticCAS`, stays `proposal_ready`) inside `reqs.WithStory` under `arcProposalFence` at `proposal_ready` (the story with no `content_owner`; the execution names the row as provenance), the Diagnostic whole in `decision_diagnostic` and `story_changed` published after commit; a fence refusal writes nothing. It never discards and touches no clarification. |
-| Arc proposal application (`approve_arc_proposal`) | `(*Server).applyArcProposal` (`server/internal/api/story_arc_decision.go`), `applyPlanSplitProposalTx` under `arcDecisionSplitBinding`: its database half in one transaction, then its REQS half. Admission is `reqs.AdmitArcProposalApplication` inside the transaction: `arcProposalFence` at `applying` for the operation's execution and `ArcProposalSourceRevision` equal to the row's `source_revision`, with no `StoryContentLocked` refusal. The binding's `prepareSource` converts the source through `retypeToArc` (expected-type CAS, same ID) before the children's type, Arc link and plan-ready rule are read; story numbers are allocated only here, for exactly the proposal's children; `depends_on` resolves from child keys to the allocated IDs, refusing a dependency on the source or an unknown key. The transaction checks the scope with `reqs.CheckSplitScope` (stale refuses the write); the REQS half, after the commit, is `reqs.ReconcileSplitScope` with provenance `hashd-arc-decision: <project> <story> v<version> <execution>`, recorded through `commitrecord`; intent capture is `intentcapture.RecordApplication` for the source and every child against the row's `intent_capture_id`. The finish, on the transaction's queries, is `reqs.ApproveArcProposal` (`approve_arc_proposal` to `approved` through `fsm.TransitionStory`, `content_owner` removed through `MutateStoryContent`, `ApproveArcProposalCAS` applying -> approved with `decided_at` and `child_story_ids`, the decider left as the applying write recorded) plus `RecordStoryChanged` for every child, all published after commit. An `approved` row, approved by this attempt or a competing one, answers with its recorded mapping and writes nothing but a REQS half not yet finished (`FinishArcDecisionScope` over `reqs.SplitScopeFinished`: the scope commit its write recorded in the upstream's history and no intent of its write open). A repeated approval of an `approved` row whose REQS half is written after the decision (`reqs_scope_after_decision`, a REQS scope in the proposal) runs no git: it dispatches the `arcdecision:{project}:{number}` run, whose apply leg makes that check and finishes the write, or names the run already open for the execution and dispatches nothing. The scope commit is recorded as the decision's (`arcDecisionActor`: the deciding user, or the system for a policy decision). A breakdown proposal accepted through `hashd answer` finishes an unwritten REQS half the same way when answered again (`FinishAcceptedSplitScope`). Failures return `splitApplyReach`: `splitStoppedBeforeReqs` or `splitReachedReqs`. |
+| Arc proposal operation (`request_arc_proposal` / `cancel_arc_proposal`) | `server/internal/reqs/arc_proposal.go`, every write inside `reqs.WithStory` and every move through `fsm.TransitionStory`, each phase change recording `story_changed` in the transaction and publishing after commit. `ReserveArcProposal` re-checks the caller's eligibility rule (the API's `arcProposalEligibilityRefusal`) inside the write, records `ArcProposalSourceRevision` before writing ownership, moves draft/approved -> `arc_proposal`, inserts the queued `arc_proposals` row and sets `content_owner` to the execution through `MutateStoryContent`. Ownership lifetimes are one per-phase rule, `arcProposalHeld`, read by `arcProposalFence`: `content_owner` names the execution while the operation's work runs or waits on its exit (`queued`, `planning`, an unresolved `failed`, `needs_input`, `applying`) and is absent at `proposal_ready`, where the row's execution is provenance only and grants no write authority; at `editing` it names the agent edit's own execution once that acquires, decided by `arcProposalSourceEditFence`, not `arcProposalHeld`; the `pm:{project}` planning slot is a separate scheduler, held only while the plan step runs and never during review. `BeginArcProposalPlanning` (queued -> planning), `StoreArcProposal` (planning -> proposal_ready) and `FailArcProposal` (queued/planning -> failed, the whole Diagnostic) admit only the story's current row for that execution while the story is `arc_proposal` and `content_owner` is that execution; `StoreArcProposal` releases the story in the same write, removing `content_owner` through `MutateStoryContent` after its CAS, and also requires the source revision unchanged since the reservation, keys the children A, B, ... AA, ... in proposal order, resolves `depends_on` titles to keys and stores the whole proposal on the attempt's own row. `AskArcProposal` (planning -> `needs_input`), which `RecordArcProposalAnswer` takes instead of the store for a runner's validated result carrying `questions`, admits the same way and requires the same unchanged source revision; in one write it keeps `content_owner`, stores any proposal returned alongside the questions whole on the row as evidence (`AskArcProposalCAS`) -- its `needs_input` phase keeps it evidence, never a stored proposal, the review target or approvable (`ArcProposalCompleted`) -- and creates the questions as one round of blocking clarifications through `CreateArcQuestionRound`, bound to the row's `operation_id` and the asking execution; its publisher announces `story_changed`, then the round's `clarification_changed`, after commit. The same writes serve every attempt kind, each admitted only for the attempt's own execution while it is the effective row of the story's latest operation. For a revision attempt, or a retry whose chain (`retried_execution_id`) starts at one, `PrepareArcProposalInput` builds the plan_split revision input the story's runner plans from from the stored rows whole (`arcProposalAttemptPlan`: the target proposal row's stored proposal, the revision's guidance, the initial guidance and every earlier revision record with its target proposal row and status), and the revision store, `StoreArcProposal`, keeps every carried key, gives each new child the next key no child in the operation's history has used, stores each child's `derived_from`, refuses an unresolvable key or derivation as `arc_proposal.validation`, and writes the result on the attempt's own row as the operation's new review target, never the target proposal's row; a revision's failure writer is the same `RecordArcProposalFailure` / `FailArcProposal`, which leaves the attempt `failed` with its guidance and the target unchanged. The help recorded on a failed attempt, by `RecordArcProposalFailure` and by the request routes' recorded dispatch failures, has one builder, `ArcProposalFailureHelp`: a revision chain's retry, revision cancel, target read and target discard, or an initial chain's whole-operation cancel, retry and read, each with its CLI command and followed by the Arc proposal workspace, never a route or a concrete version: every Arc help line takes its command from one builder, `reqs.ArcProposalCommand` (`hashd show <story>`, approve, discard, revise, source edit, cancel and retry, each naming the story's project with `--project <project>`), which `TestArcProposalHelpNamesRealCommands` holds to the CLI's commands and flags. `CancelArcProposal` marks the current row cancelled, returns the story to the row's `origin_status` and then removes `content_owner` in one write, except for a revision chain over a stored target, whose cancel is the `cancel_arc_revision` row below; with no live operation it refuses with `ErrNoArcProposal`, a `proposal_ready` row is refused with `ArcProposalReadySource` (a stored proposal ends only by a decision), an `editing` row with `ArcProposalReadySource` and `ArcProposalEditingReason`, and an `applying` row with `ArcProposalApplyingSource` (its application may already have reached REQS). A reserve against a story already in `arc_proposal` is refused before the eligibility rule runs. A refused fence is `ErrStoryOwnership` (execution) or `ErrStoryChanged` (source revision) and writes nothing. `ArcProposalSourceRevision` hashes `SplitSourceHash`'s column fields and only the operator-authored data keys `arcProposalSourceKeys` lists, so ownership and run bookkeeping never change it; `SplitSourceHash` is unchanged. None of these writes touches the story's type, title, problem, criteria, non-goals, `depends_on`, `target_repo`, size estimate, REQS or clarifications, except that `AskArcProposal` creates its attempt's round and an exit ending an attempt in `needs_input` cancels that attempt's pending questions. An initial chain parked in `needs_input` reaches `cancel_arc_proposal` through this server availability rule (`arcProposalExitAvailability` reading the extended `arcProposalHeld`), not a new FSM row: `CancelArcProposal` ends it as it ends a failed one and, in the same write, flips the round's still-pending clarifications (`arc_execution_id` = the asking attempt) to `cancelled` through `CancelPendingArcClarificationsByExecution`, column and data `status` together, answered ones keeping their answers; it returns the flipped rows and the route publishes their `clarification_changed` after the `story_changed` publisher. Entry is `POST /stories/{id}/arc-proposal` and `POST /stories/{id}/arc-proposal/cancel` (`server/internal/api/story_arc_proposal.go`): the request refuses on `arcProposalRequestRefusal` (`arcProposalEligibilityRefusal`, then the edge's guards through `storyTransitionRefusal`, the rule its `request_arc_proposal` row reads) and on an open or unanswerable `arcproposal` workflow probe before `ReserveArcProposal`, then dispatches; a definite start failure, or an AlreadyStarted run whose memo names another execution, is recorded through `FailArcProposal`. The dispatch runs detached from the request once the reservation is written, and after the start the request re-reads the operation and, when its execution was cancelled meanwhile, cancels that execution's run. The cancel route with `discard=false` runs `CancelArcProposal`, which returns the cancelled execution, then cancels its run. Both cancels go through `cancelArcProposalRun`: only the open run whose memo names that execution, by its exact run ID, so a later request's run under the reused workflow ID is never stopped; every `arc_proposal` story carries the decision rows `discard_arc_proposal` and `approve_arc_proposal`, the `cancel_arc_revision` row and, in every phase but `proposal_ready` and while not `Revising`, a `cancel_arc_proposal` row, withheld at `applying` with `ArcProposalApplyingReason` and at `editing` with `ArcProposalEditingReason` (`arcProposalExitAvailability`). The CLI's `hashd story arc cancel <story>` (`server/internal/cli/story_ops.go`) posts this route, and the server decides between this cancel and the revision cancel. The Web workspace's cancel control (`POST /ui/stories/{project}/{id}/arc-proposal/cancel`, `web/internal/web/handlers_arc_proposal.go`) posts the cancel route. |
+| Arc proposal revision cancel (`cancel_arc_revision`) | `reqs.CancelArcProposal`'s `Revising` branch, in the same `reqs.WithStory` write as the whole-operation cancel, reached by `POST /stories/{id}/arc-proposal/cancel` with `discard=false` (or omitted). The branch is chosen by `reqs.ArcRevisionCancelRefusal`, the one rule the story read's `Cancel revision` row (`arcProposalExitAvailability`) also reads: admitted while the effective row of the story's latest operation is a revision attempt, or a retry or resume whose chain starts at one (`arcProposalChainRoot`), in `queued`, `planning`, `failed` or `needs_input`, over a stored review target. `needs_input` is reached through this server availability rule, not a new FSM row, and for an attempt there the same write also cancels the round's pending questions (`CancelPendingArcClarificationsByExecution`, answered ones kept), which the route publishes as `clarification_changed` after `story_changed`. It takes the `cancel_arc_revision` self-edge through `fsm.TransitionStory` before the phase CAS, marks only that attempt `cancelled` (its failure Diagnostic kept), removes `content_owner` through `MutateStoryContent` and records `story_changed` in the transaction, publishing after commit. The target row is not written: `ResolveArcProposalAttempts` makes it effective again at `proposal_ready`, stale when the source changed, and `ArcRevisionStatus` reads the attempt's revision record `cancelled`. No Autonomous policy runs and no awaiting-decision marker is recorded. A `Revising` operation the rule does not admit is refused with `ArcRevisionCancelSource`, writing nothing. A revised operation with no chain left to cancel -- the cancel lost to the chain's completion, another cancel, or a later edit, approval or discard of the target -- is refused with `reqs.ArcRevisionStale` (`story.arc_proposal.stale`, naming its target proposal and fate and `GET /stories/{id}`) whatever the story's status, and so is a revise or retry whose attempt was cancelled during its dispatch (`arcProposalCancelledDuringStart`). The route then asks `cancelArcProposalRun` to stop the cancelled execution's run, and the write stands whatever that returns; the attempt's late output is refused by `arcProposalFence`. `hashd story arc cancel <story>` is the CLI's Cancel revision: the same post with no `discard` selector, which takes this branch while a revision chain's attempt is current. The Web workspace's Cancel revision control, offered only while this row is available and separate from its whole-operation cancel, posts `POST /ui/stories/{project}/{id}/arc-proposal/cancel` (`web/internal/web/handlers_arc_proposal.go`'s `CancelArcProposal`), its confirmation naming the read's `attempt_target_proposal_id`, the proposal that becomes the review target again. |
+| Arc proposal discard (`discard_arc_proposal`) | `reqs.DiscardArcProposal` in one `reqs.WithStory` write, reached by `POST /stories/{id}/arc-proposal/cancel?discard=true` (`discard` is an explicit boolean verb selector defaulting to `false`, not a binding). `reqs.ResolveArcProposalBinding` resolves `op.Target` of `ResolveArcProposalOperation` inside `reqs.WithStory` and admits it under `arcProposalFence` at `proposal_ready` (the story with no `content_owner`), with no caller-supplied version or source revision. It also admits the operation's target behind a stranded revision chain (`reqs.ArcRevisionStranded`: the effective row a revision attempt, or a retry or resume whose chain starts at one, in `failed` or `needs_input`) when `arcProposalFence` admits that attempt at `failed` or `needs_input`, holding the story as `content_owner` (`discard=false` in the same stranded state ends only the revision through `cancel_arc_revision`). A queued or planning revision is still refused, and approve and revise are refused while any attempt is failed or in `needs_input`. When the latest operation's target already recorded `discarded`, the call is a replay that writes nothing; anything else is a `story.arc_proposal.stale` Diagnostic naming the operation's state, the current attempt when it is another, and the story's status once it has left `arc_proposal`, with `hashd show <story>` and the refused action's CLI command as help (`reqs.ArcProposalCommand`); the round answer's stale refusal keeps its own help. The admitted write records the decision through `DecideArcProposalCAS` (`proposal_ready` -> `discarded`, `decided_by` = the requesting user, `decided_at`), takes `discard_arc_proposal` to `origin_status` through `fsm.TransitionStory` (a ready proposal holds no `content_owner`, so there is none to remove), and records `story_changed` (published after commit). Behind a stranded revision chain the same single write first marks that attempt `cancelled` through `setArcProposalPhase`, a `failure_diagnostic` kept, so `ArcRevisionStatus` reads its revision record `cancelled`, cancels the pending questions of an attempt in `needs_input` (`CancelPendingArcClarificationsByExecution`, answered ones kept), and after the transition removes its `content_owner` through `releaseArcProposalOwner`; it records one `story_changed` and runs no Autonomous policy, and the route publishes the cancelled questions' `clarification_changed` after it. It keeps the story's source fields as they are at the discard, never restoring the proposal's planned-against source, touches no type, ID, child, dependency, REQS or other clarification and cancels no workflow. The `discard_arc_proposal` availability row reads the same resolver; with no stored proposal (queued, planning, failed, needs_input) it is withheld with `reqs.ArcProposalUndecidable`, except behind a stranded revision chain where it is offered beside `Cancel revision` and, for a failed chain, `Retry`. The CLI's `hashd story arc discard <story>` (`server/internal/cli/story_ops.go`) posts the cancel route with `discard=true`. The Web workspace's discard control (`POST /ui/stories/{project}/{id}/arc-proposal/discard`) posts the cancel route with `discard=true`. |
+| Arc proposal revision (`revise_arc_proposal`) | `reqs.ReviseArcProposal` runs in one `reqs.WithStory` write under `reqs.ResolveArcProposalBinding` with `ArcProposalRevise`: resolves `op.Target` and admits it under `arcProposalFence` at `proposal_ready` with no `content_owner`, stale or not; a revise records no decision, so there is no replay. It refuses a request with no execution or with guidance that is empty after trimming. It inserts a queued `revision` attempt of the target's operation whose `target_proposal_id` is the resolved target's row id, whose `source_revision` is the story's `ArcProposalSourceRevision` at the write, whose `revision_guidance` is whole, and which keeps the target's initial `guidance` and `origin_status`; the target row is not written. It sets `content_owner` to the attempt's execution through `MutateStoryContent`, takes the `revise_arc_proposal` self-edge through `fsm.TransitionStory` and records `story_changed`, published after commit. A refusal is the `story.arc_proposal.stale` Diagnostic and writes nothing. Entry is `POST /stories/{id}/arc-proposal` (`server/internal/api/story_arc_proposal.go`): when the resolved story is in `arc_proposal`, the route takes the revise branch (`reviseArcProposal`) and refuses guidance empty after trimming with 400 (`story.arc_proposal.revise`); otherwise it requests a new Arc proposal (`requestArcProposal`). `reviseArcProposal` refuses on `arcProposalReviseRefusal` (the resolver with `ArcProposalRevise`, its stale refusal the 409) and on `arcProposalAttemptPreflight` before the write, then dispatches the attempt through `dispatchArcProposalAttempt`, which publishes the write's `story_changed` once the start is answered and settles a failed or refused start on the attempt. The `revise_arc_proposal` availability row, labelled "Refresh proposal" while the review target is stale (`arcProposalTargetStale`) and "Revise proposal" otherwise, is decided by the same resolver: offered only while that stored target is the effective row at `proposal_ready`, its note stating that guidance is required; withheld with `reqs.ArcProposalUndecidable` while an attempt that stored nothing is current, and with the stale Diagnostic's Explanation otherwise. A row the resolver admits is still withheld, with `openArcProposalRefusal`'s title, while the story's Arc proposal workflow (`arcproposal:{project}:{number}`, or a legacy `arcproposal:{project}:{story}` run started before the move to the number) is open or the probe cannot answer; the run's close observer (`observeArcProposalClose`) brings it back with one live `story_changed` frame and no `events` row. The CLI's `hashd story arc revise <story> -f <guidance>` (`server/internal/cli/story_ops.go`) posts this route with the guidance whole (inline text, or a client-side file's content); blank guidance is refused before any request. The Web workspace's Revise / Refresh control, offered only on this row and labelled as served (`POST /ui/stories/{project}/{id}/arc-proposal`, `web/internal/web/handlers_arc_proposal.go`, distinguished from an initial request by `arc_decision=revision`), posts this route with the `guidance` as typed. |
+| Arc proposal retry (`retry_arc_proposal`) | `reqs.RetryArcProposal` runs in one `reqs.WithStory` write under `reqs.ResolveArcProposalRetry`, the one rule the story read's `Retry` row (`arcProposalExitAvailability`) also reads: admitted only while the story is `arc_proposal`, the named attempt is the latest operation's current attempt and its effective row, `failed`, and still holds the story (`arcProposalFence` at `failed`); anything else is the `story.arc_proposal.stale` refusal (`arcProposalStale` with the attempt execution ID and no named proposal), naming the current attempt and its phase and writing nothing. It refuses a request with no execution or no named attempt before the transaction. It reads `db.ArcProposalSourceRevision` at the write, takes the `retry_arc_proposal` self-edge through `fsm.TransitionStory`, inserts a queued `retry` attempt whose `retried_execution_id` is the failed attempt and whose `operation_id`, `origin_status`, `guidance`, `target_proposal_id` and `revision_guidance` are copied from it (no target for an initial chain), with that `source_revision` and the requesting user, sets `content_owner` to the new execution through `MutateStoryContent`, taking over from the failed attempt, and records `story_changed`, published after commit. The failed row is not written: its phase, failure Diagnostic and transcript stay. Planning resolves the chain through `arcProposalAttemptPlan` / `arcProposalChainRoot` unchanged. Entry is `POST /stories/{id}/arc-proposal/retry` with `arc_attempt` (`server/internal/api/story_arc_proposal.go`): a missing or empty `arc_attempt` is a 400 (`story.arc_proposal.retry`) before anything is read; `retryArcProposal` admits through `arcProposalAttemptAdmission` (the resolver, then `arcProposalAttemptPreflight`, with the fresh-read re-check when the open-workflow refusal may be the winner's), persists the attempt under a new `arcproposal-` execution and dispatches it through `dispatchArcProposalAttempt`. The `Retry` row is offered only when the resolver admits the current attempt and `openArcProposalRefusal` passes, its note naming `arc_attempt`; it is withheld with the resolver's stale Explanation, and with the probe's title while the workflow is open or cannot be probed. The CLI's `hashd story arc retry <story>` (`server/internal/cli/story_ops.go`) posts this route with the `arc_attempt` its one story read serves (`attempt_execution_id`), refusing before the post when the read serves no operation or no attempt. The Web workspace's Retry control (`POST /ui/stories/{project}/{id}/arc-proposal/retry`, `web/internal/web/handlers_arc_proposal.go`), offered only while this row is available, posts this route with exactly the `arc_attempt` rendered from the read its confirmation showed (that read's `attempt_execution_id`), and sends nothing when it is missing or empty. |
+| Arc question round answer and resume (`resume_arc_proposal`) | `reqs.AnswerArcRound` runs in one `reqs.WithStory` write. It admits the round only while its asking attempt is the current attempt, in `needs_input`, and still holds the story (`arcProposalFence` at `needs_input`); otherwise it writes nothing and refuses with a `story.arc_proposal.stale` Diagnostic naming the resume attempt when one already names the asking attempt in `resumed_execution_id`, else the stale refusal (`arcProposalStale` with the asking attempt execution ID and no named proposal). Each answer is saved verbatim through the `status='pending'` CAS (`UpdatePendingClarificationAnswer`) by `reqs.MergeArcClarificationAnswer`, which records when and by whom and never resolves an option selection; a question no longer pending refuses the whole write. Answers that leave the round partly pending resume nothing. Answers that complete it are refused, saving nothing, unless the caller ran the attempt pre-write checks (`reqs.ErrArcRoundCompletes`); with them the same write takes the `resume_arc_proposal` self-edge through `fsm.TransitionStory`, inserts a queued `resume` attempt whose `resumed_execution_id` is the asking attempt and whose `operation_id`, `origin_status`, `guidance`, `target_proposal_id` and `revision_guidance` are copied from it, planned against `db.ArcProposalSourceRevision` and requested by the answering user, sets `content_owner` to the new execution through `MutateStoryContent`, and records `story_changed`; the asking row is not written. The phase and the answered questions' `clarification_changed` are published after commit. `arcProposalChainRoot` follows a resume's `resumed_execution_id` as it follows a retry's `retried_execution_id`, so a resume plans, cancels, discards and fails (`ArcProposalFailureHelp`) as its chain, and a failed resume is retried through `retry_arc_proposal`. The admission rule is `reqs.ResolveArcRound`, which the write re-runs, the routes check before it and the `Answer questions` row reads. Entry is the two existing answer routes, no new one, through one handler, `(*Server).answerArcRound` (`server/internal/api/story_arc_round.go`): `POST /clarifications/{id}/answer` routes a row with `arc_execution_id` there before its superseded and pending checks, its restart-hold admission and `saveClarificationAnswer`, so an Arc row never reaches `resumeStoryAfterFinalAnswer` and a late answer to a cancelled question gets the stale refusal; `POST /stories/{id}/answer` routes there (`routeStoryAnswerToArc`), after its owner guard and blank check and before its own restart-hold admission, draft guard and `pendingBreakdownProposalClarifications`, when the story's latest operation has a pending round, the text answering every pending question of that round and no other clarification; when that latest round has nothing pending and the story no ordinary pending question, it refuses through `reqs.ResolveArcRound` on that round -- the 409 naming the resume, or the stale refusal naming the cancel, discard or later attempt that won -- under a restart hold as well; any other story takes the ordinary bundle answer. The handler guards the owner first; answers that complete the round as read before the write are admitted through `arcProposalAttemptAdmission` with `reqs.ResolveArcRound` as its refusal (restart hold, `openArcProposalRefusal`, config), so a refusal saves nothing, and answers another answer completes meanwhile (`reqs.ErrArcRoundCompletes`) are sent again with those checks run. The write runs with `requestingUserID` and a new `arcproposal-` execution, refusals mapped through `arcProposalAttemptErr`; an elected resume is dispatched through `dispatchArcProposalAttempt`, whose definite start failure moves the resume to `failed` with its Diagnostic and `ArcProposalFailureHelp` (`settleArcProposalStart`), and the response says the answers are saved, never to answer again, keeping the dispatch's own recovery (`arcRoundResumeFailed`): the settled failure's help names the resume's retry, while an unconfirmed start or a resume cancelled during its start keeps its own next steps. An incomplete answer publishes after commit and answers naming each unanswered question by ID and text. `arcProposalExitAvailability`'s `resume_arc_proposal` row, labelled `Answer questions`, is offered only when `reqs.ResolveArcRound` admits the current attempt, at `needs_input`, its note naming the two answer routes; it is withheld with the rule's stale Explanation otherwise. The TUI workspace's `a` form (`ArcProposalWorkspaceScreen`) and the Web workspace's Answer questions control (`POST /ui/stories/{project}/{id}/arc-proposal/answer`, `web/internal/web/handlers_arc_proposal.go`) send `POST /clarifications/{id}/answer` once per unanswered question, in round order, each with its own answer as typed. |
+| Arc review-time source edit (direct) | `POST /stories/{id}/update-criteria` and `POST /stories/{id}/update-fields` through `(*Server).MutateStoryContent` (`server/internal/api/mutations_plan.go`) -> `reqs.MutateStoryContent`, the same writer as any direct field edit, with no proposal binding. Inside the edit's write, a story in `arc_proposal` is admitted by `arcSourceEditAdmission` (`server/internal/api/story_arc_proposal.go`): first the one held-story rule, `arcProposalRefusal` decided with the story's latest operation, which admits a source edit only at `proposal_ready` with no `content_owner` and an origin `StoryContentLocked` leaves editable (every lifecycle verb stays withheld in every phase; `queued`, `planning`, `failed`, `editing` and `applying` refuse naming the phase and `GET /stories/{id}`); then `reqs.AdmitArcProposalSourceEdit`, which resolves the story's current operation (`ResolveArcProposalOperation`) and admits `op.Target` at `proposal_ready` under `arcProposalFence` with no `content_owner`. Only an admitted edit skips the `StoryContentLocked` refusal. The write never touches the `arc_proposals` row or its stored proposal; its `story_changed` (recorded in the transaction, published after commit) says when the edit made vN stale. Edit and approval both run under `reqs.WithStory`, so an edit after an approval meets `applying` and is refused naming that phase. The `update_criteria` availability row reads the same rule and notes that the edit leaves the stored proposal as stored and makes it stale if the source changes. |
+| Arc review-time source edit (agent) | The existing story edit route, workflow and PM section, with the story held in `arc_proposal` at phase `editing` (never the story `editing` status). `POST /stories/{id}/edit` (`server/internal/api/mutations_edit.go`): `StoryEditBody` carries no proposal binding; a held story is admitted by `arcProposalStartEditRefusal` (`server/internal/api/story_arc_proposal.go`: `arcProposalRefusal` for a source edit, then the origin status's own `start_edit` edge and guards through `storyTransitionRefusal`), entered by `reqs.EnterArcProposalSourceEdit` on the current operation, and dispatched through `temporal.DispatchEdit` with `EditInput.ArcSourceEditEnteredAt` naming the editing generation; a failed dispatch ends the phase through `EndArcProposalSourceEdit` with the dispatch's Diagnostic. The `start_edit` row (`arcProposalStartEditAvailability`, "Edit source requirements") reads the same rule; the Web UI offers it as that row's control, and the CLI form is `hashd story edit <ID> -f <feedback>` (`newStoryEditCmd`, `server/internal/cli/story_ops.go`). In `server/internal/pm`, `RunEditBegin` acquires through `AcquireArcProposalSourceEdit` (stage `arc_proposal`, the prompt snapshot shown with the origin status) and a blocked begin ends the phase; `finishStory` writes the content as an ordinary edit does and, instead of an FSM transition, ends the phase with `EndArcProposalSourceEdit` in the same transaction; `failStoryAs` (failure, refusal, `RunResultLost`) ends it at `proposal_ready` with the whole Diagnostic in `edit_diagnostic`, its recovery step the Arc review's (`ArcSourceEditRecoveryHint`), never `hashd story edit`; a late result fails the owner and phase fence and writes nothing; the workflow takes no size offer. Housekeeping (`recoverArcProposalSourceEdits`, `server/internal/api/housekeeping.go`) ends an acquired edit past `editingTimeout` (from `editing_started`), recorded as timed out, and an unacquired entry once its start window (`arcDecisionStartSettled` on the entry's `phase_changed_at`) has passed and `temporal.EditWorkflowID` is confirmed not open, recorded as never started. The operation writes are `server/internal/reqs/arc_proposal.go`'s, each inside `reqs.WithStory` recording `story_changed` for publication after commit: `EnterArcProposalSourceEdit` admits the current operation through `AdmitArcProposalSourceEdit` and moves `proposal_ready` -> `editing` through `BeginArcProposalSourceEditCAS`, conditioned on the admitted ready generation's `phase_changed_at`, clearing `edit_diagnostic`, writing no owner; `AcquireArcProposalSourceEdit` sets `content_owner` and `editing_started` only while the operation is `editing` in that generation and unowned (`arcProposalSourceEditFence`); `EndArcProposalSourceEdit`, named by that owner or, before any acquire, by the generation alone, moves `editing` -> `proposal_ready` through `EndArcProposalSourceEditCAS` with a failure whole in `edit_diagnostic` and removes `content_owner`, `editing_started` and `content_applying`; while the row it reads carries `content_applying` it holds that REQS lock across the write and refuses (`fsm.GuardFailed`) while the lock is held or unverifiable, so no caller decides the marker from an earlier read. A late or foreign owner, another generation or another phase is `ErrStoryOwnership` and writes nothing; `ResolveArcProposalBinding` admits no decision and `CancelArcProposal` refuses at `editing`. |
+| Arc proposal approval (`proposal_ready` -> `applying`) | `reqs.BeginArcProposalApply` in one `reqs.WithStory` write, reached by the Arc decision service `(*Server).approveArcProposal` (`server/internal/api/story_arc_decision.go`): `POST /stories/{id}/approve` takes the Arc branch when the resolved story is in `arc_proposal` (without `force`, which stays on the ordinary branch so `arcProposalRefused` refuses it), and also for an `approved` story whose latest Arc operation is `approved` with its REQS scope write still owed (`arcDecisionOwedScope`). `reqs.ResolveArcProposalBinding` resolves `op.Target` and admits `proposal_ready` and `applying` with no source-revision freshness refusal (a stale ready proposal is approved and applied): at `proposal_ready`, only while the approval's probe before the write found no `arcdecision` run of the story open (an open one refuses 409 and an unanswered probe 503, writing nothing) and only in the ready generation read before that probe (`BeginArcProposalApplyCAS` is conditioned on its `phase_changed_at`; a generation written since refuses 409), `BeginArcProposalApplyCAS` moves the operation to `applying` recording the decider (`decided_by`, or `decided_by_policy` for the Autonomous policy) and clearing an earlier attempt's `decision_diagnostic`, and the same write sets `content_owner` to the operation's execution through `MutateStoryContent`, refusing a story that has any owner, with `story_changed` published once the `arcdecision` start is answered; at `applying` nothing is written, and an open run of another execution or an earlier attempt refuses the retry with 409; an `approved` operation replays its `child_story_ids`. A definite start failure of a fresh approval (refused, never attempted, or held by another execution's run) writes through `reqs.ReturnArcProposalStartToReady`, which returns the operation to `proposal_ready`, releasing `content_owner` in the same write, only while its start window (`arcDecisionStartSettled`) is open as that transaction reads it and otherwise records the failure at `applying`; an approval at `applying` inside that window dispatches nothing, so no competing application can run while the operation may still return to ready. Any other start failure -- a retry's, one held by the execution's run of an earlier applying attempt, or one whose run may be the execution's own -- through `reqs.RecordArcProposalApplyFailure`. The run's input and memo carry the applying attempt (`ApplyingSince`, the applying write's `phase_changed_at`); an AlreadyStarted run stands as this approval's start only when its memo names this execution and this attempt. `reqs.CancelArcProposal` refuses an `applying` operation. At `proposal_ready` the `approve_arc_proposal` row's note states each proposed child's mode-derived consequence from the shared plan-ready rule (`arcChildPlanReady`), and a mode that cannot be read withholds the row and refuses the approval with 409, writing nothing. The CLI forms are `hashd story arc approve <story>` (`server/internal/cli/story_ops.go`) and `hashd approve <story>` (`server/internal/cli/approve.go`), both posting `POST /stories/{id}/approve?project=...`. The Web workspace's approve control at `proposal_ready` and its retry control at `applying` both post `POST /ui/stories/{project}/{id}/arc-proposal/approve` (`web/internal/web/handlers_arc_proposal.go`), which sends this route with only `project`. |
+| Arc proposal Autonomous approval | The `arcproposal` workflow's leg after a stored proposal (`autoApproveArcProposal`, `server/internal/temporal/workflows/arc_proposal.go`) calls `ActivityHost.ApproveArcProposalAutonomously`, wired to `(*Server).ApproveArcProposalAutonomously`, which reads the mode through `config.LoadProjectConfig` + `EffectiveAutonomy` and, in `autonomous` mode, approves the stored proposal through `approveArcProposal` with the decider `decided_by_policy` and `onlyExecutionID` set to the policy's `executionID` (checked inside `BeginArcProposalApply`'s `admitReady` seam so the policy still approves only the row it judged); any other mode writes nothing. An unreadable config, a refusal by the decision service, and the leg's exhausted retries, write through `reqs.RecordArcProposalReadyDiagnostic` (`RecordArcProposalReadyDiagnosticCAS`, stays `proposal_ready`) inside `reqs.WithStory` under `arcProposalFence` at `proposal_ready` (the story with no `content_owner`; the execution names the row as provenance), the Diagnostic whole in `decision_diagnostic` and `story_changed` published after commit; a fence refusal writes nothing. It never discards and touches no clarification. |
+| Arc proposal application (`approve_arc_proposal`) | `(*Server).applyArcProposal` (`server/internal/api/story_arc_decision.go`), `applyPlanSplitProposalTx` under `arcDecisionSplitBinding`: its database half in one transaction, then its REQS half. Admission is `reqs.AdmitArcProposalApplication` inside the transaction: `arcProposalFence` at `applying` for the operation's execution (holding the admitted row for the whole asynchronous application with no stale-source refusal; planner store paths keep their `ArcProposalSourceRevision` ownership checks unchanged), with no `StoryContentLocked` refusal. The binding's `prepareSource` converts the source through `retypeToArc` (expected-type CAS, same ID) before the children's type, Arc link and plan-ready rule are read; story numbers are allocated only here, for exactly the proposal's children; `depends_on` resolves from child keys to the allocated IDs, refusing a dependency on the source or an unknown key. The transaction checks the scope with `reqs.CheckSplitScope` (stale refuses the write); the REQS half, after the commit, is `reqs.ReconcileSplitScope` with provenance `hashd-arc-decision: <project> <story> <execution>`, recorded through `commitrecord`; intent capture is `intentcapture.RecordApplication` for the source and every child against the row's `intent_capture_id`. The finish, on the transaction's queries, is `reqs.ApproveArcProposal` (`approve_arc_proposal` to `approved` through `fsm.TransitionStory`, `content_owner` removed through `MutateStoryContent`, `ApproveArcProposalCAS` applying -> approved with `decided_at` and `child_story_ids`, the decider left as the applying write recorded) plus `RecordStoryChanged` for every child, all published after commit. An `approved` row, approved by this attempt or a competing one, answers with its recorded mapping and writes nothing but a REQS half not yet finished (`FinishArcDecisionScope` over `reqs.SplitScopeFinished`: the scope commit its write recorded in the upstream's history and no intent of its write open). A repeated approval of an `approved` row whose REQS half is written after the decision (`reqs_scope_after_decision`, a REQS scope in the proposal) runs no git: it dispatches the `arcdecision:{project}:{number}` run, whose apply leg makes that check and finishes the write, or names the run already open for the execution and dispatches nothing. The scope commit is recorded as the decision's (`arcDecisionActor`: the deciding user, or the system for a policy decision). A breakdown proposal accepted through `hashd answer` finishes an unwritten REQS half the same way when answered again (`FinishAcceptedSplitScope`). Failures return `splitApplyReach`: `splitStoppedBeforeReqs` or `splitReachedReqs`. |
 | Arc decision apply run (`arcdecision:{project}:{number}`; the legacy `arcdecision:{project}:{story}` for a run started before the move to the number) | `ArcDecisionWorkflow` (`server/internal/temporal/workflows/arc_decision.go`). The apply leg calls `ActivityHost.ApplyArcDecision`, wired to `(*Server).ApplyArcDecision`, which runs `applyArcProposal` and returns a 4xx refusal as outcome data with whether REQS may hold its scope commit; every other failure is retried by the leg's RetryPolicy. The record leg writes through `reqs.ReturnArcProposalToReady` (a first-attempt refusal before REQS, with no scope commit recorded for the decision's REQS write, keyed by its provenance, once its open intents are resolved (`arcDecisionEarlierReach`, `reqs.SplitScopePublished`): `ReturnArcProposalToReadyCAS` applying -> `proposal_ready`, decider cleared, `content_owner` removed in the same write) or `reqs.RecordArcProposalApplyFailure` (a later or post-REQS refusal, or exhausted retries: `RecordArcProposalApplyFailureCAS`, stays `applying`), each inside `reqs.WithStory` under `arcProposalFence` at `applying` for the input's version, both CASes conditioned on the input's applying attempt (`phase_changed_at = ApplyingSince`) so a late record of an earlier attempt writes nothing, the Diagnostic whole in `decision_diagnostic`, and `story_changed` published after commit; a fence refusal writes nothing. After a committed apply the release leg calls `ActivityHost.ReleaseArcChildren`, wired to `(*Server).ReleaseArcDecisionChildren` (the `recoverStrandedDependents` pass, which there waits for the pass's backgrounded planning dispatches and names a refused one failed), then `reqs.RecordArcChildRelease`, which rewrites only the approved row's `child_story_ids` per-child release record through `RecordArcChildReleaseCAS` on the mapping it read and emits `story_changed`; it creates, moves or removes no story. |
 | Arc type change | `retypeToArc`, run only by an Arc proposal's approval (`arcDecisionSplitBinding`'s source preparation, inside the split apply's transaction): `UpdateStoryType` conditions on the type read and the story's `size_estimate` is deleted in the same write. Adding a child (`/plan/quick` with `arc_id`) reserves the Arc and re-checks `arcChildRefusal` (an Arc, neither abandoned nor complete) in the write that inserts the child. Web: the story read's `request_arc_proposal` row alone offers an Arc -- offered, the Plan as Arc item links to the Arc proposal workspace's request form; withheld or absent, the item is not shown. |
 | Size offer (take) | Read side: `storySizeOffer` on the single-story read decides `size_offer` from the stored `size_estimate` and the action's own refusal -- `arcProposalEligibilityRefusal` for an Arc, `splitRefusal` for a split -- so the offer and the route agree. `GET /dashboard`'s story-row `arc_recommended` reads the same Arc rule (`arcOfferAdmitted`), so it is true exactly when the detail read serves kind `arc`. The dashboard reads every story's workstream count once per request (`CountWorkstreamsPerStory`) and hands it to that same rule in place of the per-story read; a failed read refuses every row the way an unreadable per-story count does. Every arc-type row also carries `arc_progress` {`children`, `implemented`}, by the single-story read's Children rule (`ListStoriesByArc`: `arc_number` is the Arc's number, status not abandoned), implemented children counted though the dashboard lists only active stories; a non-Arc row carries none and a childless Arc zeros. The counts come from one query per request (`CountArcChildrenByArc`, `dashboardArcProgress`, none when no row is an Arc), read inside the same `reportSnapshot` as the rows, so the two describe the same moment. When a listed row's `arc_number` links an Arc the response does not list on its own -- owned by someone else under `owner=mine`, or implemented or abandoned -- that Arc's row is appended after the listed rows, built by the same row path (owner, Arc facts, `archive_unfinished`, `arc_progress`) and marked `parent_only`; a row listed on its own merits is never marked. The parent rows come from one read per request by number (`ListStoriesByProjectNumbers`, `dashboardArcParents`, newest first, none when every linked Arc is listed) after the owner filter, not owner-filtered and in the same snapshot; an Arc link naming no story in the project adds no row, and a failed read is logged and adds none rather than failing the dashboard. Every unfinished non-Arc row whose `arc_number` is an Arc row's in the response (listed or `parent_only`) also carries `dependencies` {`waits_on`, `waiting`, `tucked`, `unblocks`, `cycle`}; Arc rows, stories in no Arc and implemented or abandoned children carry no key. `dashboardArcDependencies` decides them in the same snapshot as the rows from at most two batched reads, none when no row is such a child: `ListStoryDependencyRowsByArcNumbers` (every story of those Arcs, in any status, so an implemented or unlisted child still counts as in the Arc by its stored `arc_number`), then one `ListStoriesByProjectNumbers` (`storyref.Targets`) over the numbered prerequisites the first did not return. Each `waits_on` entry follows `fsm.ParseDependsOn` order and marks `in_arc`, carrying the prerequisite's status (or `blank` / `unknown`) only outside the Arc; `waiting` is `!fsm.ClassifyStoryPrerequisites(...).Satisfied()` over the entries that are not abandoned (true on a cycle); `tucked` is some in-Arc prerequisite and no cycle; `unblocks` names the Arc's non-abandoned children (the `ListStoriesByArc` rule, so it agrees with `arc_progress`) whose `depends_on` lists the story, listed or not; and `cycle` names the members of an in-Arc dependency cycle (a strongly connected component, or a self-dependency), oldest first. An abandoned story is treated as gone (operator ruling, 2026-10-20): it is in no Arc, adds no edge, unblocks nothing, and as a prerequisite is named with status `abandoned` but does not hold a story waiting. An unreadable `depends_on` among those Arcs' stories fails the request through the endpoint's ordinary error path. After the row loop, `dashboardOrderArcChildren` puts each Arc's listed children in dependency order (`arcChildOrder`), refilling only the slots those children already hold, so rows outside Arcs, Arc rows and `parent_only` rows keep their indices; it runs after the loop because `arc_recommended` and the `parent_only` test index read positions. Placement uses only listed rows and reads `tucked` and the `in_arc` entries from the served `dependencies`: an untucked child, a cycle member, a finished child and a tucked child with no listed in-Arc prerequisite are roots in read order; every other child follows its anchor, the listed in-Arc prerequisite that comes last in the final order, and children of one anchor follow it in read order (the order is a forest's pre-order). The Arc attention labels read only served facts: "Arc proposed" is `arc_recommended`, and "Arc draft" is the row's (or the story read's) `arc_proposal_phase` at `proposal_ready`, on the TUI and Web alike. Every arc-type row is marked "Arc" whatever its status, unless an attention label already leads it ("Arc draft" on the TUI; any server label on the Web), and shows its `arc_progress` as "n of m implemented" ("no children yet" for none). A `parent_only` row is an Arc shown only to head listed children -- under `owner=mine` this is how an Arc the operator does not own appears above their own child -- and is not itself a match: it takes no shortcut key, is not counted, and alone does not end the empty state. The TUI dashboard (`story_display_order`, `packages/hashd-tui/src/hashd_tui/watch/dashboard.py`) groups each Arc's listed children nested under it, the group placed where its earliest member reads; a child whose Arc is not among the rows stays top level. Space on an Arc row heading children, or on one of them, collapses or expands that group (▾ expanded, ▸ collapsed); the choice is held for the life of the dashboard screen, across refreshes and the mine toggle, and every Arc starts expanded. The Web dashboard places rows into its sections as before, then groups them under their Arc per section (`groupByArc`, `web/internal/service/http_service_dashboard.go`): a child stays in its own section, drawn only indented under its Arc; the Arc heads it there with its own row when that row is in the section, else as a parent; and a `parent_only` row is drawn only as a parent, never as a row of its own nor counted as one of the section's stories. The tree comes from the one (owner-filtered) read. Each Web Arc group has its own collapse toggle (`dashboardArcGroup`, `web/internal/web/section_dashboard_list.templ`) hiding only that Arc's children in that section; the choice is remembered per browser by project, section and Arc (`hdDashboardArcOpen`, `static/dashboard-layout.js`, localStorage), survives the live refresh's morph, and defaults to expanded. Write side: the operator's press is the offered route itself, `POST /stories/{id}/split` with no indices (the agent leg: `splitRefusal`, then the workstream's human-edit admission, then `dispatchPlanSplitFlow`) or, for an Arc, the Arc proposal request (`POST /stories/{id}/arc-proposal`, `hashd story arc`); no separate endpoint. The autonomous take (`TakeSizeOffer`) decides from `sizeOfferDecision` and takes a split through `requestSplit` with `AcceptProposal`, and an Arc through `requestArcProposal` with `loadStory` (it acts for the project): a `request_arc_proposal` request under the request route's own admission (`arcProposalRequestRefusal`, `arcProposalAttemptPreflight`, `ReserveArcProposal`), never a retype. A refusal before the reservation is written is a skip. After it, the take is taken whatever `dispatchArcProposalAttempt` returns -- a failed start (recorded on the operation), an unconfirmed one (the attempt stays queued and nothing is recorded on it) or a cancel during the start -- and is never retried: `workflows.SizeTake` carries the request's Diagnostic whole, and `RecordSizeOfferOutcome` writes its explanation and cause, help and data on the `size_offer` operation_result. `splitRefusal` is the split route's refusal before either leg: content locked, holds (`executionHoldRefusal`), `checkArcBreakdown`, a pending `breakdown_proposal`, and an open plan-split workflow (`runningSplitRefusal`, a Temporal probe bounded by `temporalProbeTimeout`; an unanswerable probe refuses the agent leg with a 503 but not the manual leg, which is database-only; a split requested earlier carries the story's source hash at request, so if still queued it refuses to plan against content written since (`plan_split.source_changed`), and if already planning its proposal is refused at insert, and at apply if one was inserted earlier; the hash covers the whole story data, so a bookkeeping write during a long queue wait can refuse a split that did not need it, visibly and conservatively). Planner writes replace the estimate in their own write, and applied amendments, the split apply and an Arc proposal's approval remove it in theirs; a direct operator edit (`MutateStoryContent`, behind update-criteria and update-fields) leaves it unchanged. Web: the same `request_arc_proposal` row governs the Arc press, never the split's -- offered, it links to the Arc proposal workspace's request form; withheld, no press is shown and the row's reason is; absent, no press is shown. |
 | Dependency edit | `POST /stories/{id}/dependencies`: `decideDependencyEdit` decides on one read (preview) and again on the write's own read inside `reqs.WithStory` (apply), so a preview is advisory. The whole resulting list is validated (`storydeps.ValidateKeepingClosed`: any story may keep an abandoned prerequisite it already lists; a newly added one is refused); the column, the data mirror, the `park_for_prerequisites` transition (draft and draft_failed) or the handoff's own `unblock` transition to `queued` (a pending story whose list is now satisfied, an emptied list included; its planning-slot acquisition moves it to `drafting`), and `story_changed` land in one write. A release refuses before writing when `PlanningDispatchReady` declines; the park evaluates the edge's guards in the write (`storyTransitionRefusal`); planning is dispatched inline after commit, and a failed dispatch is recorded and reported by storydeps' typed classification with the story's re-read state: already running is `released`, a proven refusal `release_failed` (draft_failed), anything else `release_unconfirmed` (still queued). The `edit_dependencies` availability row evaluates the same state rule (`dependenciesStateRefusal`). |
 | Arc completion (`complete_arc`, approved -> implemented) | `POST /stories/{id}/complete-arc` through the generic story transition, whose guards (`arc_is_complete`: every non-abandoned child's requirement met, `implemented` or `closed_by_person` (`fsm.StoryRequirementMet`); `arc_prerequisites_finished`: no prerequisite holds the Arc back, the rule `story_prerequisites_approvable` applies to an Arc's approval) are evaluated inside its write after the writer reservation (`reqs.TransitionStoryContentChecked`), so a child inserted concurrently is seen, and a prerequisite list changed concurrently fails the write's snapshot check; the post-commit handoff releases stories waiting on the Arc as for any story reaching `implemented`. Server-initiated: `completeArcsAfter` (`server/internal/api/story_arc_completion.go`) runs after a story's committed move to `implemented`, `closed_by_person` or `abandoned` and evaluates its own Arc and every Arc whose `depends_on` lists it; `completeArcIfDone` runs `complete_arc` through the same generic transition write (`applyStoryTransition`) for an `approved` Arc with no `content_owner`, acting as the server (no `guardOwner`). A `draft` Arc with no `content_owner` is first accepted by `acceptDraftArc` only when the rule already passes: `acceptStoryWrite` (`server/internal/api/mutations_ownership.go`, the guarded transition and record that `acceptStory` wraps with its `guardOwner` check and `updateStoryOwner` owner assignment) moves it draft -> approved through `accept`, judging `arc_is_complete` and `arc_prerequisites_finished` (`arcCompletionRuleFailures`) and the edge's `story_prerequisites_approvable` inside the write, with no ownership check and no owner change, and records its own `story_changed` (status `approved`) in the same transaction; `complete_arc` then runs as a second write on the re-read Arc, recording its own `story_changed`. A draft Arc whose rule fails is left draft with nothing recorded; a completion that fails after the accept committed leaves the Arc accepted for the next evaluation. Call sites: the generic transition's post-commit effects (`storyTransitionCommitted`, so the operator's complete-arc cascades to dependent Arcs), the close route's abandon or `closed_by_person` close, and the cancel route's queued abandon and `cancelPlannerCall` when the restored status is `abandoned`, and the merge archive's `finalizeStory` through the `CompleteArcsAfter` binding (`api.Server.CompleteArcsAfter`, which reads the story detached), run in the background on a detached context so its time is never the archive activity's, and the housekeeping sweep's stranded-dependent recovery leg (`reconcilePlanningForHousekeeping`, after `recoverStrandedDependents`) through `completeFinishedArcs`, which reads the project's stories once and evaluates every `draft` or `approved` Arc, the catch-up for an Arc whose rule already passes with no trigger left; a recorded fault adds to the sweep's error count, including one recorded on a dependent Arc a completion evaluated in turn (`storyTransitionEffects.arcFaults`), and a refusal or lost race does not. A guard refusal by its rule or a lost race (`reqs.ErrStoryChanged`, already implemented) records nothing; any other fault -- a write fault, a guard read fault (`fsm.GuardResult.Err`, never serialized), or a post-commit fault the completion's effects report (`storyTransitionEffects.fault`: the `story_changed` record; `storyTransitionEffects.handoffFault`: a dependency handoff fault that left its children pending -- a failed step or a non-deferred `storydeps.DispatchSurfaceUnavailableError`; a step that failed after its child left pending (`storydeps.StepError.Released`, the unrecorded dispatch failure) is a `fault`, while a `storydeps.DispatchDeferredError` restart hold records nothing) -- is logged and recorded as a failed `arc_completion` operation_result on the Arc, on a context detached from the request and bounded by `dispatchCancelBudget`. Every completion records a succeeded `arc_completion` row in `storyTransitionCommitted`, which retires a standing failure. A failure that is the handoff's alone carries `dependency_release_of` (`arcDependencyReleaseKey`) and the story read retires it (`operationResultRetireSignals.DependentsReleased`) once `storydeps.PendingDependents` of the Arc is empty, since the stranded-dependent recovery writes nothing on the Arc. A check that fails before it knows an Arc to record on (the story unreadable, or the project scan failing for a story with no Arc of its own) records on that story with `arc_check_of` (`arcCheckOfKey`), and the story read retires it (`operationResultRetireSignals.ArcsSettled`) once no Arc the story finishes is still `approved`, or still `draft` with the rule passing, since the completion that answers it records its success on the Arc. The close route defers the evaluation right after its abandon or closure commits, so a failed event record does not skip it; the cancel route (queued abandon, and `cancelPlannerCall` returning the abandoned story) runs it in a deferred step after releasing its execution admission, on the request context, because the handoff's `PlanningDispatchReady` -> `HoldInForce` takes the hold gate's read lock that the admission holds. |
-| Story closure (`close_by_person`, -> closed_by_person; `abandon` with a reason, -> abandoned) | `POST /stories/{id}/close` with a `ref` (`registerStoryCloseRoute`, `server/internal/api/mutations_story.go`; verification in `server/internal/api/story_close_ref.go`). The ref is verified before anything changes: the forge read (`forge.ResolvePRReference`) or the git reads (`mergeflow.ReadCommit`, `mergeflow.ReadAncestry` on the story's target repository's default branch, no fetch) run before `lockProjectLifecycle`, and a story reference is resolved there and checked again under the lock. `closeStoryByPersonInTx` writes the `types.StoryClosure` record (story data key `closure`) through `reqs.TransitionStoryContent` in the `close_by_person` transition's own write, inside the linked workstream close's transaction (`closeWorkstreamFully`'s `closeTxHook`) when there is one, and records `story_changed` there, its publisher run after commit. Without a `ref`, a close given a `reason` (a no-changes close's included) stores the record as kind `abandoned` -- the requesting user, when and the reason, with no reference and no merge: `abandonStoryInTx` writes it through `reqs.TransitionStoryContent` in the `abandon` transition's own write, on the story `reqs.WithStory` reserved and read, once the Arc abandonment refusal (`arcAbandonmentRefusal`) has passed on it, inside the linked workstream close's transaction when there is one, and records the `story_changed` carrying the reason; a close given no reason makes the plain `abandon` transition and stores none. Its kind `forge_merge` and `merge` evidence are the PR watch's human-merge path's, which shares the record: the merge archive's `mark_story` record (`stageArchiveEffect`, `server/internal/api/runner_stage_archive_effects.go`), when the workstream's newest `merge_landed` row names a `forge_merge_id`, or an `external_merge_reconciled` link was committed with the external transition before execution stopped ahead of that row (whichever dispatch runs the archive, a janitor re-run or `hashd merge` included), builds it from that `pr_merged_on_forge` record (`landedForgeMergeClosure`, `server/internal/api/prwatch.go`) and `mergeflow.MarkArchiveStoryIn` writes it with the `close_by_person` transition (from `approved` or `implementing`) in one `reqs.MutateStoryContentStamped` write, recording the `story_changed` that carries `forge_merge_closure`. Every story read serves the record whole as `closure`. A person-backed external merge burns requirements and raises the existing `forge_merge` alert once; interrupted or refused archive recovery reuses that evidence. Hashd's full merge flow, including auto-merge, and manual completion of an unattended merge retain `implemented`. Canonical evidence records hashd's auto-merge decision at the merged head; retiring its completed notice preserves that provenance. Both command observation paths apply the forge bot-labeling contract before classifying evidence. A missing landing alone never attributes the ending to an external merge. Recording, closure and archive require no final-review currency. |
+| Story closure (`close_by_person`, -> closed_by_person; `abandon` with a reason, -> abandoned) | `POST /stories/{id}/close` with a `ref` (`registerStoryCloseRoute`, `server/internal/api/mutations_story.go`; verification in `server/internal/api/story_close_ref.go`). The ref is verified before anything changes: the forge read (`forge.ResolvePRReference`) or the git reads (`mergeflow.ReadCommit`, `mergeflow.ReadAncestry` on the story's target repository's local default branch, no fetch; the commit the story's `already_done` record verified on that same branch is admitted on the record, not read again) run before `lockProjectLifecycle`, and a story reference is resolved there and checked again under the lock. `closeStoryByPersonInTx` writes the `types.StoryClosure` record (story data key `closure`) through `reqs.TransitionStoryContent` in the `close_by_person` transition's own write, inside the linked workstream close's transaction (`closeWorkstreamFully`'s `closeTxHook`) when there is one, and records `story_changed` there, its publisher run after commit. Without a `ref`, a close given a `reason` (a no-changes close's included) stores the record as kind `abandoned` -- the requesting user, when and the reason, with no reference and no merge: `abandonStoryInTx` writes it through `reqs.TransitionStoryContent` in the `abandon` transition's own write, on the story `reqs.WithStory` reserved and read, once the Arc abandonment refusal (`arcAbandonmentRefusal`) has passed on it, inside the linked workstream close's transaction when there is one, and records the `story_changed` carrying the reason; a close given no reason makes the plain `abandon` transition and stores none. Its kind `forge_merge` and `merge` evidence are the PR watch's human-merge path's, which shares the record: the merge archive's `mark_story` record (`stageArchiveEffect`, `server/internal/api/runner_stage_archive_effects.go`), when the workstream's newest `merge_landed` row names a `forge_merge_id`, or an `external_merge_reconciled` link was committed with the external transition before execution stopped ahead of that row (whichever dispatch runs the archive, a janitor re-run or `hashd merge` included), builds it from that `pr_merged_on_forge` record (`landedForgeMergeClosure`, `server/internal/api/prwatch.go`) and `mergeflow.MarkArchiveStoryIn` writes it with the `close_by_person` transition (from `approved` or `implementing`) in one `reqs.MutateStoryContentStamped` write, recording the `story_changed` that carries `forge_merge_closure`. Every story read serves the record whole as `closure`. A person-backed external merge burns requirements and raises the existing `forge_merge` alert once; interrupted or refused archive recovery reuses that evidence. Hashd's full merge flow, including auto-merge, and manual completion of an unattended merge retain `implemented`. Canonical evidence records hashd's auto-merge decision at the merged head; retiring its completed notice preserves that provenance. Both command observation paths apply the forge bot-labeling contract before classifying evidence. A missing landing alone never attributes the ending to an external merge. Recording, closure and archive require no final-review currency. |
 | AC amendment | `ApplyAmendment`: current proposal, source hash, stage and `LinkedStoryWorkstream` under one write reservation; existing runner guard stays authoritative. The proposal itself is inserted by `PostAmendmentProposal` under `reqs.WithStory`, which rechecks in the insert's transaction that the `requirements_conflict` source is still pending, the story is still linked to the conflict's workstream, its content is unlocked or implementing, and its criteria still hash to the proposal's base; a resolved source writes nothing; drift writes nothing and returns the fallback marker, so the workflow resumes guidance-only, as `ApplyAmendment` does, and then closes the source superseded with the ruling kept; unlinked or locked closes the source superseded with no resume, where `ApplyAmendment` instead fails closed with `ErrStoryOwnership` and leaves its proposal pending. Unlinked and locked each record a declined `ac_amendment` `operation_result` on the workstream and story; a posted proposal, and a guidance-only resume (drift included) once the run has resumed, record a succeeded one, which retires an earlier decline. The insert holds no story ownership, and the runner guard stays an apply-time deferral. |
 | Operator cancel of a planner call (`cancel`, `abandon`) | `reqs.CancelStoryContent` in one `reqs.WithStory` write, reached by `POST /stories/{id}/cancel` (`cancelPlannerCall`, `server/internal/api/mutations_cancel.go`) only after `closePlannerRun`, through `closeAdmittedRunExecution`, confirmed the run closed, having cancelled the described run only while the story is still in the admitted entry and, once acquired, held by that run and the run holding the story closed Canceled (or none holds it). It refuses, writing nothing, unless the story is still in the stage, the cancelled execution still owns it, no REQS apply of that execution entered its write interval (`content_applying`, or its write record entered) and the story records its pre-entry state, entered at the entry the cancel was admitted for (`ClaimOrigin.EnteredAt`), so evidence read for one entry never restores a later one. A queued cancel closes the planning run through the same admission, bound to the queued handoff it admitted, and its `abandon` binds to that entry; a story planning acquired for that entry meanwhile is cancelled as a drafting one, and one it finished, or a later entry, stands. Otherwise it takes `abandon` (a first draft, entered from `queued`) or `cancel` to the recorded status (`draft`, `draft_failed`, `approved` or `pending` for an `editing` story) through `fsm.TransitionStory`, writes the record's data and its title, type and target_repo columns through `SaveStoryContent` in the same `reqs.WithStory` write (deliberately not `MutateStoryContent`, which derives those columns from the data's mirrors and would overwrite them from a legacy row's stale ones), and for an edit returns to `pending` the clarifications that edit's dispatch superseded (`RestoreEditSupersededClarifications`, matching the run ID `UpdatePendingClarificationSupersededByEdit` stamped; the cancel holds, from before its admission through the restore, the project lifecycle lock the edit route holds from reading those rows through stamping them after its dispatch); `story_changed` is recorded in the transaction and published after commit, then each restored clarification's `clarification_changed`. A refusal is reported with the status the story reached. |
 | Planner REQS apply | `ApplyPlanningAnnotationsDetailed` checks the execution under `reqslock`; `content_applying` links its Git interval to the FSM CAS. `runGit` passes the lock descriptor to children; stage exit uses a nonblocking lock acquisition to prove their writes ended. Success completion (`pm.finishStory`) waits for surviving holders before its transaction, with plain reads and up to `pm.RequirementsLockWait`; a free lock clears only its own owner's marker under the reacquired lock (`reqs.SettleContentApplying`), and a lock still held at the bound keeps ownership and the marker and records the lock-held diagnostic on the story; a lock that cannot be checked stops the wait at once, and the story keeps its ownership and marker and records the lock's acquire error. |
@@ -4937,7 +5132,7 @@ retirement separately. `reject --reset` and close retain their existing behavior
 refusal with `proceed` also keeps binding-only disposal, including when it reuses
 replan preparation to replace the plan.
 Changed, skipped, absent or unparseable configuration cannot drop unpaid
-checks. A qualifying lane verification or exact revision-bound acceptance pays
+checks. A qualifying workstream verification or exact revision-bound acceptance pays
 each command independently of the retained row; a later failure renews only its
 command without renewing the allowance. Pin notices explain discharge and name
 reset, checkpoint reset and replan as whole-record retirement boundaries.
@@ -4970,10 +5165,13 @@ add_commit and feedback refuse again inside their write transaction, where
 `reqs.ResolveParkedVerdictGate` / `ResolveParkedVerdictGateWithPlan` find the
 parked record. One predicate, `reqs.ParkedPlanDefect`, decides rows and
 refusals. `hashd story add-commit` fires `add_commit` and takes its
-destination from the contract: from `ready_to_merge` and `merge_test_failed` it
-returns the workstream to `active` in the same write as the append; from
-`active`, `implementing`, `awaiting_human_review` and `merge_conflicts` it
-stays, with the row's guards evaluated at the write. Add-commit is not offered
+destination from the contract, the row's guards evaluated at the write:
+`ready_to_merge`, `merge_test_failed` and `merge_conflicts` return the workstream
+to `active` with the append. At `merge_conflicts` the runner first confirms
+the conflicted attempt is abandoned and aborts a leftover rebase of the
+workstream's own branch. When the attempt cannot be abandoned, add-commit is
+refused before the planner runs and nothing changes. From `active`,
+`implementing` and `awaiting_human_review` it stays. Add-commit is not offered
 at `pr_open` or `pr_approved`; work is added to a PR-state workstream with
 `hashd reject`.
 
@@ -4997,24 +5195,24 @@ The replan verb's own replan (`byVerb`, the route) also returns the story to
 `draft` in the approved-replan record's transaction (`returnStoryToPlanning`,
 admitted first by `storyPlanningAdmission`), and once its locks are released
 hands `-f` to the planner (`replanFeedbackToPlanner` -> `editStory`). While
-the story stands in a state in which no lane may run -- any but
+the story stands in a state in which no workstream may run -- any but
 `implementing` and the three terminal states --
-the lane is held (`laneHoldingStory`, `laneHoldRefusal`, applied by
-`RequireLaneAction` and `withLaneHoldAvailability`), and the accepted story's lane run starts
+the workstream is held (`laneHoldingStory`, `laneHoldRefusal`, applied by
+`RequireLaneAction` and `withLaneHoldAvailability`), and the accepted story's workstream run starts
 it (`startAcceptedLaneStory`), rewriting the plan's story-derived head from the
-accepted story first (`plan.WithStory`). Only an open lane counts: a story whose
-lane was closed is replaced and provisioned as before.
-That run's breakdown also plans a partial replan's lane after its kept
+accepted story first (`plan.WithStory`). Only an open workstream counts: a story whose
+workstream was closed is replaced and provisioned as before.
+That run's breakdown also plans a partial replan's workstream after its kept
 commits (`runflow.RunBreakdownPreStage` -> `regenerateReplanTail`, stored by
 `runflow.StorePartialReplanPlan`, which takes an empty tail as planning
-nothing). A breakdown on a lane broken down before numbers from the
+nothing). A breakdown on a workstream broken down before numbers from the
 `breakdown_ids` runner read (`nextPlannedCommitNumber`, over every planned
 `microcommits` row), refuses a lower-numbered commit
 (`stage.breakdown.numbering_restarted`), includes the minimal-implementation
 section when the worktree differs from its fork point
 (`laneHasUnmergedCode`, through `mergeflow.EffectiveBaseForWorkstream`), and
 stops a full replan's empty answer blocked (`BreakdownOutcome.NoChanges`); in
-autonomous mode the cycle then closes the lane (`closeNoChanges` ->
+autonomous mode the cycle then closes the workstream (`closeNoChanges` ->
 `Server.CloseLaneWithNoChanges`, built from the close's `commitWorkstreamClose`,
 `closeStoryInTx`, `finishAbandonment` and `afterStoryClosed`). A
 replan whose input carries the judge's verdict keeps the earlier breakdown
@@ -5030,7 +5228,7 @@ cycle records and publishes it through the outcome-evidence failure path
 `available_actions`, with no failure-specific rule.
 `from_commit` must be selectable (`plan.ReplanSelectable`: a done commit or
 the first not done), checked before the close and again on the re-read row
-after it; there is no preview token, since replan runs only on a stopped lane
+after it; there is no preview token, since replan runs only on a stopped workstream
 (`no_active_work`). The `replan` edges leave `active`, `implementing`,
 `awaiting_human_review`, `ready_to_merge`, `final_review_with_concerns` and an
 idle `pr_open` or `pr_approved`, all to `active` behind `worktree_exists` and
@@ -5314,19 +5512,20 @@ project, never the runner's other projects, and who can change the runner's
 access: the private owner, or for a shared runner a server administrator.
 Access changes govern new placements only. An execution check whose
 assignment continues its work's current stored placement (`continuesPlacement`:
-the workstream is placed on this remote runner at the assignment's own
-placement epoch and still belongs to the assignment's owner, and the work was
-not closed since that placement was made, the latest placement change) skips
-the level alone, so queued, running and paused work, and its resumed,
-retried and recovered successors on that placement, finish on the runner after
-its access narrows. Everything else still applies to it: O's access to P, the
-runner credential, an active runner owner, Team for a remote runner, the
-gating-evidence permission and the occurrence fences. A live stage that merges
-the work finishes its own stage calls and result, and the archive after it and
-the recovery of either continue there: merged work is never closed or left.
-Another workstream, closed work reopened on the same placement, an obsolete epoch (a move away, back again included) and epoch-zero
-legacy work continue nothing, and a destination is admitted by the
-level as before.
+the placement has not been fenced by a `--no-drain` runner access change for
+that runner and epoch, the workstream is placed on this remote runner at the
+assignment's own placement epoch and still belongs to the assignment's owner,
+and the work was not closed since that placement was made, the latest placement
+change) skips the level alone, so queued and running work, and its
+resumed, retried and recovered successors on that placement, finish on the
+runner after a draining access change. Everything else still applies to it: O's
+access to P, the runner credential, an active runner owner, Team for a remote
+runner, the gating-evidence permission and the occurrence fences. A live stage
+that merges the work finishes its own stage calls and result, and the archive
+after it and the recovery of either continue there: merged work is never closed
+or left. Another workstream, closed work reopened on the same placement, an
+obsolete epoch (a move away, back again included) and epoch-zero legacy work
+continue nothing, and a destination is admitted by the level as before.
 Runner reads (`runnerInfo`: `/runners`, registration and join-link replies,
 `/network`, and doctor as one line per runner) serve each remote runner's `access`: the level, the
 private owner, and the These projects set the reader can view, with
@@ -5335,9 +5534,10 @@ The level is derived before that filtering, so a runner whose projects are
 all hidden still reads as These projects.
 
 Changing a remote runner's access goes through `PATCH /runners/{id}/access`
-(`hashd runner access <runner> [--access anyone|private] [--project P]... [--owner EMAIL]`),
-which takes the same `RunnerAccessSelection` body as registration except that
-an empty selection is refused (422) rather than defaulting to Private. It is
+(`hashd runner access <runner> [--access anyone|private] [--project P]... [--owner EMAIL] [--no-drain]`),
+which takes `RunnerAccessChangeBody` (embedding `RunnerAccessSelection` plus
+optional `no_drain`) where an empty selection is refused (422) rather than
+defaulting to Private. It is
 Team-only (`RemoteRunnerTeamRequired`), refuses the local runner and revoked
 runners (409), and looks up the runner through `ReadRunner(ctx, id, false)` so
 visibility and fuzzy not-found match runner reads. Authorization checks the
@@ -5349,10 +5549,10 @@ role). A Private owner may convert their runner to Anyone or These projects
 without administrator approval; keeping a Private runner Private preserves its
 owner and refuses any attempt to name another owner (no transfer). Converting a
 shared runner to Private takes an active owner, defaulting to the actor.
-Inside one `db.New(s.AuthDB).Write` transaction, the handler re-reads the
-runner and its grants, validates the result, updates `ownership` and
-`owner_user_id` (`UpdateRunnerAccess`), and replaces its grant rows
-(`DeleteRunnerGrants` + `InsertRunnerGrant`): These projects retains any
+Inside one `db.New(s.AuthDB).Write` transaction under `LockRunnerAccessChange`,
+the handler re-reads the runner and its grants, validates the result, updates
+`ownership` and `owner_user_id` (`UpdateRunnerAccess`), and replaces its grant
+rows (`DeleteRunnerGrants` + `InsertRunnerGrant`): These projects retains any
 already-granted project's `execute` and `gating_evidence` values (carried onto
 a `grantee=team` row when previously Private) and grants new projects
 `execute=1, gating_evidence=1`; Anyone and Private end with no grants. The
@@ -5361,15 +5561,49 @@ whole change is refused, naming the project(s), whenever a dropped grant has
 admits every project; Private admits every project of its owner) or still has
 non-closed work placed on this runner, because dropping it would let work still
 reaching the runner start gating (`AdmitRunnerResult`). Any refusal leaves the
-stored configuration untouched, and unrelated runners are never modified.
+stored configuration untouched, identifies and stops nothing, and unrelated
+runners are never modified.
 Placed work drains by default: the handler never touches assignments,
 placements or epochs (existing placements finish via `continuesPlacement` in
-`AuthorizeRunnerAssignment`, while new placements follow `runnerExecutes`). In
-the same transaction, `RecordRunnerChange` (`Emitter.RecordRunnerAccessChanged`)
-records `runner_changed` (`change: "access_changed"`, `actor_user_id`,
-`placed_work: "drained"`) on the updated row so recipients follow the resulting
-ownership, published only after commit, and the reply returns the updated
-`RunnerInfo` with `SetRunnerSlots`.
+`AuthorizeRunnerAssignment`, while new placements follow `runnerExecutes`).
+With `no_drain`, inside the same AuthDB write transaction under
+`LockRunnerAccessChange`, the handler scans every non-closed placed workstream
+on the runner (`ListPlacedWorkstreamsByRunner` via `Pool.GetReadOnly`) against
+`runnerExecutes` on the updated row and grants, and records one AuthDB
+`runner_access_placement_fenced` event per refused placement (keyed by
+`project` and `workstream_id`, carrying `runner_id` and `placement_epoch`).
+`continuesPlacement` reads that fence through the start transaction's `q` and
+returns false for that runner and epoch, ending continuation once the change
+commits without needing anything from the runner; a Move bumps the epoch and
+clears the fence. In the same transaction, `RecordRunnerAccessChange`
+(`Emitter.RecordRunnerAccessChanged`) records `runner_changed`
+(`change: "access_changed"`, `actor_user_id`, `placed_work: "stopped"` when any
+placed work was stopped and `"drained"` otherwise) on the updated row so
+recipients follow the resulting ownership, published only after commit. After commit, outside any transaction, each stopped workstream receives a
+durable `run_failed` Diagnostic built from `runnerRefused`
+(`failure.RunnerScopeRefused`, naming the acting user and offering
+`failure.StoryRunnerMove`, tagged with the fenced `runner_id` and
+`placement_epoch`, without inserting a synthetic `runs` row) and
+`DispatchRunnerAccessStop` starts `RunnerAccessStopWorkflow`
+(`runneraccessstop:{runner}:{stop}`) to cancel every deterministic
+runner-owning workflow family still bound to each fenced placement
+(`CancelFencedDispatchedWork`, bypassing hold admission while preserving
+standing holds, serialized with placement moves via ctx-aware per-workstream
+`lockWorkstreamPlacementStop` acquired outside
+`LockProjectLifecycle` so a resumed waiting run on a moved destination is never
+cancelled and a stalled cancel never blocks unrelated project mutations, while
+still superseding or kill-stopping any live non-departed runner assignments
+bound to the fenced `(runner_id, placement_epoch)` even after Move advances
+placement). Reporting and stop-workflow dispatch run detached from request
+cancellation and independently of that remote cancellation fanout, preserves the historical stop and owner alert even if Move raced ahead
+(retiring its current-error presentation once placement advances), and
+propagates any project DB write or stop-dispatch failure explicitly via
+`RunnerAccessStopDeliveryError` instead of reporting complete success. The
+story and its work remain intact, and `runnerChoices` serves the
+fenced-placement refusal on the current runner even if access is later restored
+while the epoch stays fenced.
+The reply returns `RunnerAccessChangeReply` (`RunnerInfo` with `SetRunnerSlots`
+plus the complete, uncapped `stopped_work` list).
 
 `GET /network` (`networkStatus`, `server/internal/api/network.go`) advertises
 runner management capabilities through `fsm.ActionAvailability`, using its
@@ -5383,14 +5617,12 @@ and the mutation handlers share one authorization decision:
 | Action | Availability row (`GET /network`) | Choices | Endpoint | Offered when |
 |---|---|---|---|---|
 | Register a remote runner | `add_runner` ("Add a runner") on `available_actions` | `private` (signed-in member); `anyone`, `projects`, `private`, `owner` (server administrator) | `POST /runners` | Team mode, network access enabled with at least one address, signed-in user |
-| Change a runner's access | `change_runner_access` ("Change access") on `runners[].available_actions` | `anyone`, `projects`, `private` (Private owner); `anyone`, `projects`, `private`, `owner` (server administrator on a shared runner) | `PATCH /runners/{id}/access` | Team mode, unrevoked remote runner, authorized access manager (owner for Private, server administrator for shared); withheld for the local runner, revoked runners, and another user's Private runner |
+| Change a runner's access | `change_runner_access` ("Change access") on `runners[].available_actions` | `anyone`, `projects`, `private` (Private owner); `anyone`, `projects`, `private`, `owner` (server administrator on a shared remote runner); `anyone`, `projects` (server administrator on the local runner) | `PATCH /runners/{id}/access` | Team mode, unrevoked runner, authorized access manager (owner for Private, server administrator for shared and local); withheld for revoked runners and another user's Private runner. Only `revoke_runner` is withheld for the local runner |
 | Revoke a remote runner | `revoke_runner` ("Revoke") on `runners[].available_actions` | — | `DELETE /runners/{id}` | Unrevoked remote runner; Private owner or any server administrator |
 
 The
-local runner (`ownership = server`) has no level: it keeps its per-owner
-execute grant, installed when its stage is prepared. No claim in a check-in can grant permission.
-The local runner starts without project grants; this registration slice does not
-route legacy local execution through the new registry or assert remote readiness.
+local runner (`ownership = server`) uses the same Anyone / These projects
+access model, defaults to Anyone (no grant rows) and is never Private. No claim in a check-in can grant permission.
 
 `GET /runners` and `GET /runners/{id}` also serve each runner's scheduling
 facts beside its placed count (`setRunnerSlots`,
@@ -5436,9 +5668,10 @@ This keeps the runner ID, grants and placements. Remove the registration only
 when the runner itself is unwanted.
 
 A runner principal has only its server-resolved ID and credential identity; it
-never becomes an operator or agent principal. Its sole admitted route in this
-slice is self check-in. That route explicitly refuses ordinary operator tokens
-and tokenless Solo callers. Revocation and owner removal are checked again in
+never becomes an operator or agent principal. Its admitted routes are the
+private runner endpoints (check-in, event stream, assignments, artifacts and
+responses), which explicitly refuse ordinary operator tokens and tokenless Solo
+callers. Revocation and owner removal are checked again in
 the check-in write. Solo also refuses an existing remote credential after a
 deployment-mode change.
 
@@ -5448,9 +5681,6 @@ version compatibility; no stale-contact timeout is invented. Registry changes
 and check-ins record `runner_changed` in the system events store and publish
 after commit; personal notifications use the existing recipient filter.
 
-This slice runs no commands and starts no polling connection. `runner connect`,
-assignment admission, source/evidence transfer and remote result acceptance
-follow together so that the connection command has a working execution path.
 Public administration and private runner calls remain separate API authorities.
 
 The local runner is a child process, `hashd internal runner-local`, which
@@ -5530,31 +5760,228 @@ owners also refuse exchange. The profile is read by `runner start` and by
 hashd agents login claude --server https://harpe:7433
 ```
 
-An existing runner session credential can still be supplied explicitly:
+The saved connection is the runner's only credential: with none saved,
+`runner start` refuses with a Diagnostic naming `hashd runner connect`. A
+`--server` flag, `HASHD_SERVER_URL` or the cached server configuration that
+selects a server other than the paired one is refused before anything starts.
+The one-time connect link is the approved exception to the no-credential-in-argv rule; prefer `runner connect -` on shared machines. Session credentials are never command-line arguments or
+environment variables. System roots and the saved hashd CA authenticate the server.
 
-```sh
-hashd runner start --server https://harpe:7433 --credential-file /etc/hashd/runner-token
-cat runner-token | hashd runner start --server https://harpe:7433 --credential-file -
-```
-
-The existing `--server` flag may instead come from `HASHD_SERVER_URL` or the
-cached server configuration. The one-time connect link is the approved exception to the no-credential-in-argv rule; prefer `runner connect -` on shared machines. Session credentials are never command-line arguments or
-environment variables. System roots and the saved hashd CA authenticate the server. The foreground
+`hashd runner start` starts the runner in the background and returns, naming
+its output file. It spawns `hashd runner start --foreground` through the same
+pidfile machinery as `hashd start` (`spawnBackground`), with `HASHD_OPS_ROOT`
+set to the absolute runner storage; the pidfile and output are
+`<ops>/runner/runner.pid` and `<ops>/runner/runner.log`. That storage outlives a
+reboot, so the pidfile also records the runner's start time and the boot it was
+written in (`run.Options.RecordStart`; the boot ID `run.HolderDefunct` compares,
+from the kernel on Linux and WSL2 and the boot session UUID on macOS). A record
+from another boot, one whose start cannot be verified, or a pid another process
+holds later reads as no runner (`run.PIDFileTarget`), so start starts one and
+stop signals nothing. The server's pidfiles in its runtime directory stay bare
+PIDs and are read as before. Run again while that runner is running, it says so and starts
+nothing. `hashd runner stop` stops it
+by its pidfile (`stopByPID`) and succeeds when none is running. Like `hashd
+start` and `hashd stop`, these act on this machine only and do not go through
+REST. `hashd runner start --foreground` runs the runner attached to the
+terminal, with its output on standard output and standard error; anything that
+itself keeps the runner running (a service manager, a container's start
+command, a process manager) runs that form. The foreground
 process uses the same connection, journal, dispatcher and managed stage runtime
 as the server's local runner; it reconnects using the connection's existing
-schedule. SIGINT or SIGTERM stops it. Incus or systemd can supervise it without
-prompts. A refused credential or incompatible release stops with a Diagnostic.
+schedule. SIGINT or SIGTERM stops it. A refused credential or incompatible release stops with a Diagnostic.
+`hashd runner service install` registers the runner with this machine's user
+service manager, running `hashd runner start --foreground` with the absolute
+binary, runner storage, the validated server (`HASHD_SERVER_URL`) and the
+invoking shell's `PATH`, its output appended to
+`<ops>/runner/runner.log`; `hashd runner service uninstall` removes it. On
+Linux and WSL2 that is the systemd user unit `hashd-runner` with lingering; on
+macOS it is the launchd agent `hashd-runner` in `~/Library/LaunchAgents`, which
+runs while its user is logged in, and stopping it boots it out. The
+install, lingering, administrator-step and remove pieces live in
+`server/internal/usersvc`, which takes a service description and knows nothing
+of the runner. Its preflight refuses, before anything is written, what needs an
+administrator or a machine setting, with the step as a Diagnostic; a failure
+after the unit is written removes it again. With the unit installed, `hashd
+runner start` and `hashd runner stop` start and stop the service instead of a
+pidfile process. These too act on this machine only and do not go through REST.
 The local server continues to supervise its own local runner as before.
+
+### What a runner holds
+
+Under its root a runner keeps a clone per person, project and repository
+(`repos/<key>`), a checkout per story (`worktrees/<repo-key>/<workspace>`) and,
+in its state directory, each story's workspace state, operation and run
+directories (`workspaces/`) and retained consoles (`retained-logs/`). The keys
+are hashes, so each item gets a note where it is created
+(`runnerworkspace.Note`): beside a per-story item (`<item>.note`), naming its
+project and story, and inside a clone's Git directory, naming its project and
+origin. Notes are written atomically; an item with no readable note is never
+deleted. Items made before notes existed are noted once from the bindings of
+the runner's started assignments (`noteHeldItems`).
+
+The runner owns the open stories placed on it and the stories whose archive is
+unfinished, and deletes what it holds of any other. On each connection, once
+its event stream opens, a per-connection worker (`ownershipExchange`) names
+every story its notes name in the check-in's `holds`. The server
+(`RunnerOwnership`, `server/internal/api/runner_ownership.go`) answers each,
+project by project under `TryLockProjectLifecycle`: `owned`, `not_owned` with
+the exact bindings of the runner's copies (from its started assignments of the
+story), whether it `moved` (still open, placed on another runner) or is
+finished (closed, abandoned, gone, or its project gone) and, for a closed
+story, whether the close kept its branch (`workstreams.close_keep_branch`,
+recorded by `commitWorkstreamClose`; a close recorded before it reads as
+kept), or `unknown` -- a held lifecycle lock, a workstream with a live
+execution, or any failed read -- which keeps the items. A project whose
+directory is confirmed absent owns nothing. For a `not_owned` story the runner
+takes every checkout exclusion without waiting (one held leaves the whole
+story for the next pass), stops and joins the story's attempts its journal
+records, and removes, forced and with each clone's lock taken for one removal
+at a time, each checkout under its exact binding
+(`runnerworkspace.HoldDeparture`, `runflow.RunTeardownWorktree`), then its
+branch once no checkout has it, unless kept (`dropManagedDeparture`). A moved
+story keeps everything else: its workspace state, operation and run
+directories, retained consoles and scratch checkouts, with their notes. A
+finished story's departure also fences the story in the dispatcher, so no
+attempt of it launches until the departure ends, and removes the archive and
+docs update scratch checkouts its operation records name, in whichever clone
+they lie (`Host.HoldClone`), then the story's records by their notes. What it could not delete, and the changes a removal
+discarded, are kept on disk (`runner_cleanup_reports.json`) until a check-in's
+`cleanup_reports` delivers them: the server records a report naming a readable
+story on that story, naming the reporting runner, when that runner is the
+story's current runner or started a stage of it, and any other as a problem
+of the runner (`runner_journal_problem`, scope `cleanup`); a failed read of
+those records or a failed write fails the check-in, so the runner sends them
+again. This exchange replaces the returning runner's stand-down notices.
+
+The same check-in names every clone by the project and origin its note
+records, and every project with a code-map index folder
+(`cbm.Projects.IndexedProjects`), whose index names the runner reads before
+the check-in. A project exists unless its database is confirmed absent; a
+failure to open or read it answers `unknown`. A clone's source exists while
+the project's root (a single-repository project's has no repository row; a
+several-repository project's is its primary), its document store, or any
+repository row names it, a row only marked not used included: the server's
+own address names a repository by name, and a forge origin is compared with
+each repository's origin read now (`repositorySourcePolicy`); a failed read
+answers `unknown`. The runner removes a clone of a gone source under the
+clone's lock taken without waiting, only when `git worktree list` on the clone
+shows no checkout registered in it, and never removes the lock file
+(`dropManagedClone`). For an existing project the answer gives the index names
+still active on the runner (`ListActiveCBMProjectNamesOnRunner`) and the
+runner deletes the others through the claim-checked delete; a gone project's
+folder is removed in turn with indexing and deletion, unless a checkout claims
+one of its indexes (`cbm.Projects.RemoveProject`). Failures to list, read or
+remove a clone or index are cleanup reports, recorded as problems of the
+runner. The server's own code-map janitor no longer reaches runners.
+
+The check-in also names every conversation whose delivered files the runner
+keeps, by the project and conversation (session id and delivery key) noted
+beside its directory under the chat records (`managedHeldConversations`); a
+directory with no readable note is never named, and so never removed. A
+conversation is `owned` while its project's chat session with that id has
+that delivery key (`conversationOwnership`), `not_owned` when the session is
+gone, has another key, or its project's database is confirmed absent, and
+`unknown` as a story is. The runner removes a `not_owned` conversation's
+directory, then its note (`dropGoneConversations`); what it cannot remove is
+a cleanup report (`runner.ownership.chat`). A turn marks its conversation's
+directory running before it writes the note (`beginConversationTurn`), and a
+removal answered while a turn of it runs waits for that turn's end, so a
+delivery never recreates a directory whose note is gone. Every turn, once it
+ends, asks for another exchange (`askOwnership`), since the delete's own
+exchange may have run before the turn noted its copies -- while the call was
+being prepared, or after the server stopped waiting for a withdrawn call --
+and a removal deferred to its end may have failed; that exchange lists the
+noted directory, removes it and reports a removal that fails again. The ask
+goes to the runner's current connection, so a turn a reconnect left running
+asks the new one, or comes before its first exchange.
+
+The exchange runs again on a connected runner when its event stream sends an
+`ownership` frame (`types.RunnerOwnershipFrame`), and never on an assignments
+frame: every check-in, the exchange's own included, publishes `runner_changed`,
+so an exchange per snapshot would set off the next one without end. The frame
+is the stream's rendering of the publish-only `runner_ownership_changed`
+(`Emitter.PublishRunnerOwnershipChanged`), published only once the change is
+complete: `announceOwnershipChanged` holds it until the project lifecycle lock
+is released, for the runner a story moved off (`moveStoryPlacement`), for a
+closed or abandoned story's runner (`commitWorkstreamClose`, and the story
+close for a story with no workstream), and for every connected runner once a
+project's database is removed, a repository row is deleted or pruned
+(marking a repository not used announces nothing), or a conversation is
+deleted (`deleteChatSessionCascade`). A merge or run execution, either of
+which may archive the story, and any execution an exchange answered `unknown`
+for, announce once it has closed (`announceOwnershipAfterRun`, the Arc
+proposal close observer's wait). The verb never waits for the runner and
+nothing is retried; a runner that misses the frame gets a fresh answer when
+it connects.
 
 ## Runner Architecture: Decided Direction
 
-**Design decided 2026-10-20; being built slice by slice. This is not the current
-execution topology.** The registry, assignment/evidence stores and receipt
-consumer are foundations; today the server still executes stages. The target
-extracts that execution into a separate runner process, using the same execution
-code and API boundary for local and remote runners. Solo has one local runner;
-remote runners are a Team feature. A same-UID local runner is a code boundary,
-**not a security boundary**.
+**Design decided 2026-10-20; shipped. This is the current execution
+topology.** The registry, assignment/evidence stores and receipt consumer are
+the live machinery: implementation, test, review, merge gate, and PR work
+(along with workstream provisioning, breakdown, commit, rebase, conflict
+resolution, docs updates, story refinement including its repository
+routing with `pm_route`, story editing with `pm_edit`, story splitting
+and Arc proposals with `plan_split`, a draft descope's criterion return with
+`pm_criterion_return`, and acceptance-criteria amendment
+derivation with `ac_amendment_derive`) execute in a separate local or remote
+runner process,
+through the same execution code and API boundary, while the server retains
+workflow authority. The server still hosts these stages in-process:
+discovery (`pm_discovery`, `tech_tree`), build-system detection
+(`detect`), and project description and tech-stack suggestions
+(`pm_describe`). Interactive chat (`chat`) runs each turn on a runner as a
+story-less agent stage call (**Chat context and evidence**). Solo has one local runner; remote runners are a Team feature. A
+same-UID local runner is a code boundary, **not a security boundary**. See
+[docs/REMOTE.md](REMOTE.md#runner-guide) for what hashd does when a runner
+drops out or comes back, and how to connect one.
+
+Fresh refinement, story edits, split proposals, Arc proposals and criterion
+returns use the existing whole-stage offer, start and receipt lifecycle with a
+story-content claim and placement (`pm_route`, `pm_refine`, `pm_edit`,
+`plan_split`, `pm_criterion_return`; a split takes placement only, its
+currency being the split source hash, an Arc proposal attempt's `plan_split`
+is fenced by its operation's execution when its input is prepared and when its
+answer is stored, and a criterion return takes placement only too, fenced by
+the story's preparation mark and by the read its begin leg identified when its
+input is prepared and when its answer is applied). The runner prepares
+detached source views and runs the routing agent, browser classifier (for
+refinement) and the drafting/editing, sequencing, split-proposal, Arc
+proposal and criterion-return turns. The server validates and applies the
+answer with the PM and requirements holders. A criterion return's server read
+ships the REQS text it read (`RunnerCriterionReturnInput.ReqsContent`, as a
+split ships `RunnerPlanSplitInput.ReqsContent`); the runner writes it as its
+own file, runs the planner loop (`pm.PrepareCriterionReturn`, up to
+`pm.MaxPlannerAttempts` calls with retry feedback, launched with `pm_edit`'s
+settings and recorded under `pm_criterion_return`) and hands back the reply
+with that text (`pm.CriterionReturnAnswer`); the server's apply leg confirms
+the text is the one it read and checks the reply again against it before any
+REQS-lock recheck or write.
+A runner loss cancels the exact planning execution -- a refine, an edit, a
+split, an Arc proposal attempt or a draft's criterion return, found by its
+workflow ID and matched by its root input's placement; a split and a criterion
+return are each probed on their own, whatever the story's status -- and
+records a retryable story failure when cancellation wins: a split's failed
+`plan_split` outcome, the Arc attempt's failure
+(`reqs.RecordArcProposalFailure`), or a failed `criterion_return` outcome
+naming the runner, written with the clearing of that execution's preparing
+mark (`workflows.RecordCriterionReturn`, `stopPlacedCriterionReturn`), so the
+criterion stays live and descoping it again prepares from scratch. A
+criterion return holds no REQS lock across its agent call, so the cancel
+releases only the PM section; its single-shot apply leg, once scheduled, runs
+to its end and the run closes on its result. It cancels a placed workstream's
+acceptance-criteria amendment derivation the same way, found by its pending
+requirements-conflict clarification's workflow ID and matched by its root
+input's placement (`stopPlacedAmendmentDerive`); when cancellation wins -- the
+`ac_amendment_derive` stage was pending, so nothing was written, and the run
+closed Canceled or failed on the cancel's own command fence before the cancel
+reached it (`workflows.DeriveRefusedByFence`) -- the server
+resumes the ruling as guidance with a note naming the runner, closes the
+clarification superseded with that note and records a declined `ac_amendment`
+outcome (`workflows.ResumeAmendmentGuidanceOnly`). A decide, post or resume leg
+already scheduled runs to its end, and the run then closes on its result. With
+its runner gone, the stage's stop settles on closing its occurrence, as a
+planning assignment's does, since the deriver can only produce an answer.
 
 ### Authority, placement and checkpoints
 
@@ -5567,7 +5994,7 @@ recovery does not undo external effects; existing idempotency and reconciliation
 rules still apply.
 
 Placement records one routing fact: `(work kind, work ID) -> (runner ID, epoch)`.
-A workstream stays on its runner for its lifetime unless explicitly moved; chat,
+A story's runner assignment (`stories.runner_id`, `stories.placement_epoch`) is set at epoch 1 in the insert that creates the story — chosen for the story's own owner from the connected, compatible runners admitting the project's work with the lowest cross-project unfinished-workstream load ratio, re-admitted under `holdRunnerAccessForPlacement` around the creating write — and kept through close, reopen and workstream replacement unless explicitly moved, and its workstream reads that assignment through `workstream_read`; chat,
 planning and other work without a workstream also need placement. Jobs, requests
 and results carry the epoch. An explicit move increments it, fences old-holder
 acceptance and restarts from the last pushed checkpoint. The current
@@ -5577,25 +6004,54 @@ under the current epoch continues, and only a move is admitted by access. The se
 accepted SHAs, lineage, verdicts and evidence, not a replica of runner paths,
 PIDs, indexes or live worktree state.
 
-The single-story read (`GET /stories/{id}`) serves `runner_choices` for a
+A story read's `placement` is the story's own assignment, served for closed and workstream-less stories too. The single-story read (`GET /stories/{id}`) serves `runner_choices` for a
 started, unfinished story when a runner besides the one its work is on is
 eligible to run it: each unrevoked runner whose access admits the project's
-work for the story's recorded owner (runnerExecutes; remote runners only in
-Team; in Team the local runner only when it holds no grant on the project for
-another owner, nor a restricted one), with the move's own refusal of it when it is not usable now (the
+work for the story's recorded owner (runnerExecutes, which the local runner
+follows like any runner; remote runners only in Team), with the move's own refusal of it when it is not usable now (the
 destination admission the move applies), and a refusal of the choices as
 a whole (the caller is not the story's owner, or the choices could not be
 read). The runner the work is on is listed first even when its access would
 refuse a new placement; it then carries that refusal, explaining that the work
 continues on its existing placement, and the choices are served for it even
 when no other runner is eligible. The TUI story detail (`p`) and the Web story head (`runner…`) offer only
-a runner the server admits, send the one move (`PATCH /workstreams/{id}`
-`placement`) decided on the served placement, show a `placement.confirm_discard`
+a runner the server admits, send the one move (`POST /stories/{id}/runner`)
+decided on the served placement, show a `placement.confirm_discard`
 refusal whole and confirm it by sending the same move with `confirm_discard`,
 and then re-read the story. Whether the story is at a stage boundary is decided
 only by the move, which refuses `placement.stage_open` whole. A stage is open
 on the old runner while that runner's listing holds an attempt of the
-workstream; settlement is history and never refuses a move. A story whose workstream is `rebasing`, its rebase running or stopped, is refused `placement.rebase_unpublished` whole instead, judged on the workstream row under the move's write lock together with the open-stage check: until the rebase lands, the rebased branch exists only in the checkout on its current runner, so the person publishes or cancels the rebase first. A confirmed move to the runner the story is already on is refused the same way, and this refusal takes precedence over `placement.stage_open`. A story not at `rebasing` whose base-moved rebase resolution is kept on its current placement is refused `placement.confirm_discard` on an unconfirmed move to another runner, judged under the same write lock right after the `rebasing` check: the resolution exists only in that runner's checkout, so "Rebase again" (`hashd rebase <story> -y`) keeps it while a confirmed move to another runner discards the kept resolution, retires its landing record in the same write transaction, never as a publication, and records a `story_rebase` `discarded` (`operation_discarded`) notice in that transaction (published after commit) that replaces the base-moved stop and names the full resolved commit and the runner it was on, so a later `hashd rebase` starts fresh from the destination's checkout. An unconfirmed move to the runner the story is already on stays a no-op; a confirmed move to that same runner is refused `placement.rebase_same_runner` under the same write lock and changes nothing (no placement event, no rebuild, landing record untouched), because moving to the runner the story is already on rebuilds nothing and cannot discard the resolution there.
+workstream; settlement is history and never refuses a move. Exception: when
+moving from an offline, unfenced runner accepts its own ordinary run when
+its open commands match that exact placement and execution, or when that
+execution has acknowledged a boundary between stages. The move
+checks the published branch as it does for connected moves and asks for
+confirmation before discarding known unpublished work. It ends the exact run
+under its command cancellation fence, closes its command cursors in the
+placement transaction and retires its checkpoint, session and run context.
+On return the old runner uses the committed departure and original assignment
+to drop that placement under the workspace and repository holds. If this
+runner has a recorded start receipt at a higher epoch for the workstream,
+the server withholds the cleanup notice and leaves the older files in place.
+The runner keeps its journal, retained results and consoles.
+Nothing is sent to the absent runner. Go starts new work on the destination
+from what was published or from the recorded base. A published merge gate
+keeps its decision and a stopped merge uses the usual explicit Merge path.
+A separate exception applies when
+leaving a placement fenced by a `--no-drain` runner access change
+(`runnerAccessPlacementFenced`, shared with `AuthorizeRunnerAssignment` and
+`continuesPlacement`, which enforce the fence on that runner and epoch even if
+access is later restored until Move advances the epoch), the move
+skips the open command-cursor check and live-attempt
+check even if the left runner is offline or never acknowledged the stop, closes
+any leftover open command cursors for that workstream in the same move write
+transaction through `commandcursor.ListLeftoversForWorkstream`,
+`commandcursor.CloseLeftover` and `RecordLeftoversClosed`
+(`LeftoverPlacementFenced`), still enforces every other move refusal (finished,
+`rebasing`, kept rebase landing, published-branch requirement, destination
+admission, saved human edits and `placement.changed`), retires the stopped
+Diagnostic via `placementErrorBoundary`, and runs the existing left-runner
+cleanup (including its unreachable-runner warning). A story whose workstream is `rebasing`, its rebase running or stopped, is refused `placement.rebase_unpublished` whole instead, judged on the workstream row under the move's write lock together with the open-stage check: until the rebase lands, the rebased branch exists only in the checkout on its current runner, so the person publishes or cancels the rebase first. A confirmed move to the runner the story is already on is refused the same way, and this refusal takes precedence over `placement.stage_open`. A story not at `rebasing` whose base-moved rebase resolution is kept on its current placement is refused `placement.confirm_discard` on an unconfirmed move to another runner, judged under the same write lock right after the `rebasing` check: the resolution exists only in that runner's checkout, so "Rebase again" (`hashd rebase <story> -y`) keeps it while a confirmed move to another runner discards the kept resolution, retires its landing record in the same write transaction, never as a publication, and records a `story_rebase` `discarded` (`operation_discarded`) notice in that transaction (published after commit) that replaces the base-moved stop and names the full resolved commit and the runner it was on, so a later `hashd rebase` starts fresh from the destination's checkout. An unconfirmed move to the runner the story is already on stays a no-op; a confirmed move to that same runner is refused `placement.rebase_same_runner` under the same write lock and changes nothing (no placement event, no rebuild, landing record untouched), because moving to the runner the story is already on rebuilds nothing and cannot discard the resolution there.
 
 The runner owns its clone and worktrees and pushes each real micro-commit with
 an explicit expected-SHA `--force-with-lease`. This will be on by default, with
@@ -5609,8 +6065,8 @@ commits. An intact runner resumes its own branch against server commit records.
 There are no WIP commits of uncommitted implement/test/review work, hidden
 checkpoint refs or server-side checkpoint bundles in this target. Failure before
 a checkpoint abandons that attempt; server recovery uses existing retry rules.
-The source-checkpoint facilities described above are existing implementation,
-not the future runner recovery contract. A Git lease protects a ref from an
+The source-checkpoint facilities described above are separate from
+the runner recovery contract. A Git lease protects a ref from an
 unexpected overwrite; it is not an epoch fence or proof of FSM acceptance.
 
 ### Interrupted resolve undo
@@ -5683,8 +6139,10 @@ The `workreads` package gets facts beyond the checkout from the resolver's
 `Workspace`. The server resolver reads the project database
 (`api/workspace_reads.go`). For a placed workstream, `forwardPlacedReads`
 (`api/runner_forward_reads.go`) supplies those facts and forwards the read to
-the owning runner. The request frame on the runner's event stream carries
-the following information:
+the owning runner. An unassigned story (live, closed or merged) falls through
+to the server's own route and is answered from its recorded commits in the
+server's repository without a checkout. The request frame on the runner's event
+stream carries the following information:
 
 - the frame carries ID, placement epoch, method, path, query, headers, host,
   TLS flag and body;
@@ -5754,30 +6212,47 @@ never kill a running job. Their mechanics require a later design checkpoint.
 
 ### Migration slices
 
-Keep the existing install working while extracting, not duplicating, execution:
+The extraction kept the existing install working while it landed, slice by
+slice, never duplicating execution:
 
-1. Extract execution dependencies and agent recording sinks; keep the current
-   local callers until the replacement is complete.
-2. Build the complete local runner path, unwired, as ordered small slices:
+1. Execution dependencies and agent recording sinks were extracted; the local
+   callers moved onto them as each slice completed.
+2. The complete local runner path was built as ordered small slices:
    placement/epoch admission; child lifecycle; workspace provisioning; owner
    credentials; agent persistence delivery; typed agent invocation; typed command
    invocation; one stage adapter at a time; shared read handlers; reverse request
    forwarding; runner-offline display from one server field across all four UIs;
    live output delivery; micro-commit push; confirm-and-consume; journal/recovery.
-3. Prove a whole new workstream on that path. Legacy workstreams finish on their
-   original path; no per-stage split between two authoritative worktrees.
-   After wiring that real workstream, implement **STORY-0392: one-record
-   no-change verification**, before declaring **commit execution complete**.
-   The owning workflow writes one durable “verified for this attempt” row as it
-   dispatches commit after QA; `NoChangeVerifier` reads it inside the B
+3. A whole new workstream was proven on that path; legacy workstreams finished
+   on their original path, with no per-stage split between two authoritative
+   worktrees. **STORY-0392: one-record no-change verification** remains future
+   work on the landed path: the owning workflow is to write one durable
+   “verified for this attempt” row as it
+   dispatches commit after QA; `NoChangeVerifier` is to read it inside the B
    transaction with the open-intent exclusion. This is the operator's decided,
-   required future verifier; it is not implemented by the current seams.
-4. Cut over new work, including chat/planning and operator actions; drain and
-   remove the legacy server executor. This is a migration, not a permanent mode.
-5. Add staged runner upgrades after their design checkpoint.
-6. Prove the boundary, then enable remote placement with user networking docs:
-   Tailscale or similar, SSH forwards and LAN, pairing trust and no public internet
-   exposure. No Hashd tunnel or networking service is introduced.
+   required verifier.
+4. Workstream stage execution (implementation, test, review, merge gate, PR
+   work, provisioning, breakdown, commit, rebase, conflict resolution, and
+   docs updates) was cut over to runners and the legacy server executor
+   drained and removed: an old activity name survives only as replay-only
+   history (the DefaultVersion arm of `wholeStageActivity`), with no execution
+   body. Story refinement (including repository routing with `pm_route` and
+   drafting with `pm_refine`), story editing (`pm_edit`), split and Arc
+   proposals (`plan_split`), and a draft descope's criterion return
+   (`pm_criterion_return`) run on the story's runner. A requirements-conflict
+   ruling's acceptance-criteria amendment derivation (`ac_amendment_derive`)
+   runs on the workstream's runner as a workstream whole stage, as the scope
+   judge does; the server reads its input and decides its result. The server
+   still hosts these stages in-process: discovery
+   (`pm_discovery`, `tech_tree`), build-system
+   detection (`detect`), and project description and tech-stack suggestions
+   (`pm_describe`). Interactive chat (`chat`) runs each turn on a runner as a
+   story-less agent stage call.
+5. Staged runner upgrades remain after their design checkpoint.
+6. The boundary was proven and remote placement is enabled with the runner
+   and networking guide ([docs/REMOTE.md](REMOTE.md#runner-guide)):
+   Tailscale or similar, SSH forwards and LAN, pairing trust and no public
+   internet exposure. No Hashd tunnel or networking service was introduced.
 
 ### Public Web URL
 
@@ -5833,9 +6308,7 @@ body. An agent record carries the invocation's transcript, which holds the promp
 plus the agent's retained output (for Claude stream-json, only the terminal
 result envelope, `agents/transcript.go:99-103`), so an offer that passed near the
 bound can still leave a record or result that gets a 413. Raising or lowering the value moves
-all four rows above together on restart, and none of the rows below. The
-production offer-builder wiring must still pass the same bound to
-`agentarm.Executor.EvidenceBound`; no executor is activated by this setting.
+all four rows above together on restart, and none of the rows below.
 
 **Not covered.** These runner transfers have their own limits, unrelated to
 `runnerTransferBound`:
@@ -5845,7 +6318,6 @@ production offer-builder wiring must still pass the same bound to
 | Non-agent results (command, commit, workspace) | `runnerResultMaxBodyBytes` = 1 MiB | declared `api/runner_artifacts.go:33-36`, applied `:117`, enforced `:147-151` |
 | Artifacts (bundles, source manifests and changes, stdout/stderr, reports) | the per-slot `MaxBytes` the server chooses at offer time, validated at most `types.MaxArtifactBytes` = 2 GiB; bundle ingress uses the same ceiling | `types/wire_runner_assignments.go:19-21` and `:37`; `runnerartifact.ErrTooLarge` `runnerartifact/artifact.go:37-38`, raised at `runnerartifact/files.go:55`; upload 413 `api/runner_artifacts.go:293-296`; ingress `api/ingress.go:51` |
 | Live output delivery: runner `runnerconnect/live.go` (`liveOutput`) to server `POST /runner/assignments/{id}/artifacts/{slot}/append`, `handleRunnerArtifactAppend` (`api/runner_artifacts.go:314`), stdout/stderr slots only | no limit of its own: appends are bounded cumulatively by the slot's `MaxBytes`; over it, 413 "slot S would exceed its limit of N bytes", help "Nothing of this append was kept." | `runnerartifact/live.go:85-89`; 413 at `api/runner_artifacts.go:348-351` |
-| Runner collector in-memory transcript retention | none: `runnerconnect.AgentRecordCollector` keeps every transcript in memory until it is released; bounding it is an activation prerequisite | `runnerconnect/agent_record_collector.go:15-30` |
 
 **Corrections to the request that filed this section.** The code differs from
 the request text in these places:
@@ -5853,14 +6325,11 @@ the request text in these places:
 - Live output has no separate limit. It appends to stdout/stderr slots bounded
   by each slot's `MaxBytes`.
 - The offer refusal is `runnerassign.ErrAgentInputUnbounded`, a Go error
-  returned from `Store.Offer`, not a 503 at the offer. At HEAD no production
-  code calls `Store.Offer` (only tests do; agent dispatch is unwired,
-  `types/wire_runner_agent.go:17`), so nothing surfaces it to an operator yet.
+  returned from `Store.Offer` (called in production by `api/runner_offers.go`),
+  not a 503 at the offer.
 - WF.md has no runner section, so this inventory lives here.
 - An evidence slot's `MaxBytes` is `max(size, 1)`, not exactly the file's size:
   an empty file gets a 1-byte slot.
-- `agentarm.Executor` is constructed only in tests, so production code sets
-  `EvidenceBound` nowhere yet.
 
 ### Price overrides
 
@@ -5884,6 +6353,24 @@ Because a remote team administrator cannot edit the server host's `config.yaml`,
 JSON array as a whole and replaces any stored list, leaving the file untouched
 on refusal. Passing `[]` clears the list; `POST /config/reset`
 (`hashd config reset pricing.overrides`) removes the key.
+
+### Local-proxy rack rates
+
+`pricing.rack_rate_proxies` is a system-only sibling of `pricing.overrides`, loaded, validated, set, reset and omitted from bulk config reads the same way. Each entry names exactly one of `model_provider` (a Codex `model_provider` id) or `base_url` (the exact base URL a Claude or Codex launch was redirected to, without a trailing slash), and the first-party `provider` whose catalogue rates apply. A call through a listed proxy keeps its model and tokens and is priced from the catalogue under that provider as an estimate, never as a reported figure; price overrides still take precedence. A call through an unlisted proxy stays unpriced with `custom_endpoint_provider_unresolved` or `codex_provider_not_priced:<id>`. An invalid list is refused with `config.rack_rate_proxies_invalid` and leaves every proxied call unpriced with `rack_rate_proxies_invalid`.
+
+### Plan quota
+
+An OpenCode call to a plan-quota provider (`zai-coding-plan`) that OpenCode reports as $0 is recorded as a reported $0 with basis `plan_quota`; a positive figure (a paid `small_model` or subagent step) or a refused one is kept as OpenCode gave it. Reports count it, and a historical reported $0 from the same provider, in `coverage.plan_quota`, never as a dollar-priced call. Stored rows are never rewritten.
+
+### Unpriced reasons
+
+A Bedrock part that names an inference profile but has no rate records its model, region and profile scope, for example `No rate for Bedrock model eu.anthropic.claude-sonnet-4-5-20250929-v1:0 in eu-west-1 (geographic cross-Region inference profile)`.
+
+Every reason the pricing code records is one of a closed set of kinds with typed arguments (`server/internal/agents/cost_reasons.go`), formatted into text once where the capture builds the record. A kind that existed before keeps its stored text, so historical rows group as before.
+
+### Cost makeup
+
+Every served cost figure -- a window, row, bundle row, series bucket or model row -- carries a `makeup` the server decides once (`reportCostUsage.makeup`). Four buckets: `reported` (the agent's amounts, plan quota excluded), `estimated` (complete and partial calls at list rates), `plan_quota` (calls at $0) and `no_rate` (unpriced, partial, not-captured and unreadable calls, with that figure's own uncapped reasons); a partial call is in both `estimated` and `no_rate`, and a model row counts each call once by its parent call's class. `approximate`, the "~" mark, is set by `estimated` or `no_rate` calls, never by plan quota or reported calls alone. `lines` has one line per bucket with calls, in bucket order (a dollar bucket only when it has dollars): `$9.80 reported by the agent`, `$2.50 estimated at list rates`, `41 calls in plan quota ($0)`, and `12 calls without a rate`, followed by `: <reason>` for exactly one reason or ` (see How this was priced)` for several. Clients render the served mark and lines verbatim, and combine marks only across served buckets.
 
 ## Project Commands And Build Side Effects
 
@@ -5919,8 +6406,39 @@ no longer current (`wakeRunnerOwner`), and the owner's read ends on the recorded
 refusal (`wholeStageRefusal`) whether or not the occurrence is current again by
 then, instead of reading as pending until the stage's deadline. A stage whose
 own execution was cancelled or whose occurrence was closed, or whose run claim
-moved to another run, still reads as a superseded claim. This foundation does not yet route
-project commands through runner assignments.
+moved to another run, still reads as a superseded claim.
+
+A run's whole stage whose occurrence has no command cursor row in the store
+(`commandcursor.ErrOccurrenceMissing`, only for the cursor row itself) is read
+as `RunnerAssignmentMissing`, carrying its binding and, as its cause, the
+failed read it replaces. `waitRunnerAssignment` maps it, from a woken read or
+the final read, to the stage's failed ending `RunnerStageAssignmentMissing`
+(`stageAssignmentMissingFailure`) for a lane run's stage with a deadline,
+behind `runnerWaitMissingRecordChange`; story operations, commands, stages with
+no deadline and recorded histories keep the failed read. The ending carries its
+Diagnostic inline and hands on no occurrence, so `RunnerWriteResult`,
+`RunnerFinishRun` and `RunnerNotifyRunOutcome` authorize on the run's execution
+chain (`checkRunExecution`) and no story transcript row is written.
+
+The server learns of such a stage from its runner. When the journal check-in's
+assignment-state read answers not-found for a whole-stage entry, the runner
+attaches that entry's journaled execution (`types.RunnerExecutionRef`) to the
+`binding` problem it reports. `runnerassign.ObserveJournal` returns the
+execution to check-in only when the problem's attempt matches the execution
+and the assignment row is actually absent; a row held by another runner does
+not count. `WakeUnknownAttemptOwners` treats the execution as outside input and
+wakes nothing unless every check passes: the server is this one, the runner is
+the authenticated one, the project and workstream exist, the run claim is the
+execution's run, the placement admits its runner and epoch, and the
+occurrence's cursor row (cursor id = assignment id) is absent. That row names
+the owner, so the run's newest `run_started` is used to find the run's
+execution chain instead. The server describes the current root, requires it
+Running on that chain, and signals `RunnerOwnerWake` with the exact binding to
+the root and to each pending `run-cycle:` child. An owner bound to another
+occurrence ignores the wake. The owner's reread ends the stage as above.
+Executions that have already closed are skipped. A read or signal failure answers the
+check-in with 503, as a settlement wake failure does. Problems are never
+acknowledged, so the runner's next check-in reports the attempt again.
 
 A runner request -- a stage batch, an artifact upload, an agent lifecycle
 notice, or a finished stage's result -- is sent again exactly when the server's Diagnostic answering it
@@ -6096,6 +6614,10 @@ and per-harness coverage limits are documented in
 [Cost Capture](design/cost-capture.md). These cost fields are storage-only, not
 new reporting or public response fields.
 Log/blob and agent-call persistence failures warn rather than guarantee capture.
+A chat turn's launches run on a runner; the server keeps one record of each,
+in the stage-log format, under the conversation's delivery root in place of
+the runner's transcripts, and logs a failure to write it beside the turn
+(**Chat context and evidence**).
 
 Story and run transcript entries use the `transcripts` table, separate from
 `events`. Entries written through `transcriptstore` retain bounded inline content
@@ -6185,6 +6707,49 @@ workstream with a workflow in flight (an unreadable liveness counts as in
 flight and as an error), a story-less workstream's runs, or a directory under
 `runs/<project>` that no run names. Its counts are the sweep's
 `run_dirs_deleted` and `run_dir_errors`, the errors also counted in `errors`.
+
+Archived transcripts can expire by age. `retention.archived_transcript_days`
+(system or project; default 0) set to N > 0 adds a leg to every housekeeping
+sweep (`expireArchivedTranscripts`, `api/transcript_expiry.go`); 0 or unset
+skips it, and an invalid value is logged, counted in `errors`, and expires
+nothing. Its candidates are the project's terminal stories
+(`fsm.IsTerminalStoryStatus`) whose `ended_at_ns` is more than N days ago and
+that have an expirable row (`ListExpiredTranscriptStories`). A story whose end
+is unknown (NULL) never expires. A story's expirable rows are the
+`transcripts` rows recorded under it (`story_id`) or, when a row names no
+story, in a run of its workstream, except a row a lineage capture links
+(`intent_capture_links`, `ref_table = 'transcripts'`, the rows the workstream-delete trigger spares)
+and a row another story cites through `story_evidence_uses` while that
+citation stands; the citing story's end releases it, and a later sweep expires
+the row. One sweep visits at most `runDirSweepWorkstreams` (20) such stories,
+rotating with its own cursor as the retained-log leg does (`storySweepWindow`).
+Per story it takes the run-dir pruner's project lifecycle lock and admission
+gate, re-checks under them that the story is terminal and ended before the
+cutoff while listing its rows, and skips the story while any of its
+workstreams has a workflow in flight (`workstreamWorkflowInFlight`; an
+unreadable liveness counts as in flight and as an error). It deletes the rows
+in one write whose condition repeats the story's state, end and both
+exclusions, so a story reopened in between keeps its rows, and only after that
+write commits removes the deleted rows' blobs, wherever they live (a run
+directory, or `<projectDir>/transcripts/<uuid>.txt`; resolved by
+`transcriptBlobLocation`, an already-missing file counting as removed). A
+write that rolls back therefore leaves every row with its blob. A blob whose
+removal fails after the commit is logged and counted in `errors` and stays on
+disk with no row naming it; no later sweep retries it, since recording pending
+removals durably would need a schema migration this leg does not add. This leg deliberately does not keep the
+shortened blobs and rows the run-dir pruner keeps: the record itself has
+expired. Deleting a row drops its `story_evidence` reference
+(`transcript_evidence_deleted`), and the same sweep's `CollectEvidence`, which
+runs after this leg, removes the unreferenced evidence file; a run directory
+left holding only empty directories is cleared by the run-dir leg. Story,
+workstream, run, event and lineage rows and `agent_calls` /
+`agent_call_costs*` stay, so cost is unchanged. Paged transcript views reset
+through `transcript_page_deleted`. An expired story records no expiry fact:
+its transcript reads return the rows that remain. Story-less rows (project
+chat, discovery) and the shared planning stage logs under
+`<projectDir>/runs/<family>/` belong to no story and never expire. The sweep
+reports `transcripts_expired`, which the tick (`HousekeepingResult`) sums
+across projects.
 
 Operator surfaces show the same fact. Where a served standing record (workstream
 detail, snapshot and list, story rows, and the `GET /events/{id}` Diagnostic
@@ -6296,6 +6861,469 @@ project/type/workstream index remains for readers which constrain that key.
 
 Line counts are recorded at two points. When the implement loop's commit stage lands a microcommit's commit, the server records that microcommit's lines added and removed over the range its landed commits occupy, in `microcommit_lines`. When the merge archive moves a story to implemented, it records the story's lines added and removed in the same story-content write that stamps `implemented_at`. A story's count is the final count of its only linked implementation workstream; when that linkage is inconsistent the story is archived without a count. Reports' lines figure comes only from these stored story values: the Reports read runs no git. For recorded finished work, GET /workstreams/{id}/changes reports the same stored values.
 
+## Traces
+
+Each hashd process records spans of its own operations with the
+OpenTelemetry Go SDK (`server/internal/tracing`): it writes them to local
+trace files, and sends them off the machine only to an OTLP collector the
+operator sets (**OTLP export**, below).
+
+What is spanned, each at its one chokepoint:
+
+- HTTP requests (`tracing/httpspan`): the API server's, through its
+  outermost middleware (`api/request_spans.go`), and the forwarded reads a
+  runner answers (`runnerconnect/forwarded_reads.go`), named
+  `<method> <route pattern>`, or `<method> unmatched`. A 5xx fails the span;
+  its cause is the error the response was rendered from, whole -- a huma
+  handler's returned error or a Diagnostic written through `apierr.Write` --
+  or the status phrase when there was none. Event streams are not spanned.
+- Agent stages: `agents.RunStageWithOptions`, named by the stage; a runner's
+  whole-stage run, likewise by stage (`runnerconnect/whole_stage.go`). A
+  stage that delivers a failed outcome with no error (a QA gate not passed, a
+  rejected push, an unrebased branch) fails its span with the outcome's code
+  (`runnerconnect.outcomeFailureOf`).
+- Configured build and test commands, wherever they run (test stage, merge
+  gate and its recovery, resolve, provisioning's baseline), each under its
+  own `command build` or `command test` span: `mergeflow.RunProjectCommand`
+  spans a run whose `CommandSpec.Phase` names it. A failed run's cause is how
+  it ended, never its console.
+- SQL statements on hashd databases (`db/statement_spans.go`), named by the
+  sqlc query name, or by the statement's leading keyword (`SELECT`, `INSERT`).
+- Git subprocesses, through the one helper every git runner calls
+  (`tracing/gitspan`), named `git <subcommand>`.
+- Forge operations (`forge/spans.go`), named `forge <method>`.
+- Temporal: the client calls that start, signal, query, describe or cancel a
+  workflow, named `temporal <call>`, and each activity, named
+  `activity <type>` (`temporal/spans.go`).
+
+Span names are bounded operation names, never raw paths, arguments or SQL
+text, so a summary groups them meaningfully. A failed span's cause is the
+whole error the traced call returns, so it carries that call's own
+credential redaction.
+
+Trace files are NDJSON, one span per line. The server writes
+`<ops>/traces/server.ndjson`; a runner writes `traces/runner.ndjson` under
+its own storage root, which for the local runner is
+`runnerlayout.LocalRunnerRoot` (`<ops>-runner`). A write that would take the
+active file past 10 MB first shifts it into numbered backups
+(`server.ndjson.1` ... `.9`, `run.ShiftLogBackups`) while the process runs,
+so each process keeps at most 10 files; the oldest file is the only loss.
+
+Every span is recorded, but not every span is kept: a failed span, a span of
+10 ms or longer, and a span carrying an event are always kept; any other
+span is kept when its span id selects 1 in 256. The policy holds for every
+name, so `hashd trace summary` always states it. A kept span is handed to
+the file writer through an unbounded queue: a traced call never waits on
+the file, a kept span is never dropped, and a failed write is logged.
+
+A warning or error logged through slog with a context that carries an active
+span becomes an event on that span (`tracing/log_events.go`, installed by
+`tracing.Install`): the span's trace line lists it under `events` with its
+time, level and text, the message and attributes as the log line shows them.
+The record is still logged exactly as before, and `log.Printf` lines are
+unchanged. A span is written when it ends, so its events appear then. No
+existing log call carries a span's context yet, so no trace line has events
+until code logs that way.
+
+`hashd trace summary [--since <duration>] [--limit <n>]` reads
+`GET /traces/summary` with the same values (`api/routes_traces.go`). The
+server reads its own and the local runner's trace files, active and numbered
+alike (`tracing.Summarize`), and groups spans by name: count, failed count,
+average and maximum duration, ordered by count, ties by name. With `since` (parsed by `duration.Parse`) it
+counts only spans that ended within that duration. It returns the first
+`limit` names (default 25) with the number left out, and counts the lines
+that do not decode into a complete span (such as a writer's unfinished last
+line) as skipped. A bad `since` or `limit` is refused with a Diagnostic
+naming the flag. The read has `GET /doctor`'s permission and is not on the
+internal token's allowlist. A remote runner's spans stay on its machine.
+
+Settings > Diagnostics, on the Web and in the TUI, reads this same
+`GET /traces/summary`, so all three surfaces aggregate the same files in the
+one pass `tracing.Summarize` makes. Beside the per-name rows the summary
+returns the counts of spans, failed spans, slow spans (1 s or longer) and
+parse errors (the skipped lines); the period the counted spans cover (the
+earliest start to the latest end, absent when none was counted); and when
+the files were read. Its tables are:
+
+- Latest failures: name, whole cause, duration and end of the 10 most
+  recently ended failed spans, newest first, with how many more failed.
+- Most common failures: every group of failed spans sharing a name and an
+  identical cause, with its count and when it was last seen, most frequent
+  first, ties by latest seen. Every group is listed.
+- Slowest spans: name, duration, end and full trace id of the 10 longest
+  spans, longest first, with how many more were counted.
+- Span logs: time, level, span name and whole message of the 20 most recent
+  warnings and errors recorded on spans, newest first, with how many more.
+
+`since` narrows every figure and table alike. The rankings keep only their
+shown rows while the files are read, and no cause or message is cut.
+
+### OTLP export
+
+Three system settings name the OTLP HTTP endpoints hashd exports its own
+telemetry to: `observability.otlp.traces_endpoint`,
+`observability.otlp.metrics_endpoint` and `observability.otlp.logs_endpoint`.
+Each is unset by default, and an unset signal is sent nowhere: no exporter is
+created for it. A value is the collector's full per-signal URL, used exactly
+as written. The server reads them once at start (`config.LoadOTLPEndpointsAt`,
+the same check as the settings write, so a bad stored value refuses start),
+and a change applies when hashd restarts.
+
+The trace export carries the spans the trace files keep, by the same keep
+rule, with their outcome and cause, so the collector and the files agree.
+The metrics export (`tracing/otlp_metrics.go`) carries per-span-name counts
+and durations from every span that ends, kept by the files or not, so they
+are exact rather than sampled: `hashd.span.count` and the
+`hashd.span.duration` histogram (seconds), each split by `span.name` and
+`outcome` (`ok` or `failed`, the trace files' words). They are cumulative
+and sent once a minute and at shutdown; no Go runtime, host or library
+metric is sent. The logs export (`tracing/otlp_logs.go`) carries the
+process's log lines: once the logs endpoint is set, each line the process
+writes to its log, `log.Printf`'s and the default slog handler's alike,
+becomes one log record with the time it was written, its text as the log
+shows it. The local log is written exactly as before.
+
+The local runner exports its own traces, metrics and logs through the
+server's settings: the server hands it the endpoints it loaded at start
+after the credential on the child's stdin (`localrunner.Handoff`), and the
+runner installs them through the same `tracing.Install`. They never travel
+in the child's environment or argv, so no agent, gate command or tool the
+runner launches sees them. At shutdown the server stops the local runner
+first and, before its own trace flush, waits a bounded time
+(`timeouts.cmd_hashd-server.shutdown_local_runner_bound`) for it to exit and
+for its output to reach the server's log, so its flush and its report of
+what it could not deliver are not cut off by the server's exit. Remote
+runners (`hashd runner start`) export nothing; their spans stay in their
+own trace files.
+`OTEL_EXPORTER_OTLP_*` environment variables never enable export, redirect
+it, or add headers, TLS, compression or timeout settings to it: the
+exporters read none of them, post to the configured URL exactly as written,
+query included, and never follow a redirect. Nor do `OTEL_METRIC_EXPORT_*`
+or the SDK's other metric variables change the metrics export.
+
+A collector that is slow or down never slows a traced call or grows the
+process's memory without limit: each signal's export holds a bounded backlog
+(`tracing/export_queue.go`). What cannot be delivered, because the backlog is
+full, a send failed or the collector's partial success rejected it, is
+dropped, never retried, and reported in the process's log: one line when
+sending starts to fail, naming the signal, the endpoint and the reason, and
+one line with how many items were not delivered when sending recovers or the
+process shuts down. For metrics an item is one collection; collections are
+cumulative, so the next delivered one carries the totals a dropped one held.
+At shutdown the export stops sending early enough to write that line within
+the trace-flush bound. The log export's own report lines are written to the
+local log only, never exported, so a collector that fails every other send
+cannot make each report cause the next. The local
+trace files are
+written the same whether export is on, off or failing.
+
+## Resource monitor
+
+`GET /diagnostics/resources/stream` (`api/resources_stream.go`) is a
+server-sent events stream of what hashd's own processes on the server's
+machine cost: one `event: sample` frame (`types.ResourceSample`) per second,
+and the run-log stream's pings. It registers through `EventStreams()`, so it
+is unspanned and ends on shutdown. It is on neither the internal token's
+allowlist nor a run token's scope, so a spawned agent cannot read it.
+
+The sampler (`server/internal/resmon`) runs inside hashd-server, with no
+helper process, and only while at least one stream is open: the first stream
+starts a run, and the run stops a few seconds after the last one closes
+(`timeouts.api.resource_monitor_idle_grace`). A new run starts every "while
+observed" figure (CPU seconds, process starts and exits, bytes read and
+written, the sum of each process's peak resident bytes) from zero. Samples
+are kept in memory only: no database row, no `events` row, no bus publish,
+no file.
+
+`?runner=<runner id>` streams that runner's machine instead, in the same
+`sample` frames. It is refused before the stream starts
+(`api.Server.resourceStreamRunner`, source `resources.stream.runner`) for an
+unknown runner, the local runner (its machine is the server's, where it is the
+runner group), a revoked runner, and one the caller cannot see by `GET
+/runners`'s rule (`RunnerListed`), which reads as unknown. The runner samples
+itself (`resmon.NewRunnerMachine`) only while the server asks, and the server
+asks only while someone watches that runner: one ask loop per runner
+(`resmon.Relay`, the Sampler's fan-out with an asking producer), shared by
+all its streams, asks once per sample interval over the forwarding channel
+(`ForwardedRead.Resources`, `api.Server.runnerResourceAsk`) and stops asking
+when the last stream closes. Each ask carries the facts the runner's sampler
+attributes by: its live attempts as owners, each toward its workstream's
+story or the story its input names (`api.resourceOwners` for that runner),
+and their projects' recorded stages. A runner's machine has the runner and
+stories groups only: `server` and `temporal` are null, absent rather than
+unknown. Each frame carries `runner` (`types.ResourceRunner`): connected with
+the runner's own frame, its Application I/O merged by the runner; not
+connected, with the row's `last_seen_at`; or connected but unreadable, with
+the read's Diagnostic, the runner's own when it refused. Without its sample
+every figure and `processes` are null and the collection is failing. Nothing
+is persisted for a runner's figures: no row, event or bus message, no stored
+response time (`pendingRequest.observation`), and no trace: the ask's reads
+and the runner's answers run under `tracing.Unrecorded`, whose spans the
+sampler drops. The
+Resource monitor, Host and collection, Live processes and Application I/O
+show the chosen machine, since they read these frames; the Resource timeline
+reads the server's own memory and stays the server's machine.
+
+`GET /diagnostics/resources/timeline?window=<5m|15m|30m|1h>`
+(`api/resources_timeline.go`, `types.ResourceTimeline`) reads the monitor's
+recent samples over that window ending now. The Sampler keeps the last hour
+of samples in memory (`resmon` `history`), across sampling runs: each sample
+adds one entry with its per-sample totals and, per group member reading, the
+process's identity, group, story, peak resident bytes and the CPU, read and
+write it added into its group, the same values the frame sums, plus the
+process's name, read once per identity (null when unreadable). Entries older
+than an hour are dropped whenever one is added or the history is read.
+Reading the timeline starts no sampling run: stretches no stream watched are
+gaps, null buckets, and a server restart starts the history over. The read
+divides the window into 60 equal buckets, each averaging the known figures
+of its samples, and lists every process identity seen in the window by CPU
+time, highest first. A run's baseline measures nothing and makes nothing
+unknown; any other unknown contribution (an unreadable counter, a failed
+listing or attribution) makes the window total or row figure built on it
+null: a collection failure nulls the figures of each process in a group it
+could not measure that lived through it (created before the failed sample
+and seen alive at the sample before; a final reading there, of a process
+already reaped, does not count), and a process no sample could
+attribute has a null group. A missing or other window is refused (`resources.timeline.window`).
+Like the stream, the path is on neither the internal token's allowlist nor a
+run token's scope.
+
+There are four groups: the hashd server, Temporal, the runner and the
+running stories. The first three are process trees under three roots: the
+server itself, the Temporal sidecar (its pidfile, `eventbus.TemporaldPIDName`
+in the runtime dir) and the local runner child (`localrunner.Supervisor`).
+Each process counts with its nearest root ancestor, or with itself if it is a
+root, so a process under the local runner counts with the runner, not the
+server above it. The sampler's own cost counts with the hashd server group.
+The `hashd start --foreground` supervisor, hashd-web and the Telegram bots
+are in none of the trees and are not counted.
+
+The stories group is every process whose cgroup (`/proc/<pid>/cgroup`) is a
+procgroup launch scope, `hashd-<digest>-<launcher pid>-<n>.scope`, whose
+digest is one of this install's running owners'. Membership follows each
+process's own cgroup, not its ancestors': a process in such a scope counts
+there even after it has left the tree it was launched in, and any other
+process counts with its nearest root, whatever scope its parent is in. The
+digest is one-way, so the sampler computes it for each candidate owner with
+`procgroup.OwnerUnits` and matches; a scope of another install matches none,
+and its process keeps its tree's group. The candidates
+(`api.resourceOwners`) come from two ops roots. The server's own launches run
+under its ops dir, owned by `procgroup.Owner(project, id)` for each project's
+unfinished stories and active workstreams. The local runner's run under its
+own storage root (`localrunner.Supervisor.Root`, the `HASHD_OPS_ROOT` it
+passes to `ProbeScopes`), owned by `runnerconnect.AttemptOwner` for each of
+its live assignments. A workstream counts toward its story, and an attempt
+toward its workstream's story, or the story its input names when it has no
+workstream. `story_count` is the number of distinct (project, story) pairs
+with a process in the group. The owners are read only on a sample that finds
+a hashd scope unit no earlier read matched or missed.
+
+The server's `procgroup.ScopesEnabled` stands for the machine: the local
+runner probes the same host and user. Where it is false, the stories group
+and `story_count` are null, the stories' processes count with the server or
+runner tree they descend from, and the totals are the three tree groups'
+sums, which stay whole. Where scopes are enabled but a sample cannot read
+the owners or a live process's cgroup, it cannot tell the stories' processes
+from the trees': the server, runner and stories groups, `story_count` and
+the totals are null for that sample, and the "while observed" figures stay
+null for the rest of the run. A run takes no baseline without attribution: until a
+sample succeeds, the next one is the baseline.
+
+Every figure is nullable, and null is unknown: a group's figure is null when
+any of its processes' counters could not be read, a total is null when any
+group's is, and a "while observed" figure stays null for the rest of the run
+once any contribution to it was unknown. None is ever written as 0 or a
+partial sum. The machine name is the one host observation reports
+(`runnerconnect.MachineName`).
+
+CPU comes from each process's `/proc/<pid>/stat` (utime + stime + cutime +
+cstime, summed in whole ticks) and disk I/O from its `/proc/<pid>/io`; Linux
+adds every reaped child's lifetime CPU time and I/O to both. An exited
+process's CPU and I/O are taken to be with its nearest measured ancestor
+still alive, which gives back what was already seen of it, so a tool that
+exits between samples counts once, its final CPU included. A process group
+killed whole (`procgroup` cancellation) leaves its orphans to be reaped
+outside the groups; that interval's CPU and I/O then read low, or unknown
+when the give-back exceeds what the ancestor read. This is a limit of the
+kernel's accounting, accepted by the design. Without `/proc` (anywhere but
+Linux) no counter holds an exited child's CPU, so every CPU figure is null.
+
+A process is its pid and start time. Each counter reading is kept only once
+the pid is seen to still hold that start time after it; a pid that has
+exited or holds another process is the listed process's exit, and its
+ancestry is followed by pid and start time, so a new process at an old pid
+gets neither the old one's readings nor its children's give-back.
+
+Each frame also carries `host`, the state of the server's machine itself
+(`types.ResourceHost`), read in the same sample (`resmon` `Sampler.host`)
+before the processes are listed, so it stays known when listing or
+attribution fails. Nothing more is kept, published or sampled for it.
+
+- Load per CPU: the one-minute load average (gopsutil `load.AvgWithContext`,
+  `Load1`) over the logical CPU count (`cpu.CountsWithContext(ctx, true)`).
+- Memory, CPU and I/O pressure: the `some` line's `avg10` of
+  `/proc/pressure/{memory,cpu,io}`, the percent of the last 10 s in which some
+  task stalled on the resource. The figure is shown without a "none" or
+  "elevated" word or a tone, which would need thresholds hashd would have to
+  invent.
+- Disk free: the available and total bytes of the ops root's filesystem,
+  from readiness's own statfs probe (`api.Server.sharedOpsSpace`), which the
+  server hands the sampler with `Sampler.SetOpsSpace`. It shares readiness's
+  single statfs in flight and its 2 s bound, so a stalled filesystem leaves
+  these figures unknown while the samples carry on. Readiness's 512 MiB floor
+  is its own and plays no part here.
+- Thermal state and the hottest temperature: gopsutil
+  `sensors.TemperaturesWithContext`, each sensor judged against its own
+  reported limits, hashd setting none. The state is `critical` if any sensor
+  is at or above its critical limit, otherwise `high` if any is at or above
+  its high limit, otherwise `normal`; with no sensor reporting a limit it is
+  null, though the hottest temperature is still given while any sensor
+  exists.
+
+A figure is null, and reads "unknown", when its source cannot be read: no
+such file (a kernel without pressure stall information, no sensors), a
+platform gopsutil does not support, or a failed read. Any sensor that cannot
+be read makes both thermal figures null, since it may be the hottest or over
+its limit.
+
+Each frame also carries `collection` (`types.ResourceCollection`), the
+sampler's report on its own work in that sample (`resmon` `sampleRun.sample`,
+`collected`), the Collection health card. Like the rest it is kept in memory
+only, neither stored nor published.
+
+- Status: `failing` when one of the reads that stop or cut short a sample
+  failed: listing the machine's processes (`reader.processes`), a listed
+  process's cgroup or the owners read inside `sampleRun.scoped`, or Temporal's
+  pidfile (`Sampler.temporal`). The error is a `Diagnostic` with its cause,
+  source (`resmon.sample.processes`, `.cgroup`, `.owners`, `.temporal`) and
+  help; a second failure in the same sample is in its `related`. Otherwise
+  `healthy`: a counter the sample could not read, or a figure the platform
+  does not provide, leaves it healthy. The next sample reads afresh; the
+  status is that sample's alone.
+- Sample duration: from the `now` the sample starts its reads at to its
+  frame, by the Sampler's own `now` clock. Every frame has it.
+- Processes scanned: every process the listing returned. Processes kept: the
+  ones in a hashd group (`attribute`).
+- Processes not read: kept processes whose reading (`readCounters`) still
+  lacks a CPU, memory, read or write counter, though the process held its pid
+  through the read. One that exited during its read is not counted: its
+  figures went to its reaper. Off Linux, where the CPU counter is not
+  available, every kept process counts.
+- Story scopes read N of M: M is the distinct scope units of this install's
+  running owners that held listed processes; N, those none of whose
+  processes is one not read.
+
+A collection figure is null, and reads "unknown", when the sample did not
+reach it: after a failed listing every count is unknown; after a failed
+attribution the first sample's kept and not-read counts are unknown (it
+takes no baseline), and the scopes are unknown in every such sample. The
+scopes are also unknown without systemd user scopes or an owners source,
+when there is no attribution to report on.
+
+Each frame also carries `processes`, the live process tree
+(`types.ResourceProcess`, `resmon` `processTree`), built inside the same
+sample from what it already worked out: the same watch-only, in-memory
+sampler and stream, with no second listing, attribution or CPU and I/O
+accounting. It has one row per process reading, identified by pid and start
+time, so a reused pid is a new row. A process nests by parentage under its
+nearest ancestor with a row in its own group and, for a story's process, its
+story and launcher, past any ancestors of another group or story between;
+with none, a story's process nests under its story row and any other under
+its group's root. Only the server, Temporal and runner roots are top level.
+Each story's processes sit under a story row per story and launcher, beneath
+the server's or the local runner's root row by which launched its scope
+(`Candidate.Attempt`); without systemd user scopes there are no story rows,
+and the stories' processes stay in the trees they descend from. A row's CPU
+percent and read and write rates are the same per-interval values its group
+sums, so a group's rows add up to its figures: a process reaped during the
+sample appears once with its final interval and 0 resident bytes, and is gone
+from the next frame. They are null on a run's baseline, on the first sample of a
+process reached rather than started while observed, and where a counter was
+not read; `cpu_seconds` is the process's
+cumulative CPU. A story row's figures sum its processes', null when any is. Its `stage` is
+the latest stage hashd records running for the story or its workstream
+(`active_agent_invocations`, read per project through `resmon.Stages` on
+every sample with a story row, since a new stage starts a new scope under the
+same owner, which does not read the owners again); null where none is
+recorded or the read fails.
+Names are the timeline's, read once per identity (`Sampler.record`). Rows
+come in pre-order, siblings by start time then pid and story rows after the
+processes, so clients only lay them out. `processes` is null when the sample
+could not list the processes, could not attribute them with scopes on, or
+could not read Temporal's pid, and when a root that a row nests under exited
+before its read (a runner or Temporal restart), rather than show that root's
+processes or stories as top-level rows.
+
+Each frame also carries `application_io` (`types.ApplicationIO`): what each
+hashd operation read and wrote, how often it completed and its total wall
+time. Every hashd process counts its own operations in memory from its start
+(`server/internal/appio`), at the chokepoints its trace spans use but
+independent of span sampling and export; nothing is persisted, published or
+logged. `database` bytes are the values passed through the database interface
+(`db` statement wrappers), not SQLite's page I/O; `git` bytes are each git
+process's own storage I/O as the kernel accounts for it (`gitspan`), the
+measure the per-process figures above use; `transcripts` and `run output`
+bytes are the transcript, stage log and command console file bytes written
+and served. Network bytes are not counted. The server's machine shows the
+server's counters plus the local runner's (`api.Server.applicationIO`), an
+operation both count summed into one row, its direction null when either
+contribution is unknown. The local runner is asked over the forwarding
+channel (`ForwardedRead.ApplicationIO`) only for a frame the sampler
+publishes to a watcher, bounded by one sample interval; when it cannot
+answer, the rows are the server's and `local_runner_error` says why.
+
+The Web shows the stream in Settings > Diagnostics, between Server health and
+Checks: the Resource monitor, then Host and collection, whose Host state and
+Collection health cards `static/resource-monitor.js` fills from the same
+stream. Collection health's status is the `StatusPill`, success for healthy
+and danger for failing, with the error's whole text under it while failing. The browser reaches it through hashd-web's generic relay
+(`sse.Relay.Handle`), so hashd-server's loopback proxy, `deploy/Caddyfile`
+and `deploy/nginx.conf` route the path to hashd-web like the run-log stream.
+`static/resource-monitor.js` writes each frame's figures, formatted, into
+the server-rendered section in place; it keeps the stream open only while a
+visible page shows the section, and the Checks form's swap keeps the section
+(`hx-preserve`). After the Resource timeline, the Live processes section
+(`section_settings_live_processes.templ`) shows each frame's `processes` from
+the same stream: the script clones the group's server-rendered row template
+for a new row id, reuses and reorders the rows by id in the frame's order,
+removes the rows gone from it, and indents each by its parent chain. A row
+with children collapses its descendants; the collapsed ids live in the page
+and survive every frame. A null tree shows a could-not-be-read line in place
+of the table until the next frame that has one. The section is kept through
+the Checks swap like the monitor (`hx-preserve`). A story row's Stop is
+`hashd cancel`, through the Web's story cancel action
+(`POST /ui/stories/{project}/{id}/cancel`, `Handler.CancelStory`, which
+reaches `POST /stories/{id}/cancel`): it is offered on every story row, and
+the server's cancel route decides, so the tree reads no `available_actions`.
+It asks for confirmation first, from a control cloned into the row once and
+never rewritten by a frame, so an open confirm survives the updates. Success
+reloads the page with the server's message in the flash toast, as the story
+page's own cancel does; a refusal is the route's whole Diagnostic in the
+Diagnostics panel's refusal region.
+After Live processes, the Application I/O section
+(`section_settings_application_io.templ`) shows each frame's
+`application_io` from the same stream: the script clones the
+server-rendered row template for a new (component, operation), reuses and
+reorders the rows in the frame's order, and removes the rows gone from it,
+so the table's scroll survives every frame. A direction the operation does
+not move reads "—" and a null figure "unknown"; while `local_runner_error`
+is set, a line above the table says the local runner's operations could not
+be read, with that Diagnostic whole. It is kept through the Checks swap like
+the monitor (`hx-preserve`).
+
+The TUI shows it as text under the Diagnostics report, the Resource monitor
+and then Host and collection's Host state and Collection health rows, a
+failing collection's error whole (`diagnostic_lines`)
+(`watch/dashboard.py` `DiagnosticsScreen`), read through
+`server_client.stream_resources`, which decodes each frame into the
+`ResourceSample` msgspec Struct with the server's own authentication. The
+screen's worker holds the stream only while the screen is mounted: closing
+the screen closes the stream (`ResourceStream.close`), which shuts its socket
+down so a blocked read ends at once, as `SseEventSubscriber.stop` does. A
+stream that ends or fails replaces the figures with "resource stream lost",
+with the failure's Diagnostic under it; the TUI does not reconnect on its
+own.
+
 ## Diagnostics
 
 User-facing errors use the structured Diagnostic shape on both Go and Python
@@ -6348,8 +7376,8 @@ Failure arguments and attempt results use the shared numeric-preserving JSON
 decoder, so integer evidence cannot round during the second activity hop.
 
 Recovery context appends registered story retry/edit/show templates. Arc
-review recovery points at the story because its edit needs the current
-proposal binding. This does not enable native TUI/Web action dispatch.
+review recovery points at the story because its edit is made again from the
+proposal's review. This does not enable native TUI/Web action dispatch.
 Historical finalization arguments without a Diagnostic retain the Reason-based
 record path. Agent-authored refusal text, section-entry/timeout compensation
 and success-finalizer lost-result controls are remaining incremental migrations;
@@ -6753,7 +7781,11 @@ offered at all: a record is the last attempt's outcome and nothing retires it
 at dispatch, so its command is the operation already running. For a workstream
 that is the snapshot's `work_in_flight`, the one answer `hashd show`
 (`workstreamWorkInFlight`), Telegram `/show`, the TUI details panel and the web
-workstream page all read: `runtime_status` running, or the stage's own workflow
+workstream page all read, served as `steps_withheld`. It follows `runtime_status`
+after the waits are read (`server/internal/api/story_status.go`): running or
+waiting -- so work queued for a runner slot over an idle story, a merge waiting
+for its turn or for the forge, and a run waiting for its runner withhold the
+steps -- or the stage's own workflow
 open -- the merge at `merging`, and at `pr_open`/`pr_approved` for a PR-mode
 merge leg (`mergeflow.MergeBegin` returns there without moving to `merging`),
 the resolve at `resolving` -- by the activity providers `runtime_status` uses
@@ -6820,9 +7852,18 @@ Workstream command controls consume the server rows built by
 `workstreamOperatorActions` and `withRunAvailability`. TUI's footer and key
 acceptance share `_operator_bindings`; Web's verb bar and embedded forms share
 `WorkstreamVerbs`; CLI prints each endpoint row once, with its label and note.
-At `final_review_with_concerns`, the two proceed decisions are **Merge anyway**
+At `final_review_with_concerns`, the proceed decisions are **Merge anyway**
 (the existing merge, despite the concerns, only with a current final review and
-normal merge availability) and **Reject** (carry the concerns into a FIX).
+normal merge availability), **Reject** (carry the concerns into a FIX), and
+**Approve** once every finding of the latest final review is dismissed (each
+covered by a ruling `hashd workstream acknowledge <story> <review>#F<n>`
+records; `dismissedConcernsApproveAvailability`). Approve fires
+`final_review_approve` and dispatches a run continuation carrying the approved
+review (`WorkstreamRunInput.ApprovedFinalReviewID`), which enters the merge gate
+as an approving final review does, with no fix commit and no second
+final-review agent call. While any finding is open the row withholds Approve and
+the endpoint refuses it with one Diagnostic naming every open finding and the
+acknowledge and reject next steps.
 The server withholds Go and Go anyway with the reason and refuses either run
 command before dispatch; neither means re-run final review. Clients render these
 server decisions and labels.
@@ -6836,21 +7877,22 @@ advertise Run, and `address_concerns` does not independently advertise Reject.
 | Go (`G`) | `run`; at a merge-ready or PR state with no pipeline-forward action, refused (`dispatch.run.no_pipeline_forward`) unless dispatched with `--run-anyway` or carrying a clarification answer (`clarificationAnswerResumesBoundFix`) | `POST /workstreams/{id}/run` |
 | Go anyway (`!`) | `run_anyway`: provisioning baseline failures or unparsed baseline; all-baseline `merge_test_failed` (other merge-gate failures retain an unavailable refusal row); requires Go prerequisites and a pipeline-forward action | same route with `run_anyway` |
 | Answer (`a`) | `answer` | `POST /workstreams/{id}/answer` |
-| Feedback (`E`) | `feedback` | `POST /workstreams/{id}/feedback` |
+| Approve at `final_review_with_concerns` | `approve`: offered only when every finding of the latest final review is dismissed and no other work runs on the story; otherwise withheld naming each open finding | `POST /workstreams/{id}/approve` -- `final_review_approve` (`final_review_with_concerns` -> `ready_to_merge`, with its `state_changed` row), then a run continuation through `dispatchWorkstreamRunWithTransitional` (transitional `approving`) carrying the approved review; a dispatch that definitely did not start restores the park through `final_review_concerns` |
+| Feedback (`E`) | `feedback`: a state-table verb — guard-less self-loop rows in every stage an agent can still run for the workstream (`provisioning` through `pr_approved`), accepted while work runs; no row at `merged`, `closed` or `closed_no_changes`, which refuse it with the workstream's position | `POST /workstreams/{id}/feedback` |
 | Edit microcommit (`e`) | `edit_commit` | existing microcommit edit route |
 | Skip microcommit (`S`) | `skip` | `POST /workstreams/{id}/skip` |
 | AI Resolve (Web), ai-resolve (TUI) (`i`) | `start_resolve` / `rebase_resolve` | respective merge/rebase resolution route |
 | Close (`X`) | `close` | abandon the linked story through its close route |
-| Open (`hashd open`) | `reopen` | `POST /workstreams/{id}/open` — on the plain workstream path moves `closed` / `closed_no_changes` -> `active` through `fsm.TransitionWorkstream` (`fsm.TransitionWorkstreamReopen`), writing the worktree path, cleared close metadata, command-generation advance, parked-run retirement, and `state_changed` event in one write; on an `abandoned` story ID restores the story through `fsm.TransitionStory` (`reopen`) and, when a retained closed workstream owns the story (`GetWorkstreamForProjectStory`), admits execution (`open`), verifies/restores the server branch at the recorded revision without fetching, checks staleness and unplaced checkout validity, and atomically runs `fsm.TransitionWorkstreamReopen` + `LockStoryToWorkstream` with `story_changed` and `state_changed` |
+| Open (`hashd open`) | `reopen` | `POST /workstreams/{id}/open` — on the plain workstream path moves `closed` / `closed_no_changes` -> `active` through `fsm.TransitionWorkstream` (`fsm.TransitionWorkstreamReopen`), keeping the recorded worktree column unchanged, clearing close metadata, advancing command generation, retiring parked runs, and recording `state_changed` in one write without creating, inspecting or reusing a server checkout; on an `abandoned` story ID restores the story through `fsm.TransitionStory` (`reopen`) and, when a retained closed workstream owns the story (`GetWorkstreamForProjectStory`), admits execution (`open`), verifies/restores the branch at the recorded revision without fetching, checks staleness (creating, inspecting and reusing no server checkout for an unassigned story), and atomically runs `fsm.TransitionWorkstreamReopen` + `LockStoryToWorkstream` with `story_changed` and `state_changed` |
 | Rework (standing PR closed decision) | `reject` | existing reject route: append a FIX with guidance, then continue on the existing branch |
 | Close the story (standing PR closed decision) | `close_by_person` | existing story close route with a reference and reason |
 | Abandon (standing PR closed decision) | `close` | existing story close route |
-| Replan / Reset (standing PR closed decision) | `replan` / `reset` | existing replan and reset routes: retire the decision and remove the closed PR from the lane, then restart the plan |
+| Replan / Reset (standing PR closed decision) | `replan` / `reset` | existing replan and reset routes: retire the decision and remove the closed PR from the workstream, then restart the plan |
 
 While the current PR watch's closed-PR condition stands, Rework, Close the story,
 Abandon, Replan and Reset are the only available decisions, subject to their ordinary
 admission guards. Replan and Reset ask nothing of the forge there: the close is
-already recorded, so each retires the decision and clears the lane's PR link before
+already recorded, so each retires the decision and clears the workstream's PR link before
 it touches the code or the plan, and the PR step opens a new PR from the same branch.
 Close the story requires a reference (`--ref`) and a reason and records `closed_by_person`.
 Rework requires guidance and uses the existing transactional FIX append and
@@ -6958,7 +8000,7 @@ permission. The `run_anyway` row and revision-specific acceptance rule are
 unchanged, as are concrete regression repair, environment stops and evidenced
 judge-requested reruns.
 
-A surface that renders standing records offers one command list: the records' recorded `help` first, in record order, then the state-derived next steps (`hashd show` composes them in `server/internal/cli/show.go`). `hashd show` prints its records in three sections, numbered in one run across them: Errors, then Awaiting Human -- the rows the server served at the ordinary alert tier, such as a pending clarification or a review blocker -- then Notices; its record order is that order. Match on the command text alone, so a command in both keeps the record's description at the record's position. A recorded entry written `` <what it does>: `<command>` `` names its backticked command, and a recorded `--arc-version <version>` matches the derived command carrying the served version: the entry prints once, at the record's position, as that concrete command with the record's description (help never names a concrete version; only `hashd show`, which prints the proposal, does). Never reword an entry, reorder it within its record, or drop it for length -- the deadline raise commands, usage-limit reset guidance and agent re-authentication steps are what the operator types. Composition adds advice, never a verb; availability stays with the FSM `available_actions` guards. While the server reports work in flight on the record's entity, `hashd show`, Telegram `/show`, and the TUI and web story views do not offer its recorded help (the record still renders, names its whole-record read, and `--details` still expands it): a record is the last attempt's outcome, so its command is the operation already running. A workstream's snapshot serves the answer as `steps_withheld`, which a pause sets too: while a pause holds the workstream the server refuses the records' commands, so `hashd show` and the web workstream view withhold them, and the snapshot's stop offers the pause's `hashd workstream unpause` instead (`withPauseStep`), as the story read's stop does when the workstream's rows lead it. The TUI and web workstream views do not apply this to every record, and a PR-mode merge at `pr_open`/`pr_approved` is not reported as in flight -- docs/ARCHITECTURE.md states the boundary.
+A surface that renders standing records offers one command list: the records' recorded `help` first, in record order, then the state-derived next steps (`hashd show` composes them in `server/internal/cli/show.go`). `hashd show` prints its records in three sections, numbered in one run across them: Errors, then Awaiting Human -- the rows the server served at the ordinary alert tier, such as a pending clarification or a review blocker -- then Notices; its record order is that order. Match on the command text alone, so a command in both keeps the record's description at the record's position. A recorded entry written `` <what it does>: `<command>` `` names its backticked command, and a matched entry prints once, at the record's position, with the record's description. Never reword an entry, reorder it within its record, or drop it for length -- the deadline raise commands, usage-limit reset guidance and agent re-authentication steps are what the operator types. Composition adds advice, never a verb; availability stays with the FSM `available_actions` guards. While the server reports work in flight on the record's entity, `hashd show`, Telegram `/show`, and the TUI and web story views do not offer its recorded help (the record still renders, names its whole-record read, and `--details` still expands it): a record is the last attempt's outcome, so its command is the operation already running. A workstream's snapshot serves the answer as `steps_withheld`. The TUI and web workstream views do not apply this to every record, and a PR-mode merge at `pr_open`/`pr_approved` is not reported as in flight -- docs/ARCHITECTURE.md states the boundary.
 
 A compact record row says what it is not showing. A record that recorded no `help`, or whose `help` is withheld while its work is in flight, puts no command on that list (only the former says "No recorded next steps"), and a row prints the recorded reason while the record may also carry an explanation, facts, a cause and a captured output tail. In either case the row names the existing read of the record whole -- `hashd show` with `--details`, against the record's own entity -- never invented recovery advice and never a path on the server's filesystem a remote operator cannot open. Every surface qualifies it by the project -- `hashd show <id> --project <name> --details` -- because the operator running it may not be in a shell that resolves the same project. `hashd show` numbers its own rows, so its footer names `--details=N` at the record's own number; every other surface selects and withholds rows of its own, cannot compute that N, and emits bare `--details` (which expands every record). One statement, identical under Errors, Awaiting Human and Notices: it introduces no size or count cap, and it does not move a notice into the error count.
 
@@ -7038,10 +8080,115 @@ pin-aware CLI transport. Existing REST record readers retain project checks and
 blob-path validation. `api/internal_principal.go` admits only positive numeric
 GET event/transcript record paths in addition to its existing read scope; a
 chat run's own token (`api/run_principal.go`) takes that scope bound to the
-run's project.
+run's project, and reads its own conversation's messages route
+(`GET /chat/sessions/{id}/messages`) and recorded files route
+(`GET /chat/sessions/{id}/files/{hash}/{name}`) as the sender:
+`read_conversation` is bound to the turn's conversation at launch
+(`--session`), never by the agent, and `get_conversation_file` to that
+conversation and its delivery directory on the runner (`--files`). Given a
+file's name and copy hash, `get_conversation_file` answers the runner's copy
+when it holds one that opens for reading; otherwise it fetches the
+conversation's recorded copy, refuses bytes that do not match the hash, and
+keeps it read-only in the launch's fetch directory (`--fetched`). The chat
+launch makes that directory, fenced or not, opens it to the stage writable,
+gives it to the harness to read with the other delivered directories, and
+removes it when the launch ends however the tool server exits, so a fetched
+copy lasts for the turn (the fence opens the delivery directory for reading
+only) and a later turn that needs it asks again.
 `prompts/chat_instructions.md` reaches fresh general/assist and resumed turns;
-its no-subagent rule applies to Hashd chat prompts only. Session persistence,
+its no-subagent rule applies to Hashd chat prompts only. It lists the
+project's repositories with name, kind and description (`renderChatInstructions`),
+ignored ones included but not given. Session persistence,
 explicit references and operator-confirmed actions keep their existing paths.
+Connector reads are kept as conversation files (`chatKeepFile`), recorded with
+the message (`chat_messages.connector_reads`) and named on rebuild (`chatKeptReads`).
+
+The server launches no chat agent. Each turn's attempt is a story-less agent
+stage call (`runAgentStageOnRunner`, `ForwardAgentStage`) whose `chat` body
+(`runnerconnect/agent_stage_chat.go`) launches `chat`, or `chat_resume` for a
+resumed session, with the launch the server resolved
+(`api/chat_runner.go`). The server chooses the runner when the message is
+sent, before it is written (`placeChatTurn`): a conversation whose context
+story is placed runs on the story's runner, refused there as planning is
+(`planningPlacement`: a fenced placement, or `runner.offline` with the move
+step), and holds only while the story stays there (`storyPlacementHeld`,
+checked when the call starts and when its answer is in); a chat never places
+a story. Any other turn goes back to the runner its conversation's agent
+session was saved on (`chat_sessions.agent_session_runner_id`) while that
+runner is connected and admits the sender (`admitPlacementDestination`). A
+first turn, or one whose recorded runner cannot be used, runs on the server's
+runner `local` when it is connected, admits the sender and the credential
+service's `CheckRun` passes for the chat agent, else on a runner
+`chooseStoryRunner` picks, else is refused with its
+`placement.no_eligible_runner`. The session is saved with the runner and the
+working directory the runner's answer names (`chat.RunnerAnswer`), in the
+guarded session update (`persistChatTurn`); a turn resumes it only on that
+runner, sending the saved directory with the launch, and the runner launches
+nothing when it would read another directory (`chat.ErrSessionElsewhere`), so
+the turn falls back to its fresh prompt as from a session not found. A fresh
+prompt carries the last question and its reply whole, whatever their size,
+and within `stages.chat.restart_history_chars` (default 16000 code points, counted
+over each earlier message as the prompt renders it) the first message if it
+fits, then the messages before the last exchange, newest first, up to the
+first that does not fit, each whole and in order (`selectChatHistory`). Where
+it leaves messages out it says how many and which positions
+(`chat_history_omitted`), and the agent reads them with `read_conversation`.
+Nothing fits the prompt to a limit: a launch over the delivery limit is
+refused whole, and one over the agent's prompt limit fails its launch. The call carries the prompt,
+the session to resume and the turn's own files whole: the stored sources it
+references and the images attached to it that the prompt names
+(`chatTurnFiles`, `chatDeliveries`). An earlier message's images the prompt
+names -- a fresh prompt's carried history, a resumed prompt's stopped
+question -- travel by reference only (`chat.RunnerLaunch.Kept`): the path the
+prompt names and the copy its turn delivered (`agents.ReadFileCopy`),
+computed from the bytes the prompt's rendering already read and verified
+(`chatAttachmentPrompt`); a resumed launch reads an earlier message's
+attachments only to render its interrupted question's images, and resends
+none of them. The runner
+names each reference's copy under the conversation's delivery directory in
+the prompt and writes nothing for it (`deliverChatFiles`); when it does not
+hold the copy, as after the conversation moves to another runner, the agent
+fetches it with `get_conversation_file`, for the turn. The turn's own files
+are recorded under the server's delivery root, by name and copy hash
+(`keepChatDeliveries`), before the call is forwarded, and an attempt whose
+files cannot be recorded is refused (`chat.delivery_record`); an input whose
+own message and files exceed the forwarding delivery limit refuses the send
+before anything is written (`chat.delivery_limit`), and no earlier file
+counts toward it.
+When the context story's workstream is placed on that runner and past
+provisioning, the call carries its checkout binding (`chatStoryCheckout`:
+workstream, work owner, branch and the placement epoch `storyPlacementHeld`
+compares), and the runner locates it as a story file read does
+(`runnerworkspace.Host.Locate`); while that checkout is there the agent reads
+it, uncommitted files included, taking neither the checkout's lock nor the
+clone's hold. Otherwise the agent reads its sender's chat view on that runner
+(`runnerworkspace.AdvanceChatView`): one detached checkout per person, project
+and repository (the context story's target repository, else the project's
+repository, the primary one in a project with several), brought to the
+default branch's current commit under the clone's hold at the start of each
+turn, read without the hold, left in place between
+turns, and removed with its clone (`dropManagedClone`). The chat launch shape
+writes nothing and the fence's read-only containment applies. Each stdout line
+reaches the server as one progress entry, where `chat.ParseStreamLine` and the
+action filter run as before; the answer carries the launch's facts, its final
+text, session id and read refusal among them. Each launch of a turn keeps one
+record under the conversation's delivery root, named by turn and stage
+(`chatLaunchRecord`): the prompt sent, each stdout line as it arrived, and the
+answer's stderr and ending, or the error the call ended with; the runner's
+transcripts are not also kept. The calls its answer carries,
+priced, are recorded against the context story and the credential the launch
+ran on (`recordChatCalls`), whatever the turn's outcome. On the runner, the
+conversation's copies live in one directory in its records, kept between
+turns; a copy is written once and no turn removes or replaces one, so turns
+of one conversation running at once never move each other's files. Each turn
+notes the directory with its project and conversation, and a deleted
+conversation's copies on every runner that holds them go through the
+ownership exchange (`types.RunnerHolds.Conversations`); the server removes its
+own delivery root when the conversation is deleted. The read-only hashd tools' token is the call's
+run token, scoped to the context story when there is one, else the project.
+A lost runner or a moved story fails the turn naming the runner; an operator
+stop withdraws the call and keeps the streamed text. A chat turn takes no
+runner slot, no workstream execution claim and no code map.
 
 TUI `ChatContext` carries the actual entry/panel/record and captures Help Draft
 in `detail_modals.py`; existing `session_list.py` selection and `chat.py` send
@@ -7062,7 +8209,11 @@ messages still refuse unresolved references. Legacy rows default to zero.
 The other production content writer is the assistant-result insert and leaves
 zero. There are no production content-update paths; a future rewrite must
 preserve or recompute the boundary, never leave it pointing into changed text.
-Full history/search and stopped-question reads continue using complete content.
+Display reads -- a person's `GET /chat/sessions/{id}/messages` content and an
+untitled session's list preview -- serve only the text after
+`literal_prefix_bytes`; the prompt, cold history rebuild, stopped-question
+replay, search and the agent's `read_conversation` (the same GET under a run
+token) keep using the complete stored content.
 
 Help Draft's reopen checks are client safeguards, not per-session server turn
 exclusion. Web cannot confirm completion from unreadable history or a trailing
@@ -7141,12 +8292,116 @@ produces a server-side **clone**. Every agent run and git operation resolves
 through this canonical path, so the CLI never needs to know a repo's real
 location — the same reason repo-scoped agent flows (`repo edit --suggest`) pass a
 repo **name**, not a client-computed path, and work identically in local and
-team mode.
+team mode. When an ingested project is registered, the server writes the
+request's git identity as the repo-local `user.name` / `user.email` wherever
+they are missing, through the doctor's identity writer
+(`DoctorRepairSubRepoIdentities`) — the client cannot, because the ingested
+checkout lives on the server. The server also creates an empty "Initial
+commit" under that identity when the ingested repository has no commits, and
+refuses registration when it has no commits and no identity was supplied.
 
-`hashd project remove` unlinks the server's own symlink but **preserves** a
-pre-existing clone or ingested repo — it never deletes the operator's actual
-working tree. (`repo_origin` on the project config records `linked` / `ingested`
-/ `adopted` so remove knows what it may and may not delete.)
+Once a remote add (`--clone`/`--bundle`/`--create`) has ingested the repository, the client never touches it: `hashd project add` runs no git or shell command against the server-returned path and reads no file there. It resolves git identity from client-side sources and the server's detection, and sends it as `git_name` / `git_email` in `POST /projects`. It refuses a multi-repo container topology, which only a local add can bootstrap. A `--bundle` ingest leaves the server repository with no remote; it has none until `hashd project set-remote`.
+
+`hashd project remove` unlinks a `linked` repo's symlink (never its target),
+deletes an `ingested` repo the server created, and **preserves** an `adopted`
+or pre-provenance directory, since it never deletes content hashd did not
+create. (`repo_origin` on the project config records `linked` / `ingested` /
+`adopted` so remove knows what it may and may not delete.) For a name with no
+registered project, `hashd project remove <name> --yes` falls back to
+`DELETE /ingress/{name}`, and without `--yes` it only says so.
+Removal still asks each story's runner to remove that story's checkout. Once
+the project's database is gone, every connected runner is told what it owns
+may have changed (`announceOwnershipChangedToRunners`) and its ownership
+exchange removes the project's clones and code maps; a runner away at the time
+does it when it connects. The server keeps no record of removed projects.
+
+Each successful ingest (create, clone or bundle) writes an **ingest marker**,
+`hashd-ingested`, inside the new repository's git directory
+(`<ops>/repos/<name>/.git/`), so it is never in the working tree and never
+committed. It is written only after the git step succeeds, so an ingest still
+in progress is unmarked; if the write fails, the ingest removes its directory
+as a git failure does. Directories that predate the marker are not marked.
+`reqs.HasIngestMarker` is its one reader.
+
+An ingest whose project is never registered (registration failed, or the add
+was interrupted) leaves `<ops>/repos/<name>` behind. Such a directory is a **clearable
+leftover** when no project `<name>` is registered (no
+`<ops>/projects/<name>/config.yaml`), no registered project of any name keeps
+its repository in it (`POST /projects` stores an in-tree `repo_path` such as
+`<ops>/repos/<name>` as given, whatever the project is called), the entry is a
+real directory and not a symlink, and it carries the ingest marker. The
+synchronous `DELETE /ingress/{name}` removes a clearable leftover through the
+same legacy-path checks `project remove` applies to an ingested repo, and
+refuses anything else, leaving it untouched:
+`project.ingest.not_found` (404) for a missing directory,
+`project.ingest.registered` (409, use `hashd project remove <project>` for the
+project that holds it, named only when the caller can see that project),
+`project.ingest.not_directory` (409) for a symlink or non-directory, and
+`project.ingest.unmarked` (409); hashd did not create the last two and will
+not delete them. In team mode the route takes `{name}` through the same
+project visibility check as the other ingress routes.
+
+After a remote ingest whose registration fails or is aborted, a caught
+interrupt included, `hashd project add` calls `DELETE /ingress/{name}` itself,
+detached from the signal that ended it, and returns the original failure
+either way. A successful cleanup drops only that failure's advice naming the
+removed server path, so nothing offers to register it. If the cleanup fails,
+the failure keeps all of its advice and gains a related failure that names the
+server path that remains, carries the cleanup's own Diagnostic and points at
+`hashd project remove <name> --yes`. A remote `--suggest --no-interview` exit
+registers nothing and leaves its copy for a retried ingest to replace, and so
+does a killed process. The Web's create flow does the same after a clone or a
+new repository whose `POST /projects` fails: it calls `DELETE /ingress/{name}`
+detached from the browser request and renders the registration refusal as the
+server wrote it, adding that the name can be used again, or, when the cleanup
+fails, the same related failure naming the remaining server path, the
+cleanup's reason and `hashd project remove <name> --yes`. A create from a path
+the server can already see placed nothing and clears nothing.
+
+A retried remote ingest (`/ingress/create`, `/ingress/clone` or
+`/ingress/bundle`, the bundle before its upload streams) applies the same rule
+to `<ops>/repos/<name>` first: it removes a clearable leftover and continues as
+a fresh ingest, claiming the directory again through `prepareServerRepoDest`'s
+atomic `os.Mkdir`, the one place a fresh server repo directory is claimed. It
+refuses a registered project's directory with `project.ingest.exists` (409,
+next steps: `hashd project remove <project>` or `hashd project download
+<project>` for the project that holds it) and an unmarked directory or a symlink with
+`project.ingest.exists` (409, help: hashd did not create it and will not
+delete it, so choose another name or remove the directory from the server
+host), leaving either untouched. `reqs.IngestExistsError` builds that
+Diagnostic for the handlers and for `prepareServerRepoDest`, which reaches its
+own exists branch only when another add claimed the directory in between and
+gives both help lines. Concurrent adds of one name are not otherwise
+serialized.
+
+The check and the removal hold the project lifecycle lock for `<name>`.
+`POST /projects`, and `PUT /projects/{name}/config` setting `repo_path`, hold
+the same lock from before they validate the repository path until `config.yaml`
+is written, keyed by the project name and by each `<ops>/repos` entry the
+repository lies in, taking them in sorted order. An entry is found both
+lexically and through symlinks, so a repository linked in under another name
+(as `CanonicalizeRepoPath` links one given through an alias of the ops dir)
+counts as kept in the entry it resolves into. A
+registration of the directory therefore either completes first and the delete
+is refused as registered, or starts after the removal and finds no repository:
+a `POST /projects` that reports success always still has its repository.
+
+`GET /projects/{name}/repos` and `GET /projects/{name}/repos/{repoName}`
+advertise repository management actions through `fsm.ActionAvailability`,
+computed from `server/internal/fsm/repo_fsm.json` and the soft-delete
+active-workstream check by `fsm.RepoAvailableActions`
+(`server/internal/fsm/available.go`):
+
+| Action | Availability row (`GET /projects/{name}/repos` / `GET /projects/{name}/repos/{repoName}`) | Endpoint | Offered when |
+|---|---|---|---|
+| Add a repository | `add_repo` ("Add repository") on `available_actions` | `POST /projects/{name}/repos` | The project has at least one `project_repos` row (omitted for single-repository projects) |
+| Make primary | `promote_to_primary` ("Make primary", destination `primary`) on `repos[].available_actions` / `available_actions` | `PUT /projects/{name}/repos/{repoName}/status` (`{"status": destination}`) | Repository status is `active`, `reference`, or `ignore`; listed with `available: false` and the promotion-fields guard message in `note` when raising tier with empty description or non-skipped test/build command |
+| Make active | `set_active` ("Make active", destination `active`) on `repos[].available_actions` / `available_actions` | `PUT /projects/{name}/repos/{repoName}/status` (`{"status": destination}`) | Repository status is `reference` or `ignore`; listed with `available: false` and the promotion-fields guard message in `note` when raising tier with empty description or non-skipped test/build command |
+| Make reference | `set_reference` ("Make reference", destination `reference`) on `repos[].available_actions` / `available_actions` | `PUT /projects/{name}/repos/{repoName}/status` (`{"status": destination}`) | Repository status is `active` or `ignore` |
+| Stop using | `soft_delete` ("Stop using", destination `ignore`) on `repos[].available_actions` / `available_actions` | `PUT /projects/{name}/repos/{repoName}/status` (`{"status": destination}`) | Repository status is `active` or `reference`; listed with `available: false` and the blocker message in `note` while a non-terminal workstream targets the repository |
+| Edit repository | `edit` ("Edit") on `repos[].available_actions` / `available_actions` | `PATCH /projects/{name}/repos/{repoName}` | Every repository (the only action on the `primary` repository) |
+
+The Web Repositories section takes its controls from those rows (including list-level `add_repo`) and sends each status change using the row's served `destination`. The TUI Repositories screen takes its controls from the same `available_actions` rows (including list-level `add_repo`) and sends each status change using the row's served `destination`.
 
 ---
 
@@ -7163,7 +8418,7 @@ The conceptual separation makes implicit invariants explicit:
 
 1. Rename current `state`/`status` field → `stage` (Go FSM JSON, Python `Workstream` dataclass, REST shapes, all callsites). _Pending — quiet-window work; biggest blast radius._
 2. Add the `runtime_status` derived field to the workstream serializer (Go). **Shipped (Brief 99 Phase 1).** `ComputeRuntimeStatus` lives in `server/internal/fsm/runtime_status.go`; the contract fixture at `tests/fixtures/runtime_status/cases.json` pins the compute (`server/internal/fsm/runtime_status_contract_test.go`).
-3. Formalize sub-FSMs for `implementing`, `merge_conflicts`, `merging`, `provisioning` (one JSON per stage). **Implementing shipped (Brief 123 Phase 3.1).** Spec at `server/internal/fsm/implementing_substages.json`; the Go validator enforces the runner inner loop's transitions at the boundary. The later `merging` and `provisioning` JSON definitions now exist: merging validates same-domain transitions; provisioning validates names only. `merge_conflicts` remains a proposed separate sub-FSM.
+3. Formalize sub-FSMs for `implementing`, `merge_conflicts`, `merging`, `provisioning` (one JSON per stage). **Implementing shipped (Brief 123 Phase 3.1).** Spec at `server/internal/fsm/implementing_substages.json`; the Go validator enforces the runner inner loop's transitions at the boundary. The later `merging` and `provisioning` JSON definitions now exist: merging validates same-domain transitions; provisioning validates names only. `merge_conflicts` remains a proposed separate sub-FSM. Where a pause may stop a run is marked in the tables too: the cycle's seams on `implementing_substages.json` edges (`park`), and the outer run's own boundaries, by site key, in `server/internal/fsm/boundaries.json` (WF.md "Stopping at a seam").
 4. Update TUI and CLI displays to render `(stage, status)` (and substage where applicable). **Shipped (Brief 99 Phase 1).** `hashd show`, dashboard rows, and watch detail subtitle now render `<stage> / <runtime_status>` per the [Display convention](../WF.md#display-convention).
 5. Fold `creation_failed` and `baseline_failed` into `provisioning` sub-status. **Shipped (Brief 114).** Both macro states were dropped from `server/internal/fsm/workstream_fsm.json`; the `provision_failed`, `provision_baseline_failed`, and `retry_provision` triggers were removed (provisioning failure is now a field-only write to `provision_error` / `baseline_failures`); `override_baseline` now goes from `provisioning → active`. Migration `000018_fold_provisioning_failures` rewrites existing `creation_failed` / `baseline_failed` rows to `provisioning` so deployed databases carry over cleanly. `ComputeRuntimeStatus` reports `provisioning / failed` for both failure shapes; operator displays render that combined string.
 6. CLI verb additions (`hashd accept`, `hashd retry`, eventually `hashd cancel`) — each requires explicit maintainer sign-off before implementation.
@@ -7302,6 +8557,22 @@ agent surfaces, but the CLI sends the repo **name** rather than a path: both
 `repo_name` that makes the server resolve the repo's working path from the repo
 it owns (`reqs.ResolveTargetRepoPath`). So the suggest flow needs no
 client-computed path and works unchanged in remote mode.
+
+Where the agents launch: a registered project's suggestions run on one runner
+chosen for the requester before dispatch (`chooseStoryRunner`), as story-less agent stage calls
+(`ForwardAgentStage`) on the requester's clones at each repository's default
+branch. Such a call's stage input never rides its request frame: the runner
+fetches it once, whole, under the forwarded request
+(`POST /runner/requests/{id}/input`), and a second fetch is refused. A registered project's `project describe --suggest` and `project tech
+--suggest` (`POST /projects/{name}/describe`, `POST /projects/{name}/tech`,
+`PMDescribeWorkflow`) run one `pm_describe` launch there; for a
+multi-repository project that launch reads a view of every registered
+repository whose status is not `ignore`, each under its name in one directory,
+since a runner keeps no root clone. `repo edit --suggest` (`POST
+/projects/describe` with `repo_name`, `PMDescribeProjectWorkflow`) describes
+that single repository there. The primary-first, parallel-repositories and
+synthesis map-reduce above applies only to the add-project wizard
+(`root_path`), which launches its steps on the server.
 
 Workflows execute asynchronously on the in-server Temporal worker.
 Human gates park the run workflow on the `human-gate` signal channel until the operator's decision arrives via API.
@@ -7456,7 +8727,7 @@ differently: a PR merge or an archive sends `Withdrawable`, so under any hold
 `CheckHoldBoundary` clears the run's acknowledgement, acknowledges nothing and
 answers `Withdraw`; the attempt then withdraws and leaves the chute,
 acknowledging through `CheckHoldBoundary` at `MergeChuteQueuedBoundary` (which
-keeps the acknowledgement, the paused slot release and the confirming reads). A
+keeps the acknowledgement). A
 direct local merge, and a PR merge started before `merge-chute-hold-v1`, checks
 through `awaitHoldBoundary` with `MergeLockHolder` (not `Withdrawable`): under
 a hold it acknowledges at its boundary (preserving `merge_lock_holder` on the
@@ -7467,41 +8738,18 @@ origin (`MergeTransition` by `MergeAbortTarget`) and clears its merging
 substage (`MergeClearSubstage`); an archive does neither, whatever admission
 origin it carries, and holds in its merged state. Every attempt that leaves the queue gives its
 runner slot back before it acknowledges (`releaseRunnerSlotBeforeRequeue`,
-retried until it lands), since a pause released before the boundary reads it
+retried until it lands), since a hold released before the boundary reads it
 takes nothing back there; released through
 `releaseWorkstreamAcks`, it re-admits it (`MergeReadmit`: `start_merge` with
 merge liveness answering none, the open merge being this execution) and
 enqueues at the tail (an archive skips the re-admission). The `pr_approved`
 and `archive` lock kinds leave the queue; a local attempt waits for its grant. `MergeChuteRequest.Admission` counts its admissions, so a late grant to a
-withdrawn one is not taken. The unpause dispatches nothing, and
-`execution_holds` carries no merge identity. The `merge-chute-hold-v1` marker,
+withdrawn one is not taken. `execution_holds` carries no merge identity. The `merge-chute-hold-v1` marker,
 selected as the attempt enters the chute, keeps earlier queued attempts on the
 grant-or-cancel wait.
-A `pr_approved` section also yields to a pause (`mergeflow.yieldToPause`).
-`RunMergeApprovedLocked` reads `MergeCalls.WorkstreamPaused` before each
-preparation, after it before verification, after verification before any
-in-hold documentation rewrite and before the push,
-after the push before the forge reads and the mergeability wait, after each
-status read and each thread read, failed or not, before its stops, at each boundary of that wait, and immediately before the forge merge request, never after it starts. When a preparation's rebase inside the hold drops a conflicting `merge_doc_update` tip (`PreValidateResult.droppedDocs`, unexported and off the `RunnerPostRebaseFailure` wire), once that preparation's existing verification passes the hold records `merge_gate_changes` review provenance across the dropped tip and rewrites the documentation on the rebased code through `MergeCalls.LaneDocs` (bound by `merge_approved_stage_body.go` via `port.laneDocsSource`, calling `mergeflow.WriteLaneDocs`), recording `merge_gate_changes` across the replacement commit as well, before publishing and asking the forge to merge; a nil `LaneDocs` writes nothing. The rewrite keeps the merge lock without re-entering the queue, adds no extra test or proof beyond what the hold's rebase already required, and displays only the existing `pre_merge_tests` substage and the `pm_docs` agent invocation (`AgentStageAttempts["merge_approved"]` includes `pm_docs`, `assignedFixupOperation` allows `OperationMergeDocUpdate` for `merge_approved`, and in `spec_mode repo` `merge_gate` and `pre_merge_tests` each add positive `stages.pm_docs.timeout` to their existing limit across `config.TimersFromRaw`, housekeeping, and deadline descriptions), never a waiting-for-approval state. The runner binds the reader to the
-`workstream_pause` stage context, which `humanEditContext` authorizes for the
-assigned `merge_approved` stage for that purpose only. A pause found takes
-`mergeflow.MergeAbortTarget(origin)` through `TransitionWithEvent`; unlike
-`transitionPRMergeReturned` it does not reconcile the approval. The section
-returns `ApprovedMergeResult.Paused`, projected as the stage outcome `paused`
-and recorded on the attempt as `blocked`. A failed read or transition is the
-section's error. The lock child returns normally and closes. `runPRApproved`
-reads `Paused` only after `AcquireMergeLock`'s await has observed that close
-and recorded the release. It then clears the merging substage
-(`clearHeldMergeSubstage`), which logs a failed clear and keeps the yield;
-`MergeReadmit` clears it again before re-admitting. It gives its runner slot
-back as a queued attempt does (`releaseRunnerSlotBeforeRequeue`), so a merge
-that rejoins the chute holds no slot, and acknowledges through
-`awaitHoldBoundary` at `MergeChuteQueuedBoundary` (site
-`merge-chute-yielded:N`), asking for its slot again at its next grant.
-It runs no `MergeFinishAdmission` and records no stop. Released, it calls
-`AcquireMergeLock` again; `withMergeChuteAdmissions` carries the execution's
-admission count across passes, so the queue, which may still record the
-earlier admission as the closed lock run's owner, takes the new enqueue.
+When a preparation's rebase inside the hold drops a conflicting `merge_doc_update` tip (`PreValidateResult.droppedDocs`, unexported and off the `RunnerPostRebaseFailure` wire), once that preparation's existing verification passes the hold records `merge_gate_changes` review provenance across the dropped tip and rewrites the documentation on the rebased code through `MergeCalls.LaneDocs` (bound by `merge_approved_stage_body.go` via `port.laneDocsSource`, calling `mergeflow.WriteLaneDocs`), recording `merge_gate_changes` across the replacement commit as well, before publishing and asking the forge to merge; a nil `LaneDocs` writes nothing. The rewrite keeps the merge lock without re-entering the queue, adds no extra test or proof beyond what the hold's rebase already required, and displays only the existing `pre_merge_tests` substage and the `pm_docs` agent invocation (`AgentStageAttempts["merge_approved"]` includes `pm_docs`, `assignedFixupOperation` allows `OperationMergeDocUpdate` for `merge_approved`, and in `spec_mode repo` `merge_gate` and `pre_merge_tests` each add positive `stages.pm_docs.timeout` to their existing limit across `config.TimersFromRaw`, housekeeping, and deadline descriptions), never a waiting-for-approval state.
+`ApprovedMergeResult.Paused` stays on the result for histories that
+recorded it.
 
 `mergelock:{project}` is acquired with `WaitForCancellation`. On a plain cancel
 of the merge, the lock is released only when the `local` or `pr_approved` locked
@@ -7538,8 +8786,13 @@ asked last, so it never frees a slot that execution took over.
 
 `api/workstream_execution.go` acquires `workstreams.execution_claim` with a
 compare-and-set before a competing dispatch. The shared dispatcher carries the
-request's claim into its Temporal execution; token-conditional cleanup cannot
-release a later owner's claim. Temporal liveness retires a closed owner. PR
+request's claim into its Temporal execution; token-conditional request cleanup
+and each workflow root's own clear as it reaches its end, which compares the
+stored claim and its execution's chain, cannot release a later owner's claim. For a claim that names its run, Temporal
+liveness of the exact execution the claim names (workflow id and run id,
+through its continuations) retires a closed owner; the latest run of a shared
+workflow id is never read for it. A claim with no run id yet (an unconfirmed
+start) keeps its existing read. PR
 watch is passive, human-review parks admit add-commit, and trusted activities
 can hand off their own continuation. Recovery cancellation keeps its existing
 hold checks without competing with the execution it is cancelling. Availability
@@ -7645,15 +8898,16 @@ see. They report nothing while they run.
 
 ### Dispatched operations and their visibility
 
-Forty-one `Dispatch*` starters exist, across sixteen files -- `temporal/dispatch.go`,
+Forty-three `Dispatch*` starters exist, across eighteen files -- `temporal/dispatch.go`,
 `dispatch_adjudicate.go`, `dispatch_acamend.go`, `dispatch_recovery_answer.go`,
 `dispatch_human_commit.go`, `dispatch_human_edit.go`, `dispatch_forge_sign_in.go`,
 `dispatch_reset_worktree.go`, `dispatch_story_notes.go`, `dispatch_connector_events.go`,
 `dispatch_stored_reference_check.go`, `dispatch_tracker_link.go`,
 `dispatch_criterion_return.go`, `dispatch_automation.go`,
-`dispatch_connector_watch_scan.go` and `temporal.go`. Enumerate them with
+`dispatch_connector_watch_scan.go`, `dispatch_runner_access_stop.go`,
+`dispatch_agent_tool.go` and `temporal.go`. Enumerate them with
 `grep -rn "^func Dispatch" server/internal/temporal/`; an inventory taken from
-`dispatch.go` alone misses twenty-two, including both adjudicator paths.
+`dispatch.go` alone misses twenty-four, including both adjudicator paths.
 
 A dispatched operation is fire-and-forget on the wire but must never be
 fire-and-forget to the operator (CLAUDE.md, **Dispatched Operations Must Be
@@ -7670,6 +8924,16 @@ existing run while an old progress marker clears. The dispatched workflow's own
 stage transitions can still start and clear the claim; real probe failures still
 fail reads. See [operator action boundaries](../WF.md#workstream-state-model).
 
+A continuation keeps its story held and its runner slot. When an operation
+continues as another on the same story with no person in between, the claim
+transfer in `executionClient.ExecuteWorkflow` (`workDispatch.TransferExecution`)
+moves the story's claim and its runner slot (`runnerslots.Store.HandOver`) to
+the successor before its start and names its run once the start is
+confirmed, so the predecessor's exit release and clear leave both to it. A
+definitely refused start puts both back on the predecessor; an unconfirmed one
+leaves both with the successor. A slot is given back only while the story
+waits: for a person, for the forge, or for its turn to merge.
+
 | Operation | Entity | Reports in-flight |
 |---|---|---|
 | `DispatchWorkstreamRun` | workstream | yes -- `runner_run_id`, landed by the run's begin before its first boundary, so a run waiting there for a slot on its runner reads `waiting` with the runner's load (`runnerCapacityHold`) and `capacity_wait` naming the runner, and its entry, in admission order, is in that runner's `queue` (`GET /runners/{id}`); Go on it answers that it is queued and dispatches nothing; a run that finds its PR merged on the forge archives inline, under its `finalize` stamp, so its `merged` workstream reads `running` while the run is open (`fsm.ArchiveActivity`): when its start pinned `run-archive-prepare-first` (`ArchivePrepareFirst`) beside `run-archive-chute-fifo` (`ArchiveChuteFIFO`), it prepares SPEC outside the merge and artifact locks before joining `mergequeue:{project}` without an elapsed limit, and runs the whole archive pass (`ArchivePhaseWhole`) inside the locks (reusing the checkpointed preparation when valid, replaying cleanly onto a moved destination, and regenerating inside the lock on a destination conflict, at most once per destination, stopping deterministically with `documentationConflictedTwice` on a second conflict); unpinned runs run only the whole archive pass inside the locks |
@@ -7683,33 +8947,34 @@ fail reads. See [operator action boundaries](../WF.md#workstream-state-model).
 | `DispatchEdit` | story | yes -- workflow sets `editing`; an agent edit at Arc review instead reads `arc_proposal` at phase `editing` from the route's entry, published once the start is answered, with `arc_proposal_runtime` `running` while the edit run may be open under either form of its ID and `interrupted` once Temporal confirms it closed. Starts `edit:{project}:{number}`; refused while a legacy `edit:{project}:{story}` run is open |
 | `DispatchPlanning` | story | yes -- workflow-side. Starts `plan:{project}:{number}`, recorded in `stories.data.flow_run_id`; refused while a legacy `plan:{project}:{story}` run is open |
 | `DispatchPlanSplit` | story | **no** -- starts `plansplit:{project}:{number}`, refused while a legacy `plansplit:{project}:{story}` run is open, and the story's split is withheld while either form is open (`runningSplitRefusal`); queues for the project's planning slot (the `pm` section, kind `plan_split`); a split the autonomous size take requested (`AcceptProposal`) also accepts its breakdown when it lands |
-| `DispatchArcProposal` | story | yes -- the story reads `arc_proposal` with the operation phase from the request write, queued in the `pm` section kind `arc_proposal`; the story, list and dashboard reads serve `arc_proposal_phase` and `arc_proposal_runtime` (`arcProposalRuntime`: `running` while queued/planning unless Temporal confirms no run of the operation's execution is open, which reads `interrupted`); the request publishes its reservation's `story_changed` only after the start is answered. Every route that reserves an attempt dispatches it through the shared `dispatchArcProposalAttempt`, and the input carries the attempt kind (`initial`, `revision`, `retry`, `resume`); a definite start failure moves that attempt alone to `failed`. The request route with a binding and guidance (`reviseArcProposal`) is the second dispatcher, of a `revision` attempt, through the same dispatch. The retry route (`retryArcProposal`) is the third, of a `retry` attempt: the retry attempt reads `queued`/`planning` with `arc_proposal_runtime` `running`, and the `Retry` row is withheld while the `arcproposal` workflow is open. The answer routes' Arc handler (`answerArcRound`) is the fourth, of the `resume` attempt the answer completing a question round elects: it reads `queued`/`planning` with `arc_proposal_runtime` `running` like any attempt, and a completing answer is refused while the `arcproposal` workflow is open. Each started run gets one close observer (`observeArcProposalClose`, re-armed at startup for every run still open by `RearmArcProposalCloseObservers`), which publishes one live `story_changed` frame with no `events` row once that exact run closes, so clients re-read the rows the open run withheld |
-| `DispatchArcDecision` | story | yes -- dispatched by the bound approval (`POST /stories/{id}/approve` with the proposal binding), whose write moves the operation to `applying` before the start; the `approve_arc_proposal` row is withheld while the application may be running and offered again only as the retry once the runtime reads `failed`; the story stays `arc_proposal` at phase `applying` while the run applies the approved proposal; its reads serve `arc_proposal_runtime` (`running` while an `arcdecision:{project}:{number}` run -- or a legacy `arcdecision:{project}:{story}` one started before the move to the number -- whose memo names the operation's execution and applying attempt may be open, `failed` once Temporal confirms none is -- except inside `arcDecisionStartWindow` after the applying write with no failure recorded, where the run may not be started yet and reads `running`); refusals and exhausted retries land on the operation's `decision_diagnostic` -- on an `approved` operation too, whose REQS write is then owed (`reqs.RecordArcProposalApprovedFailure`, cleared by the run that finishes it), and that run fails; a run whose record the operation's fence refused fails as well, so none completes with no phase -- and each child's release on its `child_story_ids` record |
+| `DispatchArcProposal` | story | yes -- the story reads `arc_proposal` with the operation phase from the request write, queued in the `pm` section kind `arc_proposal`; the story, list and dashboard reads serve `arc_proposal_phase` and `arc_proposal_runtime` (`arcProposalRuntime`: `running` while queued/planning unless Temporal confirms no run of the operation's execution is open, which reads `interrupted`); the request publishes its reservation's `story_changed` only after the start is answered. Every route that reserves an attempt dispatches it through the shared `dispatchArcProposalAttempt`, and the input carries the attempt kind (`initial`, `revision`, `retry`, `resume`); a definite start failure moves that attempt alone to `failed`. The request route with guidance (`reviseArcProposal`) is the second dispatcher, of a `revision` attempt, through the same dispatch. The retry route (`retryArcProposal`) is the third, of a `retry` attempt: the retry attempt reads `queued`/`planning` with `arc_proposal_runtime` `running`, and the `Retry` row is withheld while the `arcproposal` workflow is open. The answer routes' Arc handler (`answerArcRound`) is the fourth, of the `resume` attempt the answer completing a question round elects: it reads `queued`/`planning` with `arc_proposal_runtime` `running` like any attempt, and a completing answer is refused while the `arcproposal` workflow is open. Each started run gets one close observer (`observeArcProposalClose`, re-armed at startup for every run still open by `RearmArcProposalCloseObservers`), which publishes one live `story_changed` frame with no `events` row once that exact run closes, so clients re-read the rows the open run withheld |
+| `DispatchArcDecision` | story | yes -- dispatched by the approval (`POST /stories/{id}/approve` on its Arc branch), whose write moves the operation to `applying` before the start; the `approve_arc_proposal` row is withheld while the application may be running and offered again only as the retry once the runtime reads `failed`; the story stays `arc_proposal` at phase `applying` while the run applies the approved proposal; its reads serve `arc_proposal_runtime` (`running` while an `arcdecision:{project}:{number}` run -- or a legacy `arcdecision:{project}:{story}` one started before the move to the number -- whose memo names the operation's execution and applying attempt may be open, `failed` once Temporal confirms none is -- except inside `arcDecisionStartWindow` after the applying write with no failure recorded, where the run may not be started yet and reads `running`); refusals and exhausted retries land on the operation's `decision_diagnostic` -- on an `approved` operation too, whose REQS write is then owed (`reqs.RecordArcProposalApprovedFailure`, cleared by the run that finishes it), and that run fails; a run whose record the operation's fence refused fails as well, so none completes with no phase -- and each child's release on its `child_story_ids` record |
 | `DispatchScopeAdjudicate` | workstream | **no** -- `GET /workstreams/{id}/adjudication` reports `running` from the `adjudicate:{project}:{ws}` execution; a run that ended without a ruling (launch refused on configuration, or a judge call that failed) reports its Diagnostic in that read's `refusal` field |
 | `DispatchAcAmendmentDerive` | story | **no** |
 | `DispatchAcAmendmentApply` | story | **no** |
 | `DispatchRecoveryAnswer` | workstream | yes -- `runtime_status` probe |
 | `DispatchDocs` | project | **no** |
-| `DispatchDiscovery` (fresh or resume) | project | yes -- `/plan/status` reports the active `discovery:{project}` singleton in `in_progress` |
-| `DispatchDetect` | project | **no** |
-| `DispatchPMDescribe` | project | partial |
-| `DispatchPMDescribeProject` | project | **no** |
-| `DispatchDirectivesEdit` | project | in-flight reported by the `directives_edit_started`/`directives_edit_completed` pair (`POST /directives/{level}/ai-edit`); the singleton is per level -- `directivesedit:{project}:{level}`, `directivesedit:{project}:workstream:{ws}` -- and the proposal persists nothing until the operator confirms the save |
+| `DispatchDiscovery` (fresh or resume) | project | yes -- `/plan/status` reports the active `discovery:{project}` singleton in `in_progress`. The scan runs on one runner chosen for the requester before dispatch (`chooseStoryRunner`), as for detect and describe, carried in `DiscoveryInput.RunnerID`. Both agent legs run on that runner: each scan launch, plain or resumed, is a story-less agent stage call (`pm_discovery`), and each tech-tree launch -- resumed on the scan's session, its cold fallback, every redraft -- is one too (`tech_tree`, runner from `DiscoveryTechTreeInput.RunnerID`). A runner lost mid-scan fails the run naming the runner, with no resume session; one lost during the tree keeps the saved suggestions and completes with a `tech_tree_notice` naming the runner |
+| `DispatchDetect` | project | **no** -- progress rides `detect_started` / `detect_file_read` / `detect_completed` keyed by detect ID. A registered repository's detection (`repo edit --suggest`, `project interview --suggest`) runs on one runner chosen for the requester before any start is recorded (`chooseStoryRunner`), as a story-less agent stage call (`ForwardAgentStage`) on the requester's clone at the default branch, attempted once, and is finalized as failed naming the runner when that attempt ends without a completion; the add-project wizard's detection runs on the server |
+| `DispatchPMDescribe` | project | partial -- launches on one runner chosen for the requester before dispatch (`chooseStoryRunner`), as a story-less agent stage call, attempted once; a multi-repository project's step reads the view there of every registered repository whose status is not `ignore` |
+| `DispatchPMDescribeProject` | project | **no** -- a registered repository's describe (`repo_name`) launches each step on one runner chosen for the requester before dispatch; the add-project wizard (`root_path`) launches on the server |
+| `DispatchDirectivesEdit` | project | in-flight reported by the `directives_edit_started`/`directives_edit_completed` pair (`POST /directives/{level}/ai-edit`); the singleton is per level -- `directivesedit:{project}:{level}`, `directivesedit:{project}:workstream:{ws}` -- and the proposal persists nothing until the operator confirms the save. A global or project edit launches on one runner chosen for the requester before dispatch (`chooseStoryRunner`), as a story-less agent stage call (`pm_edit`), attempted once, and its terminal failure names the runner. A workstream edit launches the same call on the story's assigned runner as the story's owner, refused at dispatch as the owner's other work there is (`refuseWhileRunnerOffline`, then `admitPlacementDestination`); the call holds only while the story stays on that runner, checked when it starts and again when its final answer is in (`runnerAgentStage.Recheck`), so a story moved mid-draft fails the edit naming the runner. The server launches no agent for a directives edit |
 | `DispatchHumanCommit` | workstream | partial -- the commit action reads "already running" from a `humancommit:` probe; the workstream reads reserved |
 | `DispatchStoryNotes` | story | **no** -- the story's stage does not move; each delivery writes a `story_note` timeline row when it starts and when it lands, and unconfirmed notes an `operation_result` failure |
 | `DispatchConnectorEvents` | story | **no** -- the story's stage does not move; one `connectorevent:{project}:{number}:{kind}:{occurrence}` run per committed milestone delivers it once to each attached connector that subscribed to its type (`publishConnectorEvents`, after the milestone's notes), and every delivery that did not succeed is recorded as an `operation_result` failure on the story (`RecordConnectorEventFailures`) |
-| `DispatchStoredReferenceCheck` | workstream | **no**, deliberately -- the check is advisory and the run it belongs to already reads `running`, so it sets no `runtime_status` and withholds no verb. One `refcheck:{project}:{run_id}` run per run, started beside `RunnerBeginRun` without holding it up, and reading nothing for a run whose check is already recorded (below); its finished result is the lane's `stored_references_reported` notice, and a check that fails, is cancelled or cannot be started records every reference it would have checked as could not be checked, with the reason |
+| `DispatchStoredReferenceCheck` | workstream | **no**, deliberately -- the check is advisory and the run it belongs to already reads `running`, so it sets no `runtime_status` and withholds no verb. One `refcheck:{project}:{run_id}` run per run, started beside `RunnerBeginRun` without holding it up, and reading nothing for a run whose check is already recorded (below); its finished result is the workstream's `stored_references_reported` notice, and a check that fails, is cancelled or cannot be started records every reference it would have checked as could not be checked, with the reason |
 | `DispatchTrackerLink` | story | yes -- a run with no ref first finds the tracker story tagged for the story, else creates it (`FindOrCreateTrackerStory`, the owner's account, no fallback); the story's `link_tracker_story` row and its `connector_links.trackers` link and create state are withheld while `tracker-link:{project}:{number}` is open (`runningTrackerLinkRefusal`, runningSplitRefusal's bounded probe, run last and only when link would otherwise be offered); the outcome is a `tracker_link` operation_result on the story, a failure standing as a current error, and either one emits `story_changed` |
-| `DispatchCriterionReturn` | story | yes -- a draft's `descope-ac` marks the story with the preparation (`criterion_return: {preparing: ...}`, its execution ID) before it starts `criterionreturn:{project}:{number}`, which queues in the `pm` section kind `criterion_return`; the story read serves the mark as `criterion_return_preparing`, `update_criteria` is withheld, every criteria change refused and every forward move (approval included, through `storyContentQuestionsRefusal`) refused while it stands, and a repeated descope of the same criterion answers with the open workflow instead of starting a second agent. A start that fails leaves the mark; once no run is open past the start window (`arcDecisionStartWindow`) the detail read serves `runtime: interrupted`, the `update_criteria` row is offered with a note, and descoping the same criterion or another starts afresh with a new execution (`startCriterionReturn`), reading REQS as it stands so prose an interrupted attempt already returned is not returned twice (`criterionReturnInterrupted`). The run's memo names its execution (`temporal.CriterionReturnExecutionMemo`): a start that collides with an open run answers as started only when that run is the same preparation, is refused with the mark's start window released only when the run is confirmed to be another preparation's (`criterionReturnCollided`), and a run that cannot be read answers 503 with the mark unchanged. The planner's agent call reports its own `stage_changed` (`pm_edit`). The outcome is a `criterion_return` operation_result on the story naming its execution, recorded once, in the same write as a failed preparation's mark removal -- a failure standing as a current error -- and with `story_changed`; the finishing write (`Server.PrepareCriterionReturn`) writes any returned prose directly to REQS through `reqs.ReconcileSplitScope`, descopes the criterion, records `ReturnRecorded` or `ReturnNoText` and removes the mark, and a leg whose result was lost after that write is recorded as its success. `hashd story descope-ac` waits for the outcome, reading the story on each matching `operation_result` frame and on its poll interval, and reports a failure from the story's event history, the `criterion_return` operation_result naming the execution its dispatch returned (`flow_execution_id`); the leg rechecks `canChange` as the requester before the planner runs. |
+| `DispatchCriterionReturn` | story | yes -- a draft's `descope-ac` marks the story with the preparation (`criterion_return: {preparing: ...}`, its execution ID) before it starts `criterionreturn:{project}:{number}`, which queues in the `pm` section kind `criterion_return`; the story read serves the mark as `criterion_return_preparing`, `update_criteria` is withheld, every criteria change refused and every forward move (approval included, through `storyContentQuestionsRefusal`) refused while it stands, and a repeated descope of the same criterion answers with the open workflow instead of starting a second agent. A start that fails leaves the mark; once no run is open past the start window (`arcDecisionStartWindow`) the detail read serves `runtime: interrupted`, the `update_criteria` row is offered with a note, and descoping the same criterion or another starts afresh with a new execution (`startCriterionReturn`), reading REQS as it stands so prose an interrupted attempt already returned is not returned twice (`criterionReturnInterrupted`). The run's memo names its execution (`temporal.CriterionReturnExecutionMemo`): a start that collides with an open run answers as started only when that run is the same preparation, is refused with the mark's start window released only when the run is confirmed to be another preparation's (`criterionReturnCollided`), and a run that cannot be read answers 503 with the mark unchanged. Its `pm_criterion_return` stage runs the planner on the story's assigned runner, admitted at dispatch (`planningPlacement`, before the mark is written) and checked again when its section begins (`PlanningRunnerOffline`, a failed outcome naming the runner); the planner's agent call reports its own `stage_changed` (`pm_edit`). The outcome is a `criterion_return` operation_result on the story naming its execution, recorded once, in the same write as a failed preparation's mark removal -- a failure standing as a current error -- and with `story_changed`; the finishing write (`Server.ApplyCriterionReturn`, or `Server.BeginCriterionReturn` for a landed release) writes any returned prose directly to REQS through `reqs.ReconcileSplitScope`, descopes the criterion, records `ReturnRecorded` or `ReturnNoText` and removes the mark, and a leg whose result was lost after that write is recorded as its success. `hashd story descope-ac` waits for the outcome, reading the story on each matching `operation_result` frame and on its poll interval, and reports a failure from the story's event history, the `criterion_return` operation_result naming the execution its dispatch returned (`flow_execution_id`); the leg rechecks `canChange` as the requester before the planner runs. |
 | `DispatchConnectorWatchScan` | tracker watch | yes -- `scan_running` on `GET /connectors/{name}/watch`, read from the open `connectorwatchscan:{project}:{connector}:{owner id, 0 for unowned}` workflow under the bounded Temporal probe; a probe that cannot answer fails that read with its Diagnostic rather than reporting no scan. Started by each housekeeping sweep for every watch that is on (`EnsureConnectorWatchScans`); a scan already running holds the ID, so the sweep's start is refused and not counted as an error. What the scan created is the watch's `last_scan`. A failed or refused scan reports a durable `operation_result` that alerts the watch's owner; the next scan that ends without failure clears it |
 | `DispatchForgeSignIn` | credential key | yes -- the attempt's phase served by `GET /forge-sign-ins/{host}` (`tenant_lookup`, `trying_held_account`, `awaiting_browser`, `awaiting_device_code`); every failure is recorded on the key with its Diagnostic. Its ID, `forgesignin:{owner id, 0 for unowned}:{credential key}`, starts with `TERMINATE_EXISTING`, since a new login replaces the key's attempt |
 | `DispatchForgeSignInRedeem` | credential key | yes -- the attempt reads `redeeming` from the staged completion until it is `bound` or `failed`. Its ID, `forgesigninredeem:{owner id, 0 for unowned}:{credential key}:{attempt id}`, is the attempt's own, so a completion staged while the start run that published `awaiting_browser` is still closing does not collide with it; a second redemption of the attempt is refused, running or closed |
 | `DispatchAutomation` | workstream | yes -- `runtime_status` probe of `automation:{project}:{workstream}:{action}` (`automationAliveForWorkstream`) reads `running` while the run is open, at every stage including `merged` and `closed` (`fsm.LiveAutomationRuntimeStatus`, applied to the reported status only), and each phase (resolving the owner's credential, reading the PR, reading its checks, re-running each check) rides `stage_changed` with state `progress` (`eventbus.StageProgress`), which no interrupted runner's identity anchors on; the standing errors the automation acts on stay, because an automation never retires them. `requeue_build` runs as a read-only plan (retried) and a single-shot re-run budgeted for exactly the checks the plan found, which reads the PR and its checks again and re-runs a planned check only while it still stands failed under the planned run identity and every `when_ready` gate still holds; at the condition's head only, with the credential of the user the run was dispatched to act as and only while that user owns the workstream (`automation.owner_changed` otherwise). Every outcome, an action activity that ended in an error included (`automation.no_outcome`), is an `automation_run` record linked to the workstream, written by a retried activity once per workflow run (the row's `run_id`); before the re-run the same activity stores the run's claim, an `automation.no_outcome` record marked `stage = 'claim'` that consumes the unit; it is written without its project and item columns, so it is never published and no timeline, log or feed serves a run still acting as failed, and only the unit's history and the waits it retires match it on its data. The run's record replaces it in place, taking those columns and the next event id so readers that follow events by id still see it (`CompleteAutomationRunClaim`), so a record that cannot be stored leaves the unit consumed; each housekeeping sweep of the project serves a claim whose own run is no longer open as the run's record through the same in-place replacement (`reconcileAutomationClaims`, from the stored claims, whatever the automation's config, the item's head, conditions or stage now are), so the unresolved outcome reaches the workstream's timeline, the automation's log and the bus |
+| `DispatchAgentTool` | runner agent tool | yes -- `POST /runners/{id}/tools/{agent}/update` starts `agenttool:{runner}:{agent}` for the runner's manager (`AuthorizeRunnerManage`) on a connected runner, for an outdated tool whose installer is proven. While it is open, the person's runner read (`GET /runners/{id}`, `GET /runners`) serves the tool's `operation` with its phase (`waiting for N running stages`, then `updating <agent> through <installer>`) and offers no `action`; the route refuses a second. Each step is a `runnerconnect.ForwardedRead` agent-tool kind naming only the agent, the action, the step and the operation: the runner proves the owning installer from its own declaration, holds every new stage back (`Dispatcher.holdTools`, released at the run's end, on `release`, and with its connection), waits for its running stages without a timer of its own, and runs that installer's update, or hashd's own install into its tools dir, as its user. Only the installer's run is bounded, by `timeouts.agent_tool_install`. Progress and the outcome are `runner_changed` rows keyed by the `runner_id` and `agent` columns; the read serves the newest as the phase or `last_outcome`, a failure with its Diagnostic. The runner then observes its setup again and reports fresh facts |
 
-**The stored-reference check.** Once per run, each stored reference the lane
+**The stored-reference check.** Once per run, each stored reference the story
 reads -- the newest capture of each live link of the story, chosen as a stage
 prompt chooses it -- is checked against its item's current change value
-(`api.Server.CheckStoredReferences`, through `callerReadHost` with the lane
+(`api.Server.CheckStoredReferences`, through `callerReadHost` with the story
 owner's account, or the project's for a project connector) and recorded as one
 `stored_references_checked` event (WF.md, **Stored-reference notice**).
 `ActivityHost.RunnerBeginRun` starts the wired `StartStoredReferenceCheck` hook
@@ -7725,7 +8990,7 @@ with `WorkflowExecutionErrorWhenAlreadyStarted` and
 (continue-as-new, retry, resume) while the engine still holds the check is
 refused as a duplicate and that is ignored. Any other start failure is logged
 and recorded, best effort, as every reference the check was to read could not
-be checked, or, when those cannot be chosen either, as the lane could not be
+be checked, or, when those cannot be chosen either, as the workstream could not be
 checked (a record-level `not_checked` reason, with no reference guessed at). The run's
 outcome, stage, `runtime_status` and `available_actions` do not depend on the
 check. The workflow first reads its plan (`PlanStoredReferenceCheck`, bounded
@@ -7734,7 +8999,7 @@ connector declarations): when the run's `stored_references_checked` record
 already exists, looked up by the indexed run id, it reads and writes nothing,
 so a run resumed after the engine dropped its closed check is not checked
 again. Otherwise the plan carries the references the check is to read --
-none, with no declaration read, when the lane has no versioned capture -- and
+none, with no declaration read, when the workstream has no versioned capture -- and
 the check reads exactly that selection, one single-shot activity per connector,
 each bounded as one connector host read is (`storyNoteDeliveryOptions`), side
 by side -- each read is its own host subprocess, with its own account and no
@@ -7745,11 +9010,29 @@ when another fails or the check is cancelled. The record activity, bounded by
 `storyNoteRecordTimeout`, runs on a disconnected context and reads no
 connector declaration, so a failed or cancelled check is still recorded, each
 reference of a connector that did not finish could not be checked with the
-reason, beside the finished connectors' results, and a failed plan as the lane
+reason, beside the finished connectors' results, and a failed plan as the workstream
 could not be checked. A connector the read finds removed,
 without `READ_VERSIONS` or with a refused declaration -- in the catalog,
 in the host's `account_destinations` answer (`excluded`) or in the host's
 `read_versions` refusal (`connector_host.versions_excluded`) -- has no result.
+
+**The live tracker-state read.** `GET /stories/{id}/tracker-states` reads,
+synchronously and only while the story is Already Done, the state each linked
+tracker item reports now: the story's `story_attachments` rows of its connected
+trackers, the items the story read lists as tracker links
+(`api.Server.storyTrackerItemStates`). It goes through the stored-reference
+check's path -- one `read_versions` call per tracker (`readStoredVersions`,
+`callerReadHost`), with the story owner's account (the solo stand-in,
+`connectorWorkOwner`) or the project's for a project connector, under the
+connector host's own deadline -- and answers each item's state in the
+tracker's word, or not checked with the reason in full: an unassigned story's
+personal connector, a refusal, a timeout, a missing answer, an exclusion
+(which here drops nothing), or an answer that names no state. Any other status
+reads nothing and returns no items. It is deliberately not a dispatched
+operation: it stores nothing, records no event, sets no `runtime_status` and
+starts no workflow, and a viewer that goes away discards its answer. The story
+read, `available_actions` and every story move neither wait on it nor read
+it.
 
 **New-form derivation of story workflow IDs.** The seven story-keyed families
 -- `plan:`, `edit:`, `plansplit:`, `arcproposal:`, `arcdecision:`, `storynote:`
@@ -8019,9 +9302,10 @@ the rows and their refusal but none is available.
 | Offer | Availability row | Endpoint |
 |---|---|---|
 | Retry story planning | existing `retry` | `POST /plan/retry` |
-| Edit a story | existing `start_edit` (admitted from `draft`, `draft_failed`, `approved` and `pending`) | `POST /stories/{id}/edit` |
-| Close a story | existing `abandon` | `POST /stories/{id}/close` |
-| Edit criteria, title, problem or non-goals | existing `update_criteria` (withheld while the story's content is locked; an implementing story's refusal, `story.content_locked`, names `hashd replan <story> --from-commit <commit in progress>`, or the full replan when its lane has none undone) | `POST /stories/{id}/update-criteria` or `/update-fields` |
+| Edit a story | existing `start_edit` (admitted from `draft`, `draft_failed`, `already_done`, `approved` and `pending`; `story_has_no_workstreams` guards only `approved` and `pending`, so an `already_done` story is sent back to planning with or without a workstream) | `POST /stories/{id}/edit` |
+| Close an already-done story | an `already_done` story's rows lead in this order (`storyOperatorActions`): `close_by_person` (close with the verified reference; the CLI step fills `--ref` from `already_done.reference.value`), `abandon`, then `start_edit` | `POST /stories/{id}/close`: the commit the story's `already_done` record verified on its target branch is admitted on that record without another Git read (`verifyCloseCommit`), and any other reference is verified as every close's reference is; `POST /stories/{id}/edit` |
+| Close a story | existing `abandon`; a story whose PR is open also needs `confirm_pr_close`, named by the detail read's `pr_close_confirmation` | `POST /stories/{id}/close` |
+| Edit criteria, title, problem or non-goals | existing `update_criteria` (withheld while the story's content is locked; an implementing story's refusal, `story.content_locked`, names `hashd replan <story> --from-commit <commit in progress>`, or the full replan when its workstream has none undone) | `POST /stories/{id}/update-criteria` or `/update-fields` |
 | Take a suggested split | `split` (present for a stored split recommendation, including an Arc recommendation on an Arc child) | `POST /stories/{id}/split` |
 | Answer a story bundle | `answer` on the story (admitted from `draft`, `pending`, and `approved` for a breakdown decision; `storyBundleAnswerStateRefusal`) | `POST /stories/{id}/answer` |
 | Answer a workstream bundle | `answer` on the workstream | `POST /workstreams/{id}/answer` |
@@ -8118,7 +9402,6 @@ anywhere in the tree -- these transitions cannot currently fire:
 | Trigger | Transition |
 |---|---|
 | `conflicts_resolved_and_merged` | `merge_conflicts` -> `merged` |
-| `final_review_approve` | `final_review_with_concerns` -> `ready_to_merge` |
 | `github_merged` | `pr_open`/`pr_approved` -> `merged` |
 | `resolve_test_failed` | `resolving` -> `merge_test_failed` |
 | `impl_complete` | `implementing` -> `active` (listed in `fsm/pipeline_forward.go` as forward progress, but never triggered) |
@@ -8380,8 +9663,26 @@ outlasted the retry budget, a failed index read, workflow-owned artifacts
 staged -- leaves the implementer's work sitting in the worktree. The stage
 records `work_uncommitted` and the run fails on `commit` -- unless the refusal selects the automatic repair described under Recognized lint refusals.
 
-- **One evidence record.** The whole redacted capture (both streams) is
+- **One evidence record.** The whole capture (both streams, kept as captured
+  without URL-userinfo or Authorization-header pattern scrubbing) is
   written once, to the `commit_output` transcript row for that run.
+  URL admission and transcript protection are separate, and the capture
+  depends on the second, not the first. Admission
+  (`gitnet.RefuseCredentialedURLs`) checks only the inputs hashd itself is
+  handed -- config values, clone and remote URLs -- and never inspects
+  command output. A credential hashd injects stays out of the capture
+  structurally (git's Authorization header rides the child's environment or
+  a loopback forwarder, never a URL or the command line), and project-env
+  secret values are scrubbed from command output by exact value
+  (`commandexec.Run`, or for a retained console log the log's finish, which
+  scrubs the command's raw private output file into the published log once
+  the command has ended). Merged-stream paths -- a retained console log
+  (`OutputFile`) and `ScrubbedOutput` -- scrub the combined stream, so a
+  value split between stdout and stderr is caught; a non-retained in-memory
+  capture scrubs stdout and stderr independently, so such a split value is
+  not. An agent's output is never scrubbed. A credential a
+  hook or the command prints itself -- an `Authorization` header it echoes --
+  is outside those protections and is captured as printed.
   The activity result and run failure payload carry
   `output_transcript_id`; the stage note and the events carry git's report
   bounded at its own capture point (the last 32KB) and link to that record
@@ -8545,8 +9846,7 @@ A story and its workstream are one identity, so the commands `hashd show` and
 (`workstreamCommandTarget`, `server/internal/cli/show.go`), never its stored
 id, which can read as another story's reference. Every offered verb resolves
 that story to its linked workstream. `POST /stories/{id}/approve` on an
-`implementing` story with a linked workstream, with no `force`, `continuation`
-or Arc proposal binding, is that workstream's gate approval
+`implementing` story with a linked workstream, with no `force` or `continuation`, is that workstream's gate approval
 (`approveWorkstreamGate`, outcome `gate_approved`), and the story read's
 `approve` row is that workstream's own approve row
 (`storyGateApproveAvailability`). `POST /stories/{id}/close` takes the
@@ -8554,9 +9854,36 @@ workstream close options (`no_changes`, `reason`, `keep_branch`) and applies
 them to the linked workstream it tears down with the story; the story's
 abandon lands in the workstream close's transaction, before the worktree is
 removed, so a refused abandon closes nothing and the request can be replayed.
+The removal is always forced: a dirty checkout is no refusal. The runner's
+teardown (`runflow.RunTeardownWorktree`) reads the changed and untracked paths
+under its hold before a forced removal and returns them as
+`RunnerTeardownWorktreeResult.Discarded` only once the checkout is removed;
+the close records them on the story (`recordCloseDiscarded`, source
+`close.discarded`, every path) and answers them in `warnings`, which
+`hashd close` prints. The story's `force` and the workstream close's `force`
+now only confirm discarding a rebase its undo could not settle.
 With no open workstream to close, `no_changes` and `keep_branch` are refused
 and nothing changes; a `reason` needs none, since it is also the story's own
 closure (an abandonment's, or a ref close's).
+A story whose linked workstream carries a PR hashd has not recorded as
+merged (its status) or closed (a PR watch close record) needs the body's
+`confirm_pr_close`: one rule, `storyPRCloseConfirmation`
+(`server/internal/api/story_pr_close.go`), serves the detail read's
+`pr_close_confirmation` and refuses an unconfirmed close (409
+`close.pr_open`, its next step the same close with `--force`) before the
+auto-merge withdrawal and again under the lifecycle lock, before any
+teardown; it never calls the forge. A confirmed close runs workstream
+removal's forge cleanup (`cleanupWorkstreamForge`) once it has committed,
+still under the lock as removal's is, so a reopen of the story cannot land
+before it, within one API failsafe window: the PR is closed with
+a note, unless the forge reports it already merged or closed, and its pushed
+branch is deleted unless the close keeps its branch (`keep_branch`, or a
+ref close) or the PR was left as already ended. A confirmed close skips the
+pre-lock auto-merge withdrawal (`clearAutoMergeBeforeStoryExit`): the
+cleanup withdraws a `forge_autocomplete` PR's auto-merge before closing it,
+so an unreachable forge cannot refuse the close. What the forge did not take is answered in `warnings` (source
+`close.pr_cleanup`), and an unanswered note or close is recorded on the
+workstream; the close stands.
 
 A story's own approval on `POST /stories/{id}/approve` -- a draft's
 (`approveDraftStory`) or a forced acceptance (`forceAcceptStory`) -- over a
@@ -8584,8 +9911,7 @@ states with an approval of their own the rule covers, and only when
 Clients read it for the confirmation and take any press for the alternative
 from `size_offer`.
 Not gated: an implementing story's workstream gate approval, a requirements
-revision, an Arc proposal approval (whose binding combined with
-`confirm_split` is the binding's 400), finishing an approved draft's REQS
+revision, an Arc proposal approval, finishing an approved draft's REQS
 narrowing, an Arc's own approval (an Arc is never implemented itself, its
 children are, each under this rule), and a story with no estimate or verdict
 `fits`.
@@ -8644,13 +9970,18 @@ token is written, closes the connection and is never retried as HTTP/1.1. It is
 `StreamStatus.HTTP2_REQUIRED` with it, never `CONNECTED`, and delivers no frame.
 A plain `http://` address still uses HTTP/1.1.
 
-Every client of hashd-server (the hashd CLI, runners, `hashd watch`, the
-Telegram bot and browsers) uses HTTP/2 over TLS, and the server enforces it.
-`ingressHandler` (`server/cmd/hashd-server/ingress.go`) is the listener's whole
-handler chain, and its outermost link answers an HTTP/1.1-over-TLS request on any
-route (API, `/join`, `/ui`, the browser stream relays) with the
-`server.http2_required` Diagnostic (505, `Connection: close`) before any routing,
-auth or proxying. The refusal is logged only as one access-log record, never as
+Hashd's CLI, runners, `hashd watch` and Telegram bot use HTTP/2 over TLS.
+The listener admits HTTP/1.1 over TLS for POST, GET and DELETE on the exact
+path `/mcp`. After the usual authentication check, the stateless MCP handler
+accepts POST and answers GET and DELETE with 405. URL sign-in also uses HTTP/1.1
+over TLS for OAuth discovery, registration, authorization and token exchange and for the browser
+login, logout and consent forms. The Web service reads the consent API over its
+existing HTTP/2 connection.
+
+For other HTTP/1.x requests, `ingressHandler` in
+`server/cmd/hashd-server/ingress.go` returns the `server.http2_required`
+Diagnostic (505, `Connection: close`) before routing, auth or proxying.
+The refusal is logged only as one access-log record, never as
 a warning line. ALPN still offers `http/1.1`, so such a client completes the
 handshake and reads the Diagnostic. Plaintext HTTP to the TLS port keeps the
 listener's own 400 refusal, and h2c is never served. Connections hashd-server
@@ -8660,6 +9991,57 @@ browser released with this server, or makes the proxy in between forward HTTP/2
 over TLS. Go clients (CLI, runner, readiness probes, self-dial) refuse a peer that does
 not select HTTP/2 with `server.http2_required` and never fall back to HTTP/1.1;
 all of them build their transport with `clientconfig.HTTP2Transport`.
+
+### Connecting Claude Desktop
+
+A signed-in user can request the extension with `POST /mcp/setup`. Like a join
+link, `hashd.mcpb` is itself the one-time key. Its manifest carries the pairing
+ID and six-character code, and defaults the editable address to the chosen HTTPS
+origin. The extension includes the installation’s public CA when available.
+On first start it submits the ID and code to `POST /auth/session` as client
+`mcp`. Pairing works once within ten minutes. Five wrong codes exhaust the grant. An address whose host is neither
+loopback nor one the server lists (the hosts the `/mcp` Host check admits) is
+refused before a code is issued, since `/mcp` and the certificate would refuse
+the extension there.
+
+The exchange turns the pending entry in Paired devices into a credential for
+`POST /mcp` as its owner. It lasts until the device is revoked or
+the owner is removed. `GET /network` offers `mcp_setup`, labelled
+"Connect Claude Desktop", when the caller can issue an extension. Issuance
+requires a signed-in account in both Solo and Team.
+
+Both clients offer it on Network access, right after "Add a device", from that
+`mcp_setup` row. Both prefill an address where `/mcp` answers, by the CLI's
+rule: the address the surface itself reaches the server at, with a loopback host
+written as `localhost` (the name Claude Desktop on the same machine reaches,
+Windows' under WSL included; the certificate names it, and it does not change
+when WSL restarts). The Web uses the page's own origin when the browser came
+through the server's network listener on a host that is not loopback, and
+otherwise the server address the Web reaches. Both show the address, pairing lifetime and the server’s installation steps.
+The Web downloads `hashd.mcpb` from the same answer, with permissions chosen by
+the browser. The TUI saves it to `~/Downloads/hashd.mcpb` (else the home
+directory). Both the TUI and CLI create it owner-only on POSIX, including when
+replacing an earlier download. Under WSL both also show where Windows finds the file.
+`GET /network` marks such a device `mcp_assistant` from the stored bit, and both
+clients show it as "assistant" in Paired devices.
+
+### Approving an assistant by URL
+
+Solo loopback clients can use `/mcp` without signing in, including `hashd mcp status` and `hashd mcp serve`. Where a bearer is required, an assistant discovers the authorization server from the challenge at `/mcp`. Use any HTTPS address hashd lists, or localhost on the same machine. That origin issues the approval and tokens. An assistant signed in at one address must sign in separately at another.
+Registration returns a sealed client ID. Starting an authorization returns a
+sealed request valid for ten minutes. Neither step creates a database row.
+The consent page shows the signed-in account and the exact return address.
+Cancel redirects to the assistant and leaves the request available until it
+expires. Allow records the request once and returns a one-use code to the
+registered callback. Its ten minutes start at approval. The assistant supplies
+its S256 verifier and the MCP resource at the token endpoint. It receives a
+one-hour bearer for this server's MCP endpoint. Paired devices shows the return
+address. A client registered for refresh can renew access for up to 30 days from the
+original exchange. Each renewal replaces both tokens on the same device.
+Repeating the previous refresh recovers the replacement until the assistant uses it. Reusing an older refresh token or revoking the device ends access and renewal.
+
+Registration, authorization and exchange have separate per-peer limits from
+the MCP TypeScript SDK. A proxy shares its socket address's allowance.
 
 ### Rejoining an existing runner
 
@@ -8718,6 +10100,18 @@ source and its complete Diagnostic without a history count or size cap. Doctor
 adds a failing sign-in refresh check for each current source, alongside the
 Temporal check. `engine_degraded_now`, `recentEngineIncidents`, the existing
 engine alert and its capped seven-day history remain exclusively Temporal.
+
+`/status.incidents` reports each engine incident once (`recentEngineIncidents`):
+the server pairs every `engine_degraded` onset with the next `engine_recovered`
+in time order, giving `started_at`, `ended_at`, the onset's `title` and the
+recovery's `summary`. A recovery whose onset is not among the events read
+stands alone with its `onset_at`, and an onset followed by another onset
+never recorded its recovery. `ongoing` is set only on the newest open
+incident, and only while the live tracker has one open. Clients render the
+pairs and apply no pairing rule of their own: `hashd status`, the TUI's
+Diagnostics screen (Settings' Diagnostics row and the palette's `/auth`), and
+the Web's Settings > Diagnostics, whose health block sits above the on-demand
+checks.
 
 `refresh_failed` and `refresh_recovered` are system-scoped lifecycle events in
 the ops-root events store. Both carry `source`, the complete `diagnostic`,

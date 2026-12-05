@@ -127,13 +127,16 @@ never shown, and never replaced by an inherited one, and it blocks every
 operation, since the loaders validate the whole section first; an absent
 optional one blocks only what needs it. The host and the server both refuse a declaration that
 breaks these rules. Nested settings (`lifecycle`, `events`, notes) are not
-declared and stay on `hashd project config set`.
+declared and stay on `hashd project config set`, except `events.subscribe`.
 
 - `configure --set KEY=VALUE --unset KEY` (`PUT /connectors/config`) validates the
   whole request against the declaration, then writes it in one rewrite of the
   project's `config.yaml` under the project lock. `--unset` removes this
   project's value; a value inherited from system configuration still applies.
-  With no flags it lists the settings.
+  With no flags it lists the settings, and `events.subscribe` with the event
+  types it accepts for a connector that declares any. It also accepts
+  `events.subscribe`, the connector's event subscription
+  ([Connector events](#connector-events-opt-in)).
 - `status` (`GET /connectors/status`) reads only local facts: the declarations
   (asked with no project directory, so no connector code runs against the
   project), the configuration files, and whether **you** have an account for
@@ -142,9 +145,8 @@ declared and stay on `hashd project config set`.
   claim.
 - `check` (`GET /connectors/check`) checks the settings, then runs the
   connector's own `DOCTOR_CHECKS` with **your** account, or, for a
-  `"project"` connector (`ACCOUNT_KIND`), the project's account. It never uses
-  the project's `config.yaml`, environment or host credentials, in solo or
-  team mode: without that account the authenticated check is refused. The
+  `"project"` connector (`ACCOUNT_KIND`), the project's account. Without that
+  account the authenticated check is refused, in solo or team mode. The
   credential is bound to its destination:
   the request names the destination it was chosen for, and the connector host
   refuses before any check runs unless the connector, loading its
@@ -157,11 +159,12 @@ declared and stay on `hashd project config set`.
 
 | Connector     | Your account                                                                                                                                                              | Destination                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| GitHub issues | your account for the issues repository's host (`hashd connector login github`): an Issues token, or your forge login if you choose it; never the code repository's remote | `github.repo`                                |
-| Jira          | your account (`hashd connector login jira`)                                                                                                                               | `jira.url`                                   |
-| Azure Boards  | your account (`hashd connector login azure`)                                                                                                                              | `azure.organization_url`                     |
-| ClickUp       | your account (`hashd connector login clickup`)                                                                                                                            | `clickup.workspace_id`                       |
-| Confluence    | your account (`hashd connector login confluence`): Atlassian email and API token; it declares no checks                                                                   | `confluence.url`                             |
+| GitHub issues | your account for the issues repository's host (`hashd connector login github --destination HOST`): an Issues token, or your forge login if you choose it; never the code repository's remote | `github.repo`                                |
+| Jira          | your account (`hashd connector login jira --destination https://your-company.atlassian.net`)                                                                              | `jira.url`                                   |
+| Azure Boards  | your account (`hashd connector login azure --destination https://dev.azure.com/ORGANIZATION`)                                                                             | `azure.organization_url`                     |
+| ClickUp       | your account (`hashd connector login clickup --destination WORKSPACE_ID`)                                                                                                 | `clickup.workspace_id`                       |
+| Linear        | your account (`hashd connector login linear --destination WORKSPACE`): a personal API key                                                                                 | `linear.workspace`                           |
+| Confluence    | your account (`hashd connector login confluence --destination https://SITE.atlassian.net`): Atlassian email and API token; it declares no checks                          | `confluence.url`                             |
 | Figma         | your account (`hashd connector login figma`): a personal access token                                                                                                     | none: every Figma account is for `figma.com` |
 
 Note the order: `hashd connector status jira` lists your Jira accounts;
@@ -174,14 +177,21 @@ figma` needs no `--destination`.
 **Request reads.** The connectors above with your account
 (GitHub issues, Jira, Azure Boards, ClickUp, Confluence, Figma) are read the same way
 a check is: with **your** credential for the project's destination, pinned to
-it, and never with the project's `config.yaml` credentials, the server's
-environment or its `gh` login. This covers reference search
+it. The account is chosen and the connector
+started by one server function, `connectorCheckHost`
+(`server/internal/api/connector_settings.go`), which every such read -- and
+`hashd connector <name> check`, and a watch's or a story owner's read --
+goes through. This covers reference search
 (`GET /connectors/search`), preview, artifact download, the story-source
 availability a picker and an import read (`GET /connectors/capabilities`),
-autocomplete, and suggestion import. Without a usable credential of your own
+autocomplete, and suggestion import. A capabilities read for one connector
+evaluates only that connector, running only its callbacks with your account;
+no other installed connector package is loaded. Without a usable credential of your own
 the read is refused and
 says how to connect one (`hashd connector login ...`); nobody else's account
-is used instead. Under
+is used instead. A request naming a connector that is not installed is
+refused as unknown, listing the installed connectors, before any connector is
+started. Under
 your credential, the credential fields in `config.yaml` are not read at all, so
 a malformed one there cannot affect it. Solo mode, a team of one, reads the
 same way: each of these reads takes the installation person's own account for
@@ -190,13 +200,26 @@ connector checks in `hashd doctor` read the same way too, in solo and team
 mode: a personal connector with the person's own account, and a project
 connector with the project's account.
 
-Search, preview and autocomplete (`GET /connectors/autocomplete`) use a cache
-private to that one request, under the project's `.private-reads/`: nothing is
-read from or written to a cache other users share, a returned file is read only
-from that request's cache (a regular file, of its stated size and SHA-256), and
-the cache is removed when the request ends.
-Autocomplete is never answered from a shared cache: a connector that takes your own account
-completes from its `SEARCH_REFERENCES` (Step 7). A cached listing (`@jira:issues`, `@github:issues`) and a cache-only read are
+Search, preview and autocomplete (`GET /connectors/autocomplete`) of a
+connector whose cache strategy, as resolved for the project, is not live (Figma
+under its conservative and standard profiles) read from and fill the project's
+shared cache, `.cache/<connector>` (or the workstream's snapshot of it), exactly
+as a read without an account does: an item one person or read fetched is reused
+by the next, and the connector's own freshness rule decides when it is fetched
+again. Its cached listings and cache-only reads are answered from that cache. A
+returned file is read from the project, of its stated size and SHA-256. The
+connector host makes the choice once per read and its answer reports it, so the
+cache the connector writes and the place the server reads returned files from
+always agree. The deployment mode plays no part in it.
+
+A live connector's search, preview and autocomplete (Jira, GitHub, Figma under
+its aggressive profile) use a cache private to that one request, under the
+project's `.private-reads/`: nothing is read from or written to a cache other
+users share, a returned file is read only from that request's cache (a regular
+file, of its stated size and SHA-256), and the cache is removed when the
+request ends. Autocomplete is never answered from a shared cache: a connector
+that takes your own account completes from its `SEARCH_REFERENCES` (Step 7). A
+cached listing (`@jira:issues`, `@github:issues`) and a cache-only read are
 refused, since a shared cache holds what other users fetched. A server that
 stops mid-request can leave that request's directory behind; nothing removes it
 yet. The directory's file modes separate nothing between Hashd users, who share
@@ -208,15 +231,13 @@ typed `@connector:` references and attached items) from a connector that takes
 your own account are read with the account of whoever owns the story at that
 moment -- on a single-user server, the server owner when the story has none --
 so a reassignment carries through to the next attempt, and the connector's
-capabilities are answered through that owner's account too. The read uses a
-cache private to the attempt, as search and preview do; what it returns is
-copied into the story's captured inputs and the cache is removed. Nothing is
-read with the project's config.yaml credentials, the server's environment, a
-host login or another user's account instead. An unassigned story, or an
+capabilities are answered through that owner's account too. The read uses the
+cache search and preview use -- the shared one for a connector whose cache
+strategy is not live, otherwise one private to the attempt; what it returns is
+copied into the story's captured inputs and a private cache is removed. Nothing is
+read with another user's account instead. An unassigned story, or an
 owner with no account stored for the project's configured destination, fails
-the attempt once, without retrying, with the reason and how to fix it. A solo
-operator who planned from project or environment credentials connects an
-account of their own with `hashd connector login <connector>`.
+the attempt once, without retrying, with the reason and how to fix it.
 
 **Implementing agents read the story's stored copies.** The latest captures of
 its live linked items are verified and delivered into the run directory, with
@@ -224,23 +245,18 @@ read grants. No connector is called, and no account or shared cache is consulted
 The implement prompt stays as written: guidance, findings, answers and diffs
 are not expanded, and failed-reference placeholders are never injected.
 
-**Chat references are unavailable** in team mode for these connectors:
-`@jira:KEY`, `@github:owner/repo#N`, `@azure:N`, `@clickup:ID`, `@confluence:ID` and
-`@figma:NAME` in a chat message are
-refused, in every turn and when the conversation is rebuilt, and not read with
-anyone's credential. What such a read returns is a file the agent reads on later
-turns, and nothing yet keeps it with the conversation. Before this change chat
-read them with the project's or the server's credentials; that stopped
-deliberately. A bare `@jira` still lists the connector's tools. Preview an item,
-or paste what the conversation needs. In solo mode chat reads with the
-project's configured credentials, except a connector whose sign-in has no
-fields: it reads only with the solo operator's stored account, and is refused
-without one. Runner-prompt references follow the same rule.
+**Chat reads a reference as any read does, and keeps what it returns.** A
+reference such as `@jira:KEY` in a new chat message is read as every other user
+read is, in both modes: with the sender's own account, or the project's for a
+project connector, each returned file verified. Each file is kept with the
+conversation; the turn's prompt names the kept copy and its launch delivers it
+whole, within the forwarding delivery limit. Later turns, a rebuilt agent and
+`get_conversation_file` reach the same copy. A rebuild asks no connector: an
+earlier reference is answered from what its message kept, and a message
+written before chat kept its reads stays as authored text.
 
 Not yet covered (#1856):
 
-- Chat references to the connectors above: keeping what they return with
-  the conversation, and answering later turns and rebuilds from it.
 - Connector caches written before this change, and by solo mode, are not purged;
   implementation still unfolds references from the shared caches.
 
@@ -290,7 +306,7 @@ checks these at discovery and serves them in `capabilities`, with no project:
   "the operator". `hashd connector status <name>` on a `"project"` connector
   reports this instead of a refusal, with any account of yours still
   stored there from before. The connector's Web page and the TUI Settings
-  "Project accounts" section show the same record and, for someone the server
+  "Project accounts" rows (under Project > Connectors) show the same record and, for someone the server
   offers it to, set, replace and remove it. Signing in to a `"project"` connector
   without `--project-account` is refused with these commands, and no account
   of yours stands in for it.
@@ -392,12 +408,17 @@ checks these at discovery and serves them in `capabilities`, with no project:
 A stored account reaches the connector as the caller credential source:
 `HASHD_CONNECTOR_CREDENTIAL_SOURCE=caller` and `HASHD_CONNECTOR_CREDENTIALS`, a
 JSON object of credential field to value. A connector whose config loader uses
-`hashd_client.connector_env.resolve_connector_env` gets exactly that set and no
-credential from `config.yaml` or the environment; it needs no variable names of
-its own for it. One whose tool reads its own credential (GitHub runs `gh`)
-calls `connector_env.caller_credentials` and hands the tool exactly that set,
-and never lets it fall back to a login on the machine. The server scrubs each
-handed-over value from the host's output.
+`hashd_client.connector_env.resolve_connector_env` takes its credential fields
+only from that set, never from `config.yaml` or the environment, so it needs no
+variable names of its own for them. With no account handed over, every
+credential field is empty. A credential field left in `config.yaml` is ignored
+and does not fail the load. One whose tool reads its own credential (GitHub
+runs `gh`) calls `connector_env.caller_credentials` and hands the tool exactly
+that set, and never lets it fall back to a login on the machine. The server scrubs each
+handed-over value from the host's output. A host handed an account loads only
+the named connector's package (`HASHD_CONNECTOR_LOAD`, its name and
+distribution), so no other connector's code runs beside the account, and a
+request there naming any other connector is answered unknown.
 
 Files are capped at 16 KiB, and must ship in the package
 (`[tool.setuptools.package-data]`). An unusable declaration is logged and left
@@ -426,6 +447,14 @@ azure:
   events:
     subscribe: [requirements_approved, workstream_ready_to_merge]
 ```
+
+`hashd connector azure configure --set events.subscribe=requirements_approved,workstream_ready_to_merge`
+writes that list, refusing any type the connector does not declare in
+`EVENT_TYPES`; `--unset events.subscribe` removes only the subscription.
+`hashd connector azure status` shows the subscription in force, as delivery
+reads it, and `--json` carries it as `event_subscriptions` beside the declared
+`event_types`; a connector that declares no event types shows nothing about
+events.
 
 Nothing is sent until a project subscribes. Subscribing to events does not
 change notes: a milestone subscribed as an event is also still documented as a
@@ -478,16 +507,16 @@ work-start milestone is `requirements_approved`. Existing `workstream_started`
 support and its connector mappings remain available. These defaults use the
 existing lifecycle settings as overrides; no new keys are needed.
 
-| Event | Azure Boards | ClickUp | GitHub Issues | Jira |
-| --- | --- | --- | --- | --- |
-| `requirements_approved` | InProgress; override: `azure.lifecycle.requirements_approved`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.requirements_approved` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.requirements_approved`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.requirements_approved` (`to` / `from`). |
-| `workstream_pr_link` | InProgress; override: `azure.lifecycle.workstream_pr_link`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_pr_link` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_pr_link`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_pr_link` (`to` / `from`). |
-| `workstream_ready_to_merge` | Resolved; override: `azure.lifecycle.workstream_ready_to_merge`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_ready_to_merge` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_ready_to_merge`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_ready_to_merge` (`to` / `from`). |
-| `workstream_merged` | Resolved; override: `azure.lifecycle.workstream_merged`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_merged` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_merged`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_merged` (`to` / `from`). |
-| `workstream_changes_requested` | No default; an unmapped subscribed event is refused; set `azure.lifecycle.workstream_changes_requested` (`{category: InProgress}`, the only category allowed, or `{to: [...]}` optionally restricted by `from: [...]`). The only event whose move may go back; `Completed` and `Removed` items are never touched. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. |
-| `story_implemented` | Completed; override: `azure.lifecycle.story_implemented`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status; override: `clickup.lifecycle.<list id>.story_implemented` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as completed; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_implemented`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_implemented` (`to` / `from`). |
-| `story_abandoned` | Removed; override: `azure.lifecycle.story_abandoned`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status, the same as implementation because ClickUp has no abandoned status type; override: `clickup.lifecycle.<list id>.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as not planned; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_abandoned`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_abandoned` (`to` / `from`). |
-| `story_closed_by_person` | Unchanged: no default move, a successful no-op. Mapped by `azure.lifecycle.story_closed_by_person` (`{category: Completed}`, the only category allowed), it moves to Completed; ambiguous states require `.states`. Or `{to: [...]}` names explicit target states, optionally restricted by `from: [...]`. | Unchanged: no default move, a successful no-op. Mapped by `clickup.lifecycle.<list id>.story_closed_by_person` (`to` / `from`), it moves to that closed/done status. | Left open: no default close. Closed as completed only when `github.lifecycle.close` names it. Labels are optional via `github.lifecycle.labels.story_closed_by_person`; a label alone does not close. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_closed_by_person` (`to` / `from`) with a done-category `to`. |
+| Event | Azure Boards | ClickUp | GitHub Issues | Jira | Linear |
+| --- | --- | --- | --- | --- | --- |
+| `requirements_approved` | InProgress; override: `azure.lifecycle.requirements_approved`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.requirements_approved` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.requirements_approved`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.requirements_approved` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.requirements_approved` (`to` / `from`). |
+| `workstream_pr_link` | InProgress; override: `azure.lifecycle.workstream_pr_link`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_pr_link` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_pr_link`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_pr_link` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.workstream_pr_link` (`to` / `from`). |
+| `workstream_ready_to_merge` | Resolved; override: `azure.lifecycle.workstream_ready_to_merge`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_ready_to_merge` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_ready_to_merge`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_ready_to_merge` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.workstream_ready_to_merge` (`to` / `from`). |
+| `workstream_merged` | Resolved; override: `azure.lifecycle.workstream_merged`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_merged` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_merged`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_merged` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.workstream_merged` (`to` / `from`). |
+| `workstream_changes_requested` | No default; an unmapped subscribed event is refused; set `azure.lifecycle.workstream_changes_requested` (`{category: InProgress}`, the only category allowed, or `{to: [...]}` optionally restricted by `from: [...]`). The only event whose move may go back; `Completed` and `Removed` items are never touched. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. |
+| `story_implemented` | Completed; override: `azure.lifecycle.story_implemented`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status; override: `clickup.lifecycle.<list id>.story_implemented` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as completed; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_implemented`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_implemented` (`to` / `from`). | Sole `completed` state of the issue's team; override: `linear.lifecycle.<team key>.story_implemented` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. |
+| `story_abandoned` | Removed; override: `azure.lifecycle.story_abandoned`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status, the same as implementation because ClickUp has no abandoned status type; override: `clickup.lifecycle.<list id>.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as not planned; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_abandoned`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_abandoned` (`to` / `from`). | Sole `canceled` state of the issue's team; override: `linear.lifecycle.<team key>.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. |
+| `story_closed_by_person` | Unchanged: no default move, a successful no-op. Mapped by `azure.lifecycle.story_closed_by_person` (`{category: Completed}`, the only category allowed), it moves to Completed; ambiguous states require `.states`. Or `{to: [...]}` names explicit target states, optionally restricted by `from: [...]`. | Unchanged: no default move, a successful no-op. Mapped by `clickup.lifecycle.<list id>.story_closed_by_person` (`to` / `from`), it moves to that closed/done status. | Left open: no default close. Closed as completed only when `github.lifecycle.close` names it. Labels are optional via `github.lifecycle.labels.story_closed_by_person`; a label alone does not close. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_closed_by_person` (`to` / `from`) with a done-category `to`. | Unchanged: no default move, a successful no-op. Mapped by `linear.lifecycle.<team key>.story_closed_by_person` (`to` / `from`), it moves to that completed or canceled state. |
 
 An equivalent default the tracker cannot express succeeds without a write;
 an explicitly configured move that cannot be made is refused. In Azure, set
@@ -522,7 +551,9 @@ its move may go back within or across categories, as `from` allows.
 Azure ranks state categories for every other move; configured ClickUp moves and Jira rely on the operator's
 `from` / `to` mapping to define progression. For an unmapped `story_implemented`
 or `story_abandoned`, ClickUp uses the List's sole `closed`/`done` status by
-default. GitHub adds
+default. Linear uses the issue's team's sole `completed` state for
+`story_implemented` and sole `canceled` state for `story_abandoned`, and relies on
+the operator's `from` / `to` mapping, keyed by that team, for every other move. GitHub adds
 milestone labels, never
 removing or ranking them. Only the story's own terminal events finish an item;
 a workstream milestone never does. Before terminal writes, including GitHub
@@ -639,7 +670,7 @@ references, with the item's change value at that time: the per-item value the
 connector writes as `version` on the `ResourceReference` it returns (Jira's
 `updated`, a Confluence page's version number). A connector that can read
 that value again declares `READ_VERSIONS`, and Hashd can then check whether a
-stored copy is still current and still visible to the person whose lane
+stored copy is still current and still visible to the person whose story
 depends on it.
 
 `READ_VERSIONS(project_dir, items)` receives a list of `StoredItem`, one per
@@ -667,6 +698,11 @@ with that identity, and core matches it to the stored item by connector,
 | `not_checked`    | the item could not be checked; `reason` says why                     |
 | `not_comparable` | the recorded `version` is not a value the item can report, so nothing can be compared |
 
+Beside any outcome, a tracker connector sets `state`: the item's current
+state as the tracker names it ("Done", "closed"), whenever it read the item
+and the reply named one, from the same request. It never changes the outcome,
+and the check below compares nothing on it.
+
 It reads live, with the account the host was handed, and neither reads nor
 writes a cache. It is checked with the gates of every read made with an
 account: the destination that account was chosen for is required and must
@@ -690,7 +726,7 @@ parses no date and names no connector:
   never could not be checked;
 - everything else is could not be checked.
 
-The check is advisory. Whatever it finds, the lane keeps reading the stored
+The check is advisory. Whatever it finds, the story keeps reading the stored
 copy. A connector that declares no `READ_VERSIONS`, is not installed, or has a
 refused declaration gets no check, and no notice, also when the read itself
 finds it so: the host refuses such a read with the diagnostic source
@@ -806,6 +842,7 @@ class ToolSpec:
     description: str           # one line, shown to the agent
     parameters: dict[str, str] # param_name -> description; each an optional string
     handler: Callable[[ToolContext, dict[str, str]], str]
+    read_only: bool = False    # the tool only reads; see "Where tools run"
 
 @dataclass(frozen=True)
 class ToolContext:
@@ -813,10 +850,14 @@ class ToolContext:
     account: dict[str, str]    # the work owner's stored account; empty for a sign-in method with no fields
     destination: str           # where that account is for
     cache_dir: Path            # the connector's own cache
+    project_dir: Path          # the project directory the host read this call's configuration from
 ```
 
-A handler uses only its context: it reads no project configuration, environment
-variable or other login. Core and the connector host speak tool contract
+A handler uses only its context. It reads project configuration only through
+its connector's own providers (`ARTIFACT_RESOLVER`, `SEARCH_REFERENCES`) given
+`project_dir`, which under a work-owner call is the server's pinned snapshot
+the host checked the call's destination against. It reads no other project
+file, environment variable or login. Core and the connector host speak tool contract
 version `TOOL_CONTRACT_VERSION` (1); a call at any other version is refused,
 with no compatibility path.
 
@@ -830,7 +871,16 @@ connector-tools-mcp`), which forwards with the run's token:
   connectors declare.
 - `POST /connector-tools/call?project=<p>` with `{connector, tool, arguments}`
   runs one. Only a declared tool, and only its declared parameters, are
-  accepted.
+  accepted. Each call runs with a cache private to that call under the
+  project's `.private-reads/`, with either the work owner's account or the
+  project's: nothing it fetches is read from or left in a cache other users
+  share, and the cache is removed when the call returns.
+
+A tool that does not declare `read_only=True` is not read-only. A read-only
+run (a stage whose invocation shape is `writes: false`) lists and calls only
+read-only tools: the listing leaves every other tool out, and a call to any
+other tool is refused with 403 before the tool runs. Write runs and user
+requests list and call every tool.
 
 The tool server holds no connector package and no connector credential, so a
 runner carries neither.
@@ -890,9 +940,7 @@ Snapshot is copied by `snapshot_connector_caches()` during `provision_workstream
 | Codex       | `.codex/config.toml` in worktree                          |
 | OpenCode    | `OPENCODE_CONFIG_CONTENT` environment overlay (`mcp` key) |
 | Kimi Code   | `--mcp-config-file` flag with JSON file                   |
-| Qwen Code   | `.qwen/settings.json` in worktree                         |
-
-File-based configs are excluded from git via `.git/info/exclude`.
+| Qwen Code   | ACP `session/new` / `session/resume` payload              |
 
 ### Tools run as the work's owner
 
@@ -924,8 +972,7 @@ the linked story's owner for a workstream milestone (ready to merge, merged, PR
 link), whoever clicked; a note with no recorded author on a solo server is the
 installation person's own. Tracker story creation and connector events follow
 the same rule for the same destination, with no fallback account for an event.
-It never uses the server's own `gh` login or environment, or the project's
-connector credentials, for a note. Commits, pushes and PRs are unchanged.
+Commits, pushes and PRs are unchanged.
 
 - **GitHub issues, Jira, Azure Boards, ClickUp, and every other connector that
   takes your own account:** each user can connect their account for one
@@ -937,8 +984,7 @@ organization> [--method NAME] [--field KEY=VALUE]...`, and check or remove it
   fields that are not secret go in `--field` or are asked; the secret is read
   hidden or from stdin. It is stored encrypted and never shown again. A note on an item at that destination
   is posted with that account. The server hands it only to the connector for
-  that one write, and the connector ignores every other credential in the
-  project's config or the server's environment. With no account connected for
+  that one write. With no account connected for
   the destination, the note is withheld unless the project chose a fallback
   account (below).
 - **GitHub issues** signs in for a host (`github.com`, or an Enterprise host)
@@ -955,24 +1001,16 @@ organization> [--method NAME] [--field KEY=VALUE]...`, and check or remove it
   hashd connector login github --destination github.com --method "Use my forge login"
   ```
 
-**Change from earlier versions: GitHub issues.** GitHub issues used to read
-and post with your forge login automatically. It now has an account of its
-own, like the other trackers: until you sign in to it (with an Issues token or,
-by choice, your forge login), GitHub reads are refused and notes are withheld,
-in solo mode as in team -- solo notes, events and tracker creation use the
-author's or work owner's own account for the attachment's destination -- and
-`hashd connector github check` is refused in either mode. Its fallback accounts (below) now use `destinations` (hosts or
-repository URLs, each standing for its host), not `repositories`, so one
-approves every repository on a host.
+**GitHub issues has an account of its own**, like the other trackers: until
+you sign in to it (with an Issues token or, by choice, your forge login),
+GitHub reads are refused, notes are withheld and
+`hashd connector github check` is refused, in solo mode as in team. Its
+fallback accounts (below) use `destinations` (hosts or repository URLs, each
+standing for its host), so one approves every repository on a host.
 
-**Change from earlier versions.** Team projects whose notes were posted with
-the server's `gh` login or a project token now withhold those notes until the
-user connects a GitHub account, and a solo installation's notes, events and
-tracker creations, which used the server's own login, are the author's or work
-owner's own account now too -- in solo, the installation person's. For Jira,
-Azure Boards and ClickUp they are withheld until the user connects an account
-for that destination. A note is also withheld when nobody is identified and
-nobody stands in, as only team mode allows: a request with no signed-in user,
+**Withheld notes.** A note is withheld until its author has an account
+connected for that destination, and when nobody is identified and nobody
+stands in, as only team mode allows: a request with no signed-in user,
 an unassigned workstream, or a note queued before an upgrade. A withheld note is recorded on the story as
 **not sent**, with the reason. The action that caused it still succeeds.
 
@@ -1045,6 +1083,69 @@ The rules:
   Markdown (its `NOTES_MARKDOWN`: GitHub, Azure Boards) the name is escaped as
   Markdown; elsewhere it is printed plain, and characters Jira's wiki markup
   would act on are left out. Ordinary punctuation is kept.
+
+### The built-in MCP servers integration
+
+`mcp` is the one connector hashd itself declares, shown as **MCP servers**: no
+package provides it, it has no project settings, and it takes each person's
+own account -- one per MCP server, stored for the server's literal absolute
+https URL (no user information, no query string, no fragment, no `$NAME` or
+`${NAME}` reference; the host is normalized to lower case). It rides in the same
+personal sign-in flow as every connector:
+
+```
+hashd connector login mcp --destination https://mcp.example.com/mcp
+hashd connector login mcp --destination https://mcp.example.com/mcp \
+    --method "Custom header" --field header_name=X-Api-Key
+hashd connector status
+hashd connector logout mcp --destination https://mcp.example.com/mcp
+```
+
+Two sign-in methods:
+
+- **Bearer token** -- one secret, sent as `Authorization: Bearer <token>`.
+- **Custom header** -- a header name you choose (`--field
+  header_name=...`, not secret) and its value (the secret, read hidden or
+  from stdin).
+
+The header name must be a valid HTTP header name, and must not name -- in any
+letter case -- a header hashd or the MCP protocol sets itself: `Host`,
+`Content-Length`, `Content-Type`, `Transfer-Encoding`, `Connection`,
+`Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`,
+`Mcp-Session-Id` or `Mcp-Protocol-Version`. A refused name is refused at
+sign-in with the reason naming it, and nothing is stored.
+
+Because hashd declares this integration and no package does, no request for
+`mcp` reaches the connector host: its declaration and its destination rule
+are the server's own, and `hashd connector status` reports account status
+only. A package that reports a connector named `mcp` is refused like any
+unusable declaration, and offers no sign-in.
+
+When a stage launches against a repository whose pinned `.mcp.json` declares an
+HTTP server with `"auth": "owner"` (see
+[Owner-authenticated repository MCP servers](AGENT_MANAGEMENT.md#owner-authenticated-repository-mcp-servers-auth-owner)),
+hashd looks up the stage's work owner's personal `mcp` account for that exact
+pinned URL and opens a per-attempt loopback proxy on the launch host so the
+agent never sees the stored credential. If the work owner has no usable account
+for that URL, hashd makes no anonymous attempt: that server is omitted from the
+launch while the stage and its other servers continue, the omission is recorded
+in `mcp_delivery`, and hashd raises the omission as a notice to the work owner
+with the `hashd connector login mcp --destination <url>` command to sign in.
+Replacing or removing an `mcp` account takes effect at the next stage launch;
+an attempt already in flight keeps the credential opened when it started until
+that attempt ends.
+
+The connector overview (`GET /connectors/overview`, the connectors page) lists
+each auth: owner server the project's repositories declare, with your own
+account status for its URL, so you can see what to sign in to without digging
+the URL out of the repository yourself. It reads each repository's `.mcp.json`
+at the base-branch commit the server's clone already holds, without fetching;
+refused definitions and unreadable repositories are reported as Diagnostics
+beside the list. Nothing is read when `mcp.project_servers` is off. On the Web
+connector page you choose a listed server and sign in, replace or remove its
+account without typing the URL; the TUI's project Settings lists the repository
+auth: owner MCP servers and signs in to a selected server's URL; the CLI's
+`--destination` form is unchanged.
 
 ### GitHub
 
@@ -1120,8 +1221,27 @@ conversion limitations. See the [provider guide](packages/hashd-connector-conflu
 for token routes, tenant-verification limits and configuration. No connector CLI.
 Each person reads Confluence with their own account for the site
 (`hashd connector login confluence --destination https://SITE.atlassian.net`,
-or its Web page): their Atlassian email and an API token. Solo chat references
-do not use it yet.
+or its Web page): their Atlassian email and an API token. Chat references
+use it in both modes.
+The read-only `confluence_get_page` tool reads one page by id, `@confluence:` form or
+page address on the configured site, live, through the same path as a reference
+read and writing the same cache files, and answers failures as an `Error:` result.
+
+### Notion
+
+Read-only Notion pages via `@notion:<page address or id>`: a 32-hex page id,
+dashed or not, or a page address on `notion.so`, `app.notion.com` or
+`<workspace>.notion.site`.
+Each person signs in with their own token (`hashd connector login notion`):
+an internal connection's token or a personal access token. Every account is
+for `notion.so`, with no site setting. A page is read as Notion's Markdown
+under a short header; content Notion left out or could not render is listed in
+that header, not fetched. Sub-pages and linked pages are not read, and files
+are not downloaded. A page Notion does not find may not exist or may not be
+shared with the sign-in. See the [provider guide](packages/hashd-connector-notion/src/hashd_connector_notion/README.md).
+The read-only `notion_get_page` tool reads one page by address, id or
+`@notion:` form, live, through the same path as a reference read and writing
+the same cache files, and answers failures as an `Error:` result.
 
 ### Azure Boards
 
@@ -1136,7 +1256,11 @@ projects. The configured project limits search, not direct-ID access; Azure
 credential permissions and existing Hashd caller/project authorization still apply.
 Full returned JSON reaches preview and
 the same owned planning capture as typed references. Related targets and history
-are not implicitly fetched, and there are no ownership claims. The only remote
+are not implicitly fetched, and there are no ownership claims. The `azure_get_item`
+tool (Item tools, under Shared tracker helpers) also reads every comment page, lists
+every relation by the type Azure reports, and takes
+`<organization_url>/<project>/_workitems/edit/<id>` addresses in the configured
+organization. The only remote
 writes include outbound notes on attached items and state moves on events
 subscribed through `azure.events.subscribe`, forward-only across state categories
 except for `workstream_changes_requested`. By default,
@@ -1174,8 +1298,8 @@ stories" in [WF.md](../WF.md).
 Set `azure.organization_url` and `azure.project` with
 `hashd connector azure configure --set KEY=VALUE`. Each person signs in for the
 organization with `hashd connector login azure --destination https://dev.azure.com/ORGANIZATION`,
-with **Use my Entra sign-in** (renewed on use), a personal access token or an externally supplied Entra access token; solo chat
-references do not use it yet. See the [provider guide](packages/hashd-connector-azure-devops/src/hashd_connector_azure_devops/README.md).
+with **Use my Entra sign-in** (renewed on use), a personal access token or an externally supplied Entra access token; chat
+references use it in both modes. See the [provider guide](packages/hashd-connector-azure-devops/src/hashd_connector_azure_devops/README.md).
 
 Azure Boards permission selection follows the operation, including POST reads:
 
@@ -1232,7 +1356,11 @@ URLs are not accepted. Every read verifies the returned Workspace against
 `clickup.workspace_id`; explicit task IDs can name any task that token can read in
 that Workspace, including other Lists. Full returned task JSON reaches preview and
 the same owned planning capture as typed references. Comments, attachment files
-and Docs are not fetched; there are no ownership claims. Its remote writes are
+and Docs are not fetched; there are no ownership claims. The `clickup_get_item`
+tool (Item tools, under Shared tracker helpers) also reads every comment page and
+takes `https://app.clickup.com/t/[<workspace id>/]<task id>` addresses in the
+configured Workspace, and `https://app.clickup.com/t/<workspace id>/<custom task id>`
+through ClickUp's custom task ID lookup. Its remote writes are
 tracker task creation, hashd's outbound story notes (a comment or a pull-request link) and, opt-in, a
 status move for a subscribed event. An unmapped `story_implemented` or
 `story_abandoned` moves any open/custom task to its List's sole closed/done
@@ -1255,8 +1383,53 @@ the link in hashd only; see "Tracker stories" in [WF.md](../WF.md).
 Set `clickup.workspace_id` and `clickup.list_id` with
 `hashd connector clickup configure --set KEY=VALUE`. Each person signs in for the
 Workspace with `hashd connector login clickup --destination WORKSPACE_ID`, with a
-personal token or an externally supplied OAuth access token; solo chat
-references do not use it yet. See the [provider guide](packages/hashd-connector-clickup/src/hashd_connector_clickup/README.md).
+personal token or an externally supplied OAuth access token; chat
+references use it in both modes. See the [provider guide](packages/hashd-connector-clickup/src/hashd_connector_clickup/README.md).
+
+### Linear
+
+Linear issues use their identifier, `@linear:ENG-123`, for an issue in any team
+of the configured workspace. Each person signs in with a personal API key (it
+begins with `lin_api_`) for the workspace:
+`hashd connector login linear --destination WORKSPACE`, where `WORKSPACE` is the
+workspace URL key, the `<key>` in linear.app/`<key>`, or that URL. There is no
+OAuth sign-in. Set `linear.workspace` (required), `linear.team_key` (for the
+picker and story creation) and `linear.link_back` with
+`hashd connector linear configure --set KEY=VALUE`. A key belongs to one
+workspace that cannot be read from it at sign-in, so every read also asks for
+the key's own organization and refuses the answer unless its URL key is
+`linear.workspace`. The returned issue JSON (identifier, title, description,
+state, team, assignee, labels, URL and `updatedAt`) reaches preview and the
+owned planning capture; comments, attachment files and linked documents are not
+fetched.
+The `linear_get_item` tool (Item tools, under Shared tracker helpers) also reads every page of the issue's sub-issues, relations, comments and attachments, listing each attachment as a `link` with its title and address; what an attachment points at is not fetched. An issue that belongs to a Project opens with the Project's name and short summary, ending `(more: linear_get_project <Project id>)`; the Project's overview is never in the issue's answer.
+The read-only `linear_get_project` tool takes a Project's Linear id, or its address in `linear.workspace` (another workspace's is refused), and reads the Project's name, address, short summary and full overview, whole, pinned to `linear.workspace`; a failed read returns `Error: ...` with the help lines `linear_get_item` gives.
+`hashd doctor` reports the configuration, that the key signs a person
+in, that its organization is the workspace and, with `linear.team_key` set,
+that the team exists. Its remote writes are tracker issue creation, hashd's
+outbound story notes on an already-attached issue (a note is a Markdown comment and
+a pull-request link is a native Linear attachment), and workflow-state moves on
+subscribed lifecycle events, each sent only after the issue is
+looked up by its stored identifier and passes the workspace and moved-issue checks.
+State moves follow ClickUp's rules, with the team's sole `completed` state as the
+`story_implemented` default, its sole `canceled` state as the `story_abandoned`
+default, and overrides under `linear.lifecycle.<team key>.<event>`, keyed by the
+issue's own team.
+`hashd story link STORY-xxx ENG-123` links a story to an existing Linear
+issue, `hashd story link STORY-xxx` finds the issue stamped for it (a description
+line equal to the story's stamp, in any team of the workspace, archived included)
+or creates one in `linear.team_key`, and `hashd story unlink STORY-xxx` removes
+the link in hashd only; see "Tracker stories" in [WF.md](../WF.md). See the [provider guide](packages/hashd-connector-linear/src/hashd_connector_linear/README.md).
+
+The shared reference picker browses `linear.team_key`'s issues and is
+unavailable until it is set; typed `@linear:KEY-123` references still work
+without it. Picker text matches issue titles, and the filters are an exact
+workflow state name, an assignee (`me` or the person's Linear email) and
+updated-since; with no state filter it lists the team's open issues. A picked
+issue imports as a story through the shared story-source path, and a watch opens
+on the reading account's own open issues in the team (`assignee: me`). Results
+page with Linear's own cursor, bound to the search that produced it, and pass the
+same workspace check as a typed reference.
 
 ### Stored-item change values
 
@@ -1265,20 +1438,21 @@ What each shipped connector's `READ_VERSIONS` reads to check a stored copy
 account, by the item's stored id in its stored destination; anything not
 listed as no access is could not be checked.
 
-| Connector | Value recorded and compared | No access |
-| --------- | --------------------------- | --------- |
-| Jira      | the issue's `updated`, exactly as Jira returns it, read by the stored issue id in the stored site | a 403, or a 404 carrying Jira's own error body. A 401, a 404 without Jira's error body (a wrong base path), no answer within the request timeout, a reply naming another issue, or an item stored in a site other than the configured one is could not be checked |
-| Azure Boards | the work item's revision `System.Rev`, as a decimal string, read with a fields-limited request by the stored work item id in the stored organization | a 404 carrying Azure's own work-item error body. A 401, any 403 (including insufficient delegated scope: a 403 does not establish item access), a 404 without Azure's error body, a non-JSON answer such as a sign-in page, a reply naming another work item, or an item stored in an organization other than the configured one is could not be checked |
-| ClickUp | the task's `date_updated`, exactly as ClickUp returns it, read by the stored task id, accepted only when the returned task's Workspace is the stored one | never: ClickUp documents no error code for a task that does not exist or that the account cannot access, so every refusal is could not be checked, with its reason. That includes a 429, an answer rejecting the token ("Token not found"), an answer about the token's Workspace grant ("Team not authorized", which says nothing about the person's access to the task), any answer without ClickUp's error body, a reply naming another task or another Workspace, and a task stored in a Workspace other than the configured one |
-| Confluence | the page's `version.number`, as a decimal string, read without the page body by the stored page id on the stored site | a 403, or a 404 carrying Confluence's own error body (`errors` entries with its `status`, `code` and `title`). A 401, a 404 without Confluence's error body (a wrong path or token route, or another JSON error such as a gateway's), no answer within the request timeout, a reply that is not a page or names another page, a reply whose site evidence (`_links.base`) names another site or is missing from a Cloud ID-routed answer, or a page stored on a site other than the configured one is could not be checked |
-| GitHub Issues | the issue's `updated_at`, exactly as GitHub returns it, read with `gh api` on the configured host from the stored reference's own repository (not the configured one) by the stored issue number. Captures made before change values were recorded have an empty `version` and are not checked until the story is captured again | a 404 carrying GitHub's own error body (`message` and `documentation_url`), or a 410 (a deleted issue). A 401, a 403 (GitHub also answers rate limits with 403), a 429, a 404 without GitHub's error body, `gh`'s sign-in-required exit (code 4), no answer within the `gh` timeout, a reply naming another issue or repository (a transferred issue), or an issue stored on a host other than the configured one is could not be checked |
-| Figma | the file's `last_touched_at`, exactly as Figma returns it, read with the Tier 3 `GET /v1/files/:key/meta` from the stored frame's own file (its `connection_id`, not the configured `file_id`) on every profile, conservative included. One read per distinct file; every frame in it shares the answer, so a change says the file changed, not the frame. No Tier 1 call is made and the monthly call count is unchanged. Captures made before change values were recorded hold Hashd's own sync time (ending `+00:00`; Figma's value ends `Z`) and are not comparable: no check and no notice, and nothing stored is rewritten | a 404 carrying Figma's own error body (its `status` with `err`, or `error: true` with `message`): Figma documents it as the file not found. Every 403 is could not be checked, since Figma documents /meta's 403 as a rejected or expired token (one missing the `file_metadata:read` scope is named so). A 401, a 429, a 404 without Figma's error body (a gateway's JSON included), an unreachable API, no answer within the request timeout, a reply that is not JSON, no `last_touched_at` in the reply, or a reply whose `file.url` names another file is could not be checked, for that file only |
+| Connector | Value recorded and compared | State | No access |
+| --------- | --------------------------- | ----- | --------- |
+| Jira      | the issue's `updated`, exactly as Jira returns it, read by the stored issue id in the stored site | the issue's `status.name`, read in the same request | a 403, or a 404 carrying Jira's own error body. A 401, a 404 without Jira's error body (a wrong base path), no answer within the request timeout, a reply naming another issue, or an item stored in a site other than the configured one is could not be checked |
+| Azure Boards | the work item's revision `System.Rev`, as a decimal string, read with a fields-limited request by the stored work item id in the stored organization | the work item's `System.State`, read in the same request | a 404 carrying Azure's own work-item error body. A 401, any 403 (including insufficient delegated scope: a 403 does not establish item access), a 404 without Azure's error body, a non-JSON answer such as a sign-in page, a reply naming another work item, or an item stored in an organization other than the configured one is could not be checked |
+| ClickUp | the task's `date_updated`, exactly as ClickUp returns it, read by the stored task id, accepted only when the returned task's Workspace is the stored one | the task's status name (`status.status`) | never: ClickUp documents no error code for a task that does not exist or that the account cannot access, so every refusal is could not be checked, with its reason. That includes a 429, an answer rejecting the token ("Token not found"), an answer about the token's Workspace grant ("Team not authorized", which says nothing about the person's access to the task), any answer without ClickUp's error body, a reply naming another task or another Workspace, and a task stored in a Workspace other than the configured one |
+| Linear | the issue's `updatedAt`, exactly as Linear returns it, read by the stored identifier (such as `ENG-12`) in a request that also reads the API key's organization, accepted only when that organization is the stored workspace and Linear returns the same identifier | the issue's workflow state name (`state.name`), read in the same request | never: Linear documents no error code for an issue that does not exist or that the key cannot see, so every refusal is could not be checked, with its reason. That includes a rate limit (HTTP 429 or `RATELIMITED`), a rejected key, an unreachable API, an answer that contains the key or is not an issue, a key from another workspace, an issue moved to another identifier (named as `@linear:<new identifier>`), and an issue stored in a workspace other than the configured one |
+| Confluence | the page's `version.number`, as a decimal string, read without the page body by the stored page id on the stored site | none | a 403, or a 404 carrying Confluence's own error body (`errors` entries with its `status`, `code` and `title`). A 401, a 404 without Confluence's error body (a wrong path or token route, or another JSON error such as a gateway's), no answer within the request timeout, a reply that is not a page or names another page, a reply whose site evidence (`_links.base`) names another site or is missing from a Cloud ID-routed answer, or a page stored on a site other than the configured one is could not be checked |
+| GitHub Issues | the issue's `updated_at`, exactly as GitHub returns it, read with `gh api` on the configured host from the stored reference's own repository (not the configured one) by the stored issue number. Captures made before change values were recorded have an empty `version` and are not checked until the story is captured again | the issue's `state` (`open` or `closed`) | a 404 carrying GitHub's own error body (`message` and `documentation_url`), or a 410 (a deleted issue). A 401, a 403 (GitHub also answers rate limits with 403), a 429, a 404 without GitHub's error body, `gh`'s sign-in-required exit (code 4), no answer within the `gh` timeout, a reply naming another issue or repository (a transferred issue), or an issue stored on a host other than the configured one is could not be checked |
+| Figma | the file's `last_touched_at`, exactly as Figma returns it, read with the Tier 3 `GET /v1/files/:key/meta` from the stored frame's own file (its `connection_id`, not the configured `file_id`) on every profile, conservative included. One read per distinct file; every frame in it shares the answer, so a change says the file changed, not the frame. No Tier 1 call is made and the monthly call count is unchanged. Captures made before change values were recorded hold Hashd's own sync time (ending `+00:00`; Figma's value ends `Z`) and are not comparable: no check and no notice, and nothing stored is rewritten | none | a 404 carrying Figma's own error body (its `status` with `err`, or `error: true` with `message`): Figma documents it as the file not found. Every 403 is could not be checked, since Figma documents /meta's 403 as a rejected or expired token (one missing the `file_metadata:read` scope is named so). A 401, a 429, a 404 without Figma's error body (a gateway's JSON included), an unreachable API, no answer within the request timeout, a reply that is not JSON, no `last_touched_at` in the reply, or a reply whose `file.url` names another file is could not be checked, for that file only |
 
 ## 7. Future Connectors
 
-### Linear, Shortcut
+### Shortcut
 
-Same connector contract, different API clients.
+Same connector contract, different API client.
 
 ---
 
@@ -1348,6 +1522,18 @@ Wire it up:
 from hashd_connector_linear.config import is_configured
 IS_CONFIGURED = is_configured
 ```
+
+### Shared tracker helpers
+
+Mechanics every tracker connector needs live once in `hashd_client.connector_tracker`; use them rather than copying a neighbour's.
+
+- **Reference-search cursor.** A connector with paged reference search hashes its search into a binding and issues `encode_cursor(binding, *positions)` as `next_cursor`. On the next call, `decode_cursor(cursor, binding, message)` returns the stored positions (`[]` for no cursor) and refuses with `ValueError(message)` a cursor that does not decode or belongs to another search. The connector then checks its own positions, their type and range, and refuses a bad one with the same message.
+- **Evidence cache.** For connectors that keep a `current.json` manifest plus content-addressed `<sha256>.json` evidence beside it. `atomic_write(path, content)` replaces a cache file whole; on a fetch, write the evidence first and the manifest last. `read_cached_evidence(directory, manifest_type, *, connector, connection_id, resource_id, label)` decodes `current.json` into the connector's manifest struct (any msgspec struct with `reference` and `sha256` fields; further fields come back whole), refuses `<label> cached identity/evidence is invalid; refresh the explicit reference` when the recorded identity differs or the digest is not 64 lowercase hex, re-hashes `<sha256>.json`, refuses `<label> cached evidence changed; refresh the explicit reference` on a mismatch, and returns the manifest and the evidence bytes.
+- **Markdown story view.** For trackers that take Markdown descriptions. `tracker_story_markdown(story)` renders a `TrackerStoryContract` as the fixed view: the problem as written, then `## Acceptance criteria` with one `- ` item per criterion (continuation lines indented two spaces), then the link back (`[text](url)` when the server passed a URL), joined by blank lines. A tracker whose description takes another format (HTML, ADF, wiki markup) or that must show values literally renders its own.
+- **Credential guard.** For every connector that creates tracker stories. Before any tracker request, `story_contains_credential(story, credentials)` reports whether any non-empty credential the connector holds appears in the story's title, its problem or any one criterion; on `True` the connector refuses in its own words and creates nothing.
+- **Lifecycle move.** For `{to, from}` lifecycle config. `parse_move(move, where, *, refuse, shape, sources, name)` returns a frozen `Move(to, from_)` with the names stripped. It refuses with `refuse(message)`: `shape` when the move is not a mapping with exactly `to` and `from`, `sources` when `from` is not a non-empty list, `name` when a `to` or `from` name is blank or not a string. Each template takes `{where}`: the move's config path, or `<where>.to` / `<where>.from` for `name`.
+- **Item tools.** For a tracker connector's `TOOLS`. `tracker_tools(connector_name, display_name, *, get_item, search, failure, empty_query, web_addresses)` returns two `read_only=True` tools: `<connector>_get_item` (parameter `reference`; a leading `@<connector>:` is accepted, so a search row's reference can be passed back) and `<connector>_search_items` (parameters `query`, `cursor`). `get_item(project_dir, reference)` returns a `TrackerItem` (an optional `opening`, printed first when set and absent by default, which Linear fills with the issue's Project; reference, title, description, status, url; `links` of `TrackerLink(relation, reference, title)` with the relation as the tracker words it; `comments` of `TrackerComment(author, time, body)`, every page), which `render_tracker_item` prints whole with no truncation. The search tool refuses an empty query, unless `empty_query` names what the provider lists for one (ClickUp: its configured List), then calls the connector's `SEARCH_REFERENCES` provider once as `(project_dir, query, cursor)` with no filters, so the provider's page size applies; `render_reference_page` prints one row per item (canonical reference, title, url), gives the cursor to pass when `next_cursor` is set, and says a page with `incomplete_reason` is incomplete, with the reason and any cursor. A `ValueError` (such as `decode_cursor`'s refusal) that is not a `HashdError` becomes `Error: <message>`; any other failure goes through `failure(project_dir, error)`, the connector's own `Diagnostic` mapper, and `tracker_tool_error` renders its title, detail, explanation and every help line; `run_tracker_tool(project_dir, failure, call)` is that mapping, which a connector's extra tool beside the two reuses. Handlers return these errors rather than raising, so the reason is not lost in the host's generic `Error calling <tool>` wrapper. An optional `web_addresses` sets the get-item tool's `ToolSpec.web_addresses`: a pure function of the destination setting text, beside `ACCOUNT_DESTINATION`, naming each web address form its reference reading accepts; the host answers them on `account_destinations` as `tool_addresses`, and `GET /connector-tools` appends them to the tool's description from the project's destination setting, running no connector code against the project.
+- **Shared attachment.** For any lifecycle handler that may finish or remove an item on a terminal event. `attachment_sharing(event.facts)` returns how it reads the `ATTACHMENT_SHARED_FACT` (`attachment_shared`) fact, with the fact's raw value for refusal text: `shared` (`'true'`: another unfinished story still needs the item, so leave it), `unshared` (`'false'`: proceed) or `unknown` (absent or any other value: refuse in the connector's own words before any tracker write).
 
 ### Step 4: Add doctor checks
 

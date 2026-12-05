@@ -7,6 +7,9 @@ same-site page URLs, but that is not a working typed-input path until shared
 intake supports full URL consumption. Page titles are not resource identity.
 This provider reads one page; it does not search, follow short links, fetch
 attachment bytes, render live macros, or write to Confluence.
+The read-only `confluence_get_page` tool reads one page by id, `@confluence:` form or
+page address on the configured site, live, through the same path as a reference
+read and writing the same cache files, and answers failures as an `Error:` result.
 
 Point the connector at your site, then store your own account for it:
 
@@ -56,5 +59,6 @@ Official references: [page API](https://developer.atlassian.com/cloud/confluence
 [Basic authentication](https://developer.atlassian.com/cloud/confluence/basic-auth-for-rest-apis/),
 [scoped token routing](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/),
 [Cloud page URLs/storage](https://support.atlassian.com/confluence/kb/find-the-page-storage-format-in-confluence-cloud-as-a-non-admin/).
-Validated against documentation and offline fixtures; no real-instance validation
-is claimed. The original #1608's CLI/admin/search/DC scope is not included.
+The original #1608's CLI/admin/search/DC scope is not included.
+
+Live suite: set `HASHD_LIVE_CONFLUENCE=1` and the settings listed at the top of `tests/live/test_live_confluence.py`, then run `uv run --project packages/hashd-connector-confluence --group dev pytest packages/hashd-connector-confluence/tests/live -v`.
