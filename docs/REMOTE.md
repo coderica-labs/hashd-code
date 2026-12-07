@@ -475,11 +475,13 @@ destination with `hashd run <story>`.
    next stop point, use `hashd workstream pause <workstream>`: its run stops
    there and the story waits for you; Go starts it again.
 2. **Upgrade the server.** Before installing a new release on a team server's host,
-   `hashd` on that host must be signed in to the server (run `hashd login <email>`
-   to store a client token, or mint one with `hashd admin user token <email>` and
-   pass it in `HASHD_TOKEN` before installing); with no sign-in the upgrade restart
-   cannot hold running work and stops, and once the new release is installed
-   `hashd admin user token <email>` refuses the old database. Re-run the installer
+   `hashd` on that host must be signed in to the server only when the release being
+   upgraded from is 0.11.0 or earlier (run `hashd login <email>` to store a client
+   token, or mint one with `hashd admin user token <email>` and pass it in
+   `HASHD_TOKEN` before installing); with no sign-in the upgrade restart cannot
+   hold running work and stops, and once the new release is installed `hashd admin
+   user token <email>` refuses the old database. From later releases the host needs
+   no sign-in. Re-run the installer
    on the server host. Its restart holds running work, waits for every workflow to
    reach a stopping point, and writes an upgrade backup before migrating
    (docs/BACKUP.md, "Automatic backup before restart").

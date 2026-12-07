@@ -697,11 +697,13 @@ bootstrap_uv() {
 # hashd-server)
 # available on PATH; `--with` injects the bot/connector/tui wheels into the same
 # managed environment. uv provides a Python 3.11+ interpreter itself, so this
-# works even when the host has no system Python.
+# works even when the host has no system Python. --constraints pins the
+# release's lock-resolved dependency versions in that environment.
 install_via_uv() {
     HASHD_BIN="${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
     step "Installing hashd via uv (Python 3.11+ managed by uv)"
     "$UV_BIN" tool install --force --python 3.11 \
+        --constraints "$CONSTRAINTS" \
         --with "$CLIENT_WHEEL" \
         --with "$BOT_WHEEL" \
         --with "$FIGMA_WHEEL" \
@@ -720,22 +722,24 @@ install_via_uv() {
 }
 
 # install_via_pipx: the classic healthy-toolchain path. Unchanged behavior:
-# pipx owns the primary wheel, runpip injects the extras.
+# pipx owns the primary wheel, runpip injects the extras. Every pip call takes
+# the constraints file, so the resolved dependency versions are the release's
+# tested ones.
 install_via_pipx() {
     HASHD_BIN="${PIPX_BIN_DIR:-$HOME/.local/bin}/hashd"
     step "Installing hashd via pipx"
-    pipx install --force --pip-args "--find-links $WORK_DIR" "$WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$CLIENT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$BOT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$FIGMA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$GITHUB_CONNECTOR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$JIRA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$CONFLUENCE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$AZURE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$CLICKUP_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$LINEAR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$NOTION_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "$TUI_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx install --force --pip-args "--find-links $WORK_DIR --constraint $CONSTRAINTS" "$WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$CLIENT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$BOT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$FIGMA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$GITHUB_CONNECTOR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$JIRA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$CONFLUENCE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$AZURE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$CLICKUP_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$LINEAR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$NOTION_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$TUI_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
     pipx ensurepath 2>/dev/null || true
 }
 
@@ -843,9 +847,15 @@ ensure_tools_dir_on_path() {
 
 # install_completions: wire shell completions into each rc_targets file, per
 # shell -- bash rc gets `completion bash`, zsh rc gets `completion zsh` (which
-# cobra emits as a compdef script, so it needs compinit first). Idempotent: the
-# prior managed block and any legacy hand-written wf-completion lines are
-# stripped before the current block is appended, so re-runs don't stack.
+# cobra emits as a compdef script, so it needs compinit first). ~/.zprofile is
+# the one exception: it gets only the strip pass, never a block. Every
+# interactive zsh reads ~/.zshrc, and a login shell that also sources
+# ~/.zprofile would run compinit and the three completion commands twice in
+# each new window. A ~/.zprofile that does not exist is not created just to be
+# stripped. Idempotent: the prior managed block and any legacy hand-written
+# wf-completion lines are stripped before the current block is appended, so
+# re-runs don't stack -- including the wrong bash block an older installer
+# wrote into ~/.zprofile, which is removed, not rewritten.
 # Each source line is guarded by `command -v` so a login shell never errors when
 # the binary is transiently absent (mid-upgrade, cleaned build, moved checkout):
 # the completion is skipped, not shouted about on every prompt.
@@ -853,6 +863,9 @@ install_completions() {
     local rc tmp block
 
     while IFS= read -r rc; do
+        if [[ "$rc" == *.zprofile && ! -f "$rc" ]]; then
+            continue
+        fi
         mkdir -p "$(dirname "$rc")"
         touch "$rc"
         tmp="$(mktemp)"
@@ -872,10 +885,11 @@ install_completions() {
             "$rc" > "$tmp" || true
         mv "$tmp" "$rc"
 
-        if [[ -s "$rc" ]]; then
-            printf '\n' >> "$rc"
-        fi
         case "$rc" in
+            *.zprofile)
+                # Stripped only, never written; see the header comment.
+                continue
+                ;;
             *.zshrc)
                 # cobra's zsh completion is a compdef script; compinit must have
                 # run for it to register. compinit is safe to re-run (-u skips
@@ -886,6 +900,9 @@ install_completions() {
                 block=$'command -v hashd >/dev/null 2>&1 && source <(hashd completion bash)\ncommand -v wf >/dev/null 2>&1 && source <(wf completion bash)\ncommand -v ha >/dev/null 2>&1 && source <(ha completion bash)'
                 ;;
         esac
+        if [[ -s "$rc" ]]; then
+            printf '\n' >> "$rc"
+        fi
         printf '%s\n%s\n' "$COMPLETION_MARKER" "$block" >> "$rc"
     done < <(rc_targets)
 }
@@ -1335,6 +1352,10 @@ LINEAR_WHEEL="hashd_connector_linear-${VERSION}-py3-none-any.whl"
 NOTION_WHEEL="hashd_connector_notion-${VERSION}-py3-none-any.whl"
 TUI_WHEEL="hashd_tui-${VERSION}-py3-none-any.whl"
 CLIENT_WHEEL="hashd_client-${VERSION}-py3-none-any.whl"
+# The release's lock-resolved dependency versions. Both install paths apply it
+# (uv --constraints, pip --constraint) so a fresh install never substitutes a
+# newer dependency release the candidate was not tested with.
+CONSTRAINTS="hashd-constraints-${VERSION}.txt"
 
 # Download via direct release-asset CDN URLs -- no api.github.com, so immune to
 # the unauthenticated 60/hr limit that fresh boxes (no `gh` yet) used to hit.
@@ -1352,13 +1373,24 @@ else
     _curl_dl=(-sS)
 fi
 DL_BASE="https://github.com/$REPO/releases/download/$RELEASE_TAG"
-for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL"; do
+# The constraints file rides the same loop, CDN base and retry policy as the
+# wheels. Only its failure diagnostic is distinct, so the report names the
+# asset that actually failed to download.
+for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL" "$CONSTRAINTS"; do
     printf '  %s\n' "$_wheel"
+    _download_source="install.wheel_download"
+    _download_cause="no wheel was published for this platform ($PLATFORM/$MACHINE)"
+    case "$_wheel" in
+        "$CONSTRAINTS")
+            _download_source="install.constraints_download"
+            _download_cause="the release predates the constraints asset"
+            ;;
+    esac
     if ! curl -fL --connect-timeout 20 --retry 3 --retry-delay 2 \
             "${_curl_dl[@]}" -o "$WORK_DIR/$_wheel" "$DL_BASE/$_wheel"; then
         die "Could not download $_wheel" \
-            "install.wheel_download" \
-            "Failed to download $_wheel from the $RELEASE_TAG release.\nThis is a direct CDN download (no GitHub API), so it usually means no network access, or no wheel was published for this platform ($PLATFORM/$MACHINE)." \
+            "$_download_source" \
+            "Failed to download $_wheel from the $RELEASE_TAG release.\nThis is a direct CDN download (no GitHub API), so it usually means no network access, or $_download_cause." \
             "Check the release assets: https://github.com/$REPO/releases/tag/$RELEASE_TAG" \
             "Then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
     fi
@@ -1377,6 +1409,7 @@ LINEAR_WHEEL="$WORK_DIR/$LINEAR_WHEEL"
 NOTION_WHEEL="$WORK_DIR/$NOTION_WHEEL"
 TUI_WHEEL="$WORK_DIR/$TUI_WHEEL"
 CLIENT_WHEEL="$WORK_DIR/$CLIENT_WHEEL"
+CONSTRAINTS="$WORK_DIR/$CONSTRAINTS"
 
 ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/confluence/azure/clickup/linear/notion connectors + TUI"
 

@@ -728,6 +728,29 @@ provider endpoint, its cost is recorded with the provider unresolved
 key's run is the exception: it is priced at Bedrock's rates for the key's
 region, from AWS's public price list or LiteLLM's (docs/design/cost-capture.md).
 
+### Sign-in methods a server administrator allows
+
+A server administrator can turn individual sign-in methods off for the whole server. All are allowed by default; a server that never sets this behaves as before.
+
+| Method | What it is |
+|--------|------------|
+| `manual` | Each person's own sign-in on the machines that run their work |
+| `push` | A sign-in the server keeps; each run gets its access token |
+| `proxy` | A sign-in the server keeps; runs hold a placeholder key |
+| `paste` | A pasted or harvested token, or a personal API key |
+| `project-key` | A project's shared API key |
+| `server-key` | The server's shared (team) API key |
+
+```bash
+hashd agents methods                        # every method: allowed or disabled by admin
+hashd agents methods disable push proxy     # administrator only
+hashd agents methods enable push
+```
+
+The Web's Settings > Team keys page has the same switches, for an administrator. The setting is `agent_sign_in.disabled_methods` in the server's system config; it is not a `hashd config set` key, and only administrators read it there.
+
+A turned-off method is refused wherever it is chosen (`hashd agents login`, `hashd agents mode`, shared-key registration, Web, TUI) with a Diagnostic saying it is disabled by the server administrator. A sign-in already stored in that method is kept, unused, and shown as disabled by admin; runs that would use it are refused before they start, and never fall through to another sign-in or key. Nothing is revoked: allowing the method again makes it work as before. An agent API key that comes from the project's environment counts as a project key: with `project-key` turned off it is withheld from runs, as `auth-mode oauth` withholds API keys, so a run goes on with an allowed sign-in or is refused for having none.
+
 ### Diagnostics
 
 Preflight verifies assigned agents before a workstream runs. Agents with `verify_auth` use the CLI-owned status command, so new provider auth modes are recognized without hashd parsing credential files. If the command exits non-zero, hashd surfaces a Diagnostic naming the agent, command, and stderr/stdout excerpt.
@@ -1034,6 +1057,32 @@ by name, type and scope; it looks up no credential. `hashd doctor --project
 person running it, from the forge credentials you have stored. Neither
 contacts the feed: a token with too little scope shows only when a restore
 runs.
+
+#### Private container registries
+
+A gate command or a workspace hook runs with the runner user's own home, so a `docker login` made once on the runner machine, as the user the runner runs as, reaches it. An agent runs in its own run home and sees no such login. The project environment reaches both.
+
+**One secret, no login step.** Store Docker's config as a project secret named `DOCKER_AUTH_CONFIG`:
+
+```bash
+hashd project env set DOCKER_AUTH_CONFIG --secret --from-file auth.json
+```
+
+where `auth.json` holds only the registry and its login, with `auth` the base64 of `user:token`:
+
+```json
+{"auths": {"registry.example.com": {"auth": "<base64 of user:token>"}}}
+```
+
+`docker pull` and `docker compose` (Docker CLI 28.3 or newer) and Testcontainers read the variable themselves. Nothing is written on the runner.
+
+**Or log in inside the command.** Store the user as a value and the token as a secret, and log out at the end so the login does not stay in the runner user's home:
+
+```bash
+echo "$REGISTRY_TOKEN" | docker login registry.example.com -u "$REGISTRY_USER" --password-stdin && <your command>; r=$?; docker logout registry.example.com; exit $r
+```
+
+**`docker compose` for agents.** An agent finds the compose plugin only when it is installed for the whole machine. A plugin installed under the runner user's `~/.docker/cli-plugins` is not in an agent's run home.
 
 ---
 

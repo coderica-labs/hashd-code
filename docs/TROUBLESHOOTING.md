@@ -254,6 +254,7 @@ server is ready (WF.md "Restart holds").
   answer, or the configured URL is another machine's), the command stops
   nothing and exits non-zero at once, naming the same command and the `--force`
   form.
+- On a team server's own host, the hold needs no sign-in: with none stored, `hashd` uses a credential the running server writes to its ops directory, readable only by the account that runs it. It covers the restart hold and running-work reads only. From any other machine the hold needs an owner's or admin's sign-in (`hashd login <email>`), as before. Upgrading from a release that does not write this credential still needs a sign-in.
 - Against a hashd-server older than v0.9.25-998-g077bf39c4, the version that introduced the restart hold, the command holds nothing: it prints one line saying running work is not held, then stops as older releases did.
 - If hashd-server itself cannot be stopped, the command releases the hold it
   put in force and exits non-zero: the server is still running, and nothing is

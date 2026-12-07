@@ -6,13 +6,14 @@
 
 ## Install
 
-**Requirements**
+**Prerequisites**
 
 - **Git 2.46 or newer** — hashd refuses an older Git.
   - Ubuntu 24.04 ships 2.43.0: add `ppa:git-core/ppa`, then upgrade git.
   - Debian 12 ships 2.39.5.
   - A minimal Linux image also needs `libatomic1` and the browser runtime's shared libraries; the installer and `hashd doctor` list any that are missing, with the command to install them.
-- **A working AI agent** — Claude Code by default, or Codex, Antigravity, OpenCode, Kimi, Qwen, or Copilot. [Install and authenticate an agent →](docs/INSTALL.md#ai-coding-agents), you can also [set different agents for different stages](docs/AGENT_MANAGEMENT.md).
+- **Node.js 20 or newer** — the agent CLIs are npm packages; that is the agent's prerequisite, not hashd's. `hashd doctor` prints the exact OS-correct install commands.
+- **A working AI agent** — Claude Code by default (`npm i -g @anthropic-ai/claude-code`), or Codex, Antigravity, OpenCode, Kimi, Qwen, or Copilot; you can also [set different agents for different stages](docs/AGENT_MANAGEMENT.md).
 
 hashd installs everything else — Python, the forge CLIs (`gh`/`glab`/`bkt`/`tea`), diff tools — on its own.
 
@@ -27,7 +28,34 @@ assets rather than to PyPI, and `hashd` depends on `hashd-client`, which is
 published the same way -- so `pip install hashd` or `uv tool install hashd`
 cannot resolve and fails inside the resolver rather than with an explanation.
 The installer also brings the Temporal server and the external tools a wheel
-does not carry.
+does not carry. It updates your shell startup files but cannot change the
+shell it ran in, so open a new terminal (or `source ~/.bashrc` / `~/.zshrc`)
+to get `~/.local/bin` on PATH before the next step.
+
+**Sign an agent in for hashd**
+
+```bash
+hashd agents login claude
+```
+
+hashd runs every agent from its own profile and never uses the agent CLI's own login on this machine, so signing the CLI in yourself (`claude auth login`) is not enough. `hashd doctor` prints this command when the sign-in is missing.
+
+Claude handles every stage out of the box. To use a different agent as your only one, sign it in the same way and point every stage at it — a sign-in alone does not change which agent the stages use:
+
+```bash
+hashd agents login codex
+hashd config stages-use codex
+```
+
+**Add a project**
+
+```bash
+hashd project add /path/to/your/repo
+```
+
+**Open the Web UI**
+
+`hashd status` prints the Web address on its `Server:` line. Open `/ui` at that address in a browser. The browser warns that the site is not trusted — hashd generates the server's certificate itself. Accept the warning and continue.
 
 Installer flags, requirements, forge and agent sign-in, and updating:
 **[docs/INSTALL.md](docs/INSTALL.md)**.
@@ -173,7 +201,7 @@ Install shell completion for your shell:
 # Bash (managed automatically by setup.sh and dist/install.sh)
 source <(hashd completion bash)
 
-# Zsh (managed automatically by setup.sh for source installs)
+# Zsh (managed automatically by setup.sh and dist/install.sh in ~/.zshrc, not ~/.zprofile)
 autoload -Uz compinit && compinit
 source <(hashd completion zsh)
 
@@ -279,8 +307,10 @@ hashd chat --history          # View past conversation as markdown
 | `@BUG-xxxx` | Cross-reference a bug |
 
 For full artifact inspection or manual edits, use the server-backed project
-artifact commands: `hashd project reqs` / `hashd project reqs edit` and
-`hashd project spec` / `hashd project spec edit`. The `@reqs` and `@spec` references
+artifact commands: `hashd project reqs` / `hashd project reqs set` and
+`hashd project spec` / `hashd project spec set` (`set` overwrites the whole
+document from a file or stdin; the interactive editors live in the TUI and
+the Web). The `@reqs` and `@spec` references
 are prompt/chat context shortcuts.
 
 `@file:path` is project-scoped. The path must resolve inside the project
@@ -453,6 +483,23 @@ The bot also auto-starts when you run `hashd run`.
 
 Each user runs `hashd telegram connect`, opens the project’s bot privately, taps Start, and sends the code. Notifications go to that recipient’s bound account only while they can still read the project. Unbound users receive no Telegram notifications; there is no shared-chat fallback. This applies in solo mode too.
 
+### Slack
+
+hashd-server holds one connection to a Slack workspace over Socket Mode, an outbound connection: no public address is needed. The connection applies to the whole server; setting or removing it needs a server administrator (the owner in solo mode). The Web place for it is Settings > Slack, and the TUI place is the Network screen in `hashd watch`.
+
+**Setup:**
+
+1. Run `hashd connector slack setup`. It prints Slack’s app-creation link with hashd’s app definition filled in; open it and install the app in your workspace.
+2. Copy the two tokens Slack shows:
+   - the App-Level Token (`xapp-...`), under Basic Information > App-Level Tokens, generated with the `connections:write` scope
+   - the Bot User OAuth Token (`xoxb-...`), under OAuth & Permissions, shown after Install to Workspace
+3. Give both to `hashd connector slack setup`: it asks for each hidden on a terminal, or reads both from piped stdin, one per line, the App-Level Token first:
+   ```bash
+   printf '%s\n' "$APP_TOKEN" "$BOT_TOKEN" | hashd connector slack setup
+   ```
+
+Tokens are never taken as arguments or flags. `hashd connector slack status` shows the workspace, the bot, and whether the connection is established, with the reason when it is not. `hashd connector slack setup --clear` removes the connection, without a prompt.
+
 ### Supporting Commands
 
 | Command | Description |
@@ -522,9 +569,9 @@ workstream answers; monitor story answers with `hashd flow status <story>`.
 | `hashd project tech` | Show current project tech stack |
 | `hashd project tech --suggest` | AI-analyze and save a tech stack suggestion |
 | `hashd project reqs [show]` | Show configured REQS artifact content through hashd-server |
-| `hashd project reqs edit` | Edit configured REQS in `$EDITOR`; WIP sections are protected |
+| `hashd project reqs set [--file <path>]` | Overwrite REQS from a file or stdin (atomic, lock-guarded) |
 | `hashd project spec [show]` | Show configured SPEC artifact content through hashd-server |
-| `hashd project spec edit` | Edit configured SPEC in `$EDITOR` through the server-side commit flow |
+| `hashd project spec set [--file <path>]` | Overwrite SPEC from a file or stdin (atomic, lock-guarded) |
 | `hashd project repo list [--json]` | List repos registered under the current project |
 | `hashd project repo show <name> [--json]` | Show one registered repo |
 | `hashd project repo add <path> --status <status>` | Add a repo to the current project |
@@ -542,11 +589,13 @@ current `reqs_path` or fallback source files.
 
 `hashd project reqs` and `hashd project spec` read the configured artifacts through
 hashd-server, so [remote CLI clients](docs/REMOTE.md) do not need local filesystem access to the
-repository. Their `edit` subcommands open the current artifact in `$EDITOR`, send
-the replacement back with a compare-and-swap head SHA, and let the server commit
-and push exactly that artifact change. The server rejects stale edits, dirty
-repos, symlink artifact paths, and any REQS edit that changes text between
-`BEGIN WIP` and `END WIP` markers owned by active stories.
+repository. Their `set` subcommands replace the document in one shot from a file
+or stdin: the CLI fetches the current revision, sends the replacement with it as
+a compare-and-swap head SHA, and the server commits and pushes exactly that
+artifact change. A document that moved on since that SHA is combined with your
+edits; a conflicting combination is rejected, as are dirty repos, symlink
+artifact paths, and any REQS edit that changes text between `BEGIN WIP` and
+`END WIP` markers owned by active stories.
 
 ### Observability Commands
 
@@ -1003,9 +1052,9 @@ platform/              # project root (git repo, may be local-only)
 - During planning, stories are automatically routed to the correct repo based on content
 - Each workstream targets one repo -- worktrees, branches, and merges happen in that repo
 - REQS.md stays at the project root; SPEC.md is per-repo
-- Inspect or edit the configured REQS and SPEC paths with `hashd project reqs` and
-  `hashd project spec`; the server applies those paths and commits successful
-  manual edits
+- Inspect the configured REQS and SPEC paths with `hashd project reqs` and
+  `hashd project spec` (their `set` subcommands replace a document); the server
+  applies those paths and commits successful manual edits
 - `hashd run`, `hashd merge`, `hashd watch` all work the same -- they resolve the target repo automatically
 
 ### Build and Test Execution

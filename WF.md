@@ -128,7 +128,7 @@ assignment lifecycles are separate work.
 
 | Mode | Flag | Description |
 |------|------|-------------|
-| **supervised** | `--supervised` | Always pause at commits and merge |
+| **supervised** | `--supervised` | Stops for approval after every micro-commit, and at merge |
 | **gatekeeper** | `--gatekeeper` | Auto-continue commits if confident; human decides final-review concerns and merge (default) |
 | **autonomous** | `--autonomous` | Auto-continue commits; human decides final-review concerns; no local-merge confirmation |
 
@@ -847,6 +847,22 @@ flowchart TD
 
     GATE -->|All commits done| NEXT[Phase 3: Final Branch Review]
 ```
+
+**The park at the human review gate.** The park writes one explanation on
+its `run_blocked` standing row, and every surface (`hashd show`, the TUI,
+the Web) renders it as written: the park's reason, which stands on its own
+(supervised mode's names its rule -- it stops after every micro-commit
+whatever the review's confidence; the gatekeeper and autonomous reasons
+name the confidence and the threshold it fell short of); the micro-commit
+the run stopped on, by id and title; the stage review's verdict and
+confidence against the commit threshold, as separate facts, naming the
+review by its id (`GET /reviews/{id}` serves the whole record); and the
+steps for the decision -- approve commits that micro-commit and continues
+with the next micro-commit, or with the final review when the stopped one
+is the plan's last micro-commit, and reject re-implements with the
+operator's guidance. When the cycle carried no review evidence the
+explanation says no review was recorded for the micro-commit and states no
+verdict. No client composes or rewords the text.
 
 **Pre-commit hook in the test stage.** After the test stage auto-stages the implementer's work and runs the configured build command, it runs the repository's pre-commit hook on the staged change with `git hook run --ignore-missing pre-commit` in the worktree, then the configured test command. Git resolves the hook from the repository's own configuration. The hook runs whether or not a test command is configured or `tests_skipped` is set. A hook that exits non-zero ends the stage as a test failure: the implementer is retried with the hook's exit status and complete output as its test-failure feedback, under the same adjudication, loop guards and attempt budget, and the output is kept as `stages/pre-commit.log` in the run directory. A repository with no pre-commit hook runs the stage as before. When the installed git has no `git hook run` (older than 2.36), the stage records the skip in its log and goes on to the tests. One `test_timeout` deadline bounds the whole stage body -- the staging, the build, the hook with its git support probe, the tests and the required-verification recheck together -- and the phase that uses it up ends the stage with the stage's timeout report: a build or test kill parks for a human (below), and a staging or hook kill fails the run. Staging retries an `index.lock` collision as the commit stage does; staging that still fails fails the stage, so the hook never judges a stale index. The hook runs once per test-stage execution; an automatic FIX's required-verification recheck does not rerun it, and anything it changes in the worktree stays. The commit stage still runs the hook at commit, as before.
 
@@ -5358,7 +5374,13 @@ stage's time-bound kills land here:
   `hashd run` is offered. Those are the checks reporting on the branch,
   not an agent giving up, and each already lands where its cure is
   offered; at the agent-stop park approve would only mean "re-run the
-  gate", which those landings already offer.
+  gate", which those landings already offer. At a secret-scan block the
+  operator can also accept a reviewed finding -- the `gitleaks_allow` row,
+  offered in the Web workstream page's actions, in the TUI workstream
+  detail footer (y) and in the CLI's `hashd project gitleaks allow` --
+  which writes the `.gitleaksignore` entry on the story branch; the run
+  verb (Go) then re-runs the gate, whose next scan establishes the
+  verdict.
 
 Stage deadlines and exhausted infrastructure interruptions are failures, not
 approval requests. In all three adjudication legs and partial breakdown they
@@ -9089,7 +9111,7 @@ A human-gate park (`PARKED`) and a restart hold (`HELD`) are different waits wit
 
 Stopping hashd-server stops its in-server Temporal worker, and every activity it is running dies with it. `hashd restart`, `hashd restart server` and `hashd stop` therefore put a **restart hold** in force first and wait until every affected workflow is at a stopping point. Running stages finish under their own existing timeouts and retry policies; the hold only keeps the next unit of work from starting. There is no restart-specific wait limit: no countdown, no wait-timeout flag or setting, no derived ceiling. The wait ends when every item is ready, or when the operator cancels it (Ctrl-C/SIGTERM) or runs the `--force` form. No request, transport or probe timeout ends it or releases the hold. `hashd backup create` takes the same restart hold through the same gate and wait before it copies the stores; it stops nothing, and it releases the hold when it ends, whether or not a backup was written.
 
-**The hold.** One row per owner kind and scope on the system database (`execution_holds`, `server/internal/holds`). A restart hold is server-wide -- it names no project or workstream, and covers every project and every workflow family in `server/internal/inflight/families.go`; a **workstream pause** names one workstream and covers only its marked stop points (see below). The row carries the exact request that holds it (`request_id`: chosen by the requesting command for a restart hold, the claim token of the execution asked for a pause) and the server boot that took it (`boot_id`). `POST /restart-hold` takes or re-asserts it; `DELETE /restart-hold?request_id=` releases it; `GET /restart-hold` reads it and the startup release below. These routes accept solo-mode callers and team-mode owners and admins; the internal service token never reaches them.
+**The hold.** One row per owner kind and scope on the system database (`execution_holds`, `server/internal/holds`). A restart hold is server-wide -- it names no project or workstream, and covers every project and every workflow family in `server/internal/inflight/families.go`; a **workstream pause** names one workstream and covers only its marked stop points (see below). The row carries the exact request that holds it (`request_id`: chosen by the requesting command for a restart hold, the claim token of the execution asked for a pause) and the server boot that took it (`boot_id`). `POST /restart-hold` takes or re-asserts it; `DELETE /restart-hold?request_id=` releases it; `GET /restart-hold` reads it and the startup release below. These routes accept solo-mode callers, team-mode owners and admins, and the host credential: the token the running server writes to its ops directory, readable only by the account that runs it, which this host's stop-gate requests carry when hashd holds no stored sign-in, and which the middleware confines to the stop gate's routes (these, `GET /inflight` and `GET /health`), refusing it elsewhere with `auth.host_scope`. The internal service token never reaches them.
 
 **Admission.** While any server-wide hold row exists, every request that would dispatch, signal, cancel or close workflow execution is refused with a 409 Diagnostic sourced `hold.restart` that names the hold and the command to retry afterwards. That covers the operator verbs -- run, approve, reject, answer (story, workstream and the final clarification answer), plan (new/quick/claim/retry/discover/split), replan, reset, close, workstream remove/delete, project remove, story run and cancel, docs, merge and AI resolve, add-commit, PR create and push, detect, and a new artifact-lock acquire, cancel or override -- and every machine-originated start through the same engine chokes (`dispatchWork`, `signalHumanGateTemporal`, `closeRunExecution`, `cancelDispatchedWork`): startup resume, `ResumeWorkstream`, the post-merge dependency handoff (whose refusal leaves the child `pending` for the planning reconcile, as any declined handoff does). A route refuses before its first side effect; replan, reset, close and remove are refused because closing a held run discards it (the runner workflows run no cleanup on cancellation). Heartbeat and release of an artifact lock someone already holds stay open, so current work can finish. A runner's capacity refuses no request: work that would start on a full runner is dispatched and waits at its run's boundary for a slot (the wait for a runner slot, below).
 

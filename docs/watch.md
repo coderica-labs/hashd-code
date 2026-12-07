@@ -382,11 +382,15 @@ cancel controls. Viewing is never inclusion.
 | `s` | Create new story |
 | `b` | Create new bug |
 | `d` | Run discovery from REQS.md |
-| `i` | Import tracker items as suggestions (only when a story source is configured) |
+| `i` | Import tracker items as suggestions (only while a story source is available; otherwise Quick Actions says none is set up and points to Connectors settings) |
 | `1-9` | Create story from suggestion |
 | `Esc` | Back to dashboard |
 
-The import picker opens on the chosen story source's default listing -- its
+The import picker offers only story sources the server reports available, and
+preselects the only one; when another story source is not set up, a single
+"More connectors available" line points to where connectors are set up instead
+of naming unconfigured connectors or their reasons. It opens on the chosen
+story source's default listing -- its
 declared default filters are shown, filled in and editable -- and lists at
 once; search text and filters narrow it. `Enter` previews, `Space` selects the
 highlighted item (selection survives paging and searches), `Ctrl+Enter`

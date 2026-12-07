@@ -374,7 +374,13 @@ filter several values or is blank. GitHub (`status: open`), Jira
 configured project or site-wide), Azure Boards (`state_category: Proposed,
 InProgress, Resolved`) and ClickUp (no default: browsing the List lists open
 tasks) are story sources; Confluence and Figma have no reference search and are
-not. Azure has no text-free search, so an empty query lists through WIQL: each
+not. An import source is a story source that is available: the Web and TUI
+import pickers offer only those and preselect the only one, show a single
+"More connectors available" line pointing to Connectors settings (never naming
+unconfigured connectors or their reasons) when another story source is not set
+up, and the Web Plan menu's import row and the TUI's `i` withhold Import while
+none is available, stating so with the same pointer. Azure has no text-free
+search, so an empty query lists through WIQL: each
 work item type's states and categories are read (`workitemtypes/{type}/states`,
 the lifecycle's source), the query pairs each type with its own states -- a
 category belongs to a (type, state), not a state name -- pages by id
@@ -938,13 +944,30 @@ clearing that standing fault; pending baseline decisions remain. These writes
 apply to new endings; past missing endings are not backfilled.
 
 The human editor's three writes are rows of the workstream table, each a
-self-loop -- none moves the workstream:
+self-loop -- none moves the workstream. The secret scan's accept row is
+another, mapped to the project route `hashd project gitleaks allow` uses:
 
 | Row | Endpoint | Offered when |
 |---|---|---|
 | `human_edit_save` | `PUT /workstreams/{id}/files/content` | nothing runs on the story (`no_active_work`) |
 | `human_edit_discard` | `POST /workstreams/{id}/human-changes/discard` | the same, AND a batch is saved (`has_saved_edits`) |
 | `human_edit_commit` | `POST /workstreams/{id}/commit` | the same, AND a batch is saved (`has_saved_edits`) |
+| `gitleaks_allow` | `POST /projects/{name}/gitleaks/allow` | the workstream is blocked by the secret scan with an unaccepted finding in a complete scan; choices are the acceptable fingerprints |
+
+**The Web and the TUI offer the accept row with the other verbs.** On the
+workstream page, `gitleaks_allow` renders in the actions list under its served
+label ("Accept reviewed finding"), and choosing it opens a popover that lists
+the row's offered findings -- by file, line, rule and commit, never a snippet or
+match -- asks for the one-line reason, and posts the allow route above with
+the workstream, the chosen fingerprint, the reason and the report id from
+the same status read, the CLI's request. The outcome (the commit,
+"already accepted", the route's warning) shows in the popover; a refusal
+renders as the full Diagnostic. No re-run follows: the person continues
+with the run verb. In the TUI workstream detail footer the same row is the
+lower-case y verb, gated exactly as the footer's other rows: its press
+lists the row's choices the same way, asks the one-line reason in the
+single-line reason modal, and posts the same request; the outcome is the
+toast, a refusal the full Diagnostic in the complete refusal display.
 
 Each route reads the workstream again and refuses a write its row does not
 offer now, a caller who may not change the story (`CanChange`), or a page
@@ -3766,6 +3789,18 @@ The REQS writers that pass a resolver, and whose binding each uses:
   and rechecks its head, finding contents and policy/ignore snapshot under the
   owned write; remove checks the current ignore entry and needs no finding.
   Neither operation changes an old verdict: the next scan establishes it.
+- A merge gate stopped by findings records a standing Diagnostic whose facts
+  name each finding by file, line, rule and commit, never its snippet or
+  match, so CLI, TUI and Web show where it is without reading the report. An
+  allowed fingerprint covers one occurrence; the explanation points a value
+  repeated across files at an allowlist entry in the checkout's
+  `.gitleaks.toml`. The accept action (`gitleaks_allow`, above) is offered
+  in the Web workstream page's actions and in the TUI workstream detail
+  footer (lower-case y, its findings listed by file, line, rule and
+  commit), each posting the same `allow` route the CLI uses; the person
+  who reviewed a finding no longer has to leave the page or the terminal,
+  and continues with the run verb, whose next scan establishes the
+  verdict.
 
 Discovery's REQS sync (`reqs.SyncCheckout`, from `pm.RunDiscoveryAgent`)
 authenticates as the requesting user (`resolveActingUserID`, recorded as
@@ -9621,6 +9656,12 @@ box's clarification block bounds its questions and options, and the baseline
 gate names the read of a list it bounds -- and that existing bounding is open
 for operator direction. The park's own `run_blocked` row prints in the park
 block, without the title the stop line states, rather than among the faults.
+That row is written once by the server (`runflow.ReviewParkRecord`, through
+`ParkForHumanReview`): the park's reason, the micro-commit it stopped on with
+its plan title, the stage review's verdict and confidence against the commit
+threshold, and the approve step naming what it commits and continues with --
+no client composes or rewords it, so the park block's record is the whole
+explanation on every surface.
 Every other record of the current run -- its failure, an event-derived stage
 failure or timeout, a blocked run row -- is one copy: the run row's blocked
 reason prints only when no such record prints that text, and the run-history

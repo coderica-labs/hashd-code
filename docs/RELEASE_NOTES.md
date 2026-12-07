@@ -4,6 +4,36 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.11.1 - 2026-12-06
+
+v0.11.1 fixes fresh-install reliability (`hashd watch`, zsh login shell completions, and the Quickstart/README path to a first story), upgrades the bundled Temporal server to 1.31.5, lets a team server upgrade on its own host without signing in first, adds administrator Slack workspace connection and agent sign-in method policy, surfaces and lets you accept reviewed secret-scan findings from Web and TUI alongside human-review stop reasons, and cleans up runner remote updates and import pickers.
+
+### What's Changed
+
+- **Fresh installs pin release dependencies so `hashd watch` starts cleanly.** Releases now ship a `hashd-constraints-<version>.txt` asset exported from `uv.lock`, and `install.sh` passes it to both `uv tool install` and `pipx` so fresh installs run the tested dependency versions instead of drifting to newer PyPI releases. The client now computes its event-contract hash from the schema file shipped in its package so client and server match on packaged installs. If you are already on 0.11.0 and `hashd watch` refuses with a version disagreement, run the installer again to move to 0.11.1 (#4127).
+
+- **The installer no longer breaks new zsh login shells.** `install.sh` writes zsh completions only to `~/.zshrc`, strips any stale managed completion block from `~/.zprofile` on rerun, and never creates or writes completions to `~/.zprofile` (#4129).
+
+- **Complete README and Quickstart path to a first story.** Updated `README.md` and `QUICKSTART.md` with accurate install, `hashd doctor`, project registration (including server-side `hashd project add --clone <url> --name <name>`), `hashd project reqs set` / `spec set`, Web UI, and first-story instructions (#4131).
+
+- **Agent sign-in methods policy.** Individual agent sign-in methods (`manual`, `push`, `proxy`, `paste`, `project-key`, `server-key`) can be disabled and re-enabled server-wide on every server with `hashd agents methods` (`disable` / `enable`); on a team server, an administrator also has the **Sign-in methods** switches on the Team keys settings page (the TUI does not change the policy). Web and TUI show a turned-off method greyed out with `disabled by admin`; a sign-in already stored for a turned-off method stays stored and unused, and a run that would need it is refused. All methods remain allowed by default (#4126).
+
+- **A team server's own host no longer needs a sign-in.** A team server is upgraded, restarted, stopped and backed up on its own host without a sign-in; from any other machine nothing changes; the first upgrade from 0.11.0 still needs the sign-in (#4112).
+
+- **Slack workspace connection.** A server administrator can connect hashd to a Slack workspace with `hashd connector slack`. This release only establishes the connection; hashd sends nothing to Slack yet (#4118).
+
+- **Bundled Temporal server upgraded to 1.31.5.** Includes upstream security fixes; the first start after upgrading copies the Temporal stores as a restore point, which takes time on a large store (#4117).
+
+- **Clearer merge-gate and human-review explanations, plus Web/TUI finding acceptance.** Secret-scan merge-gate blocks name each finding (#4115), reviewed secret-scan findings can be accepted directly from the Web and TUI with a reason (#4125), and human-review stops state what Approve accepts and why the run stopped (#4119).
+
+- **Import pickers offer only usable sources.** Web and TUI import pickers show only configured connectors and link to connector setup instead of listing unconfigured sources (#4121).
+
+- **Runner remote updates and move guidance.** `hashd project set-remote` updates runner clone origins so subsequent stories no longer fail with `origin_mismatch` (#4109), and clone-origin refusal messages print a runnable `hashd story runner set` command with the story reference (#4110).
+
+- **Documentation.** Added documentation for private container registries used by agents and gates (#4111).
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.0...v0.11.1
+
 ## v0.11.0 - 2026-12-05
 
 v0.11.0 runs the server stack as a user service on Linux and macOS, adds stored outbound proxy configuration and the `/mcp` assistant server with 13 acting/reading tools and 2 prompts, moves all connectors to stored per-user accounts (with Linear, Notion, Figma, Confluence, read-only agent tools and Linear event subscriptions), adds macOS Seatbelt stage isolation with attested code tools, rewrites pause as a boundary request, runs discovery/planning/chat on runners, and adds tracing, OTLP export, resource monitoring, flow reports, and Vitest/Playwright test adapters.

@@ -47,7 +47,7 @@ DELTA_VERSION="0.19.2"
 RIPGREP_VERSION="14.1.1"
 # Temporal is the execution engine's sidecar. Version pinned; bumps go
 # in a dedicated PR alongside the Go-side pin (server/internal/temporal).
-TEMPORAL_VERSION="1.31.2"
+TEMPORAL_VERSION="1.31.5"
 # Forge CLIs. hashd invokes these by absolute path out of TOOLS_DIR and never
 # from PATH, so a user's own gh/tea can neither shadow nor break it. A project
 # only needs its own forge's CLI; the rest are inert.
@@ -241,19 +241,19 @@ install_temporal() {
     case "$OS/$RAW_ARCH" in
         linux/x86_64|linux/amd64)
             target=linux_amd64
-            expected_sha="36d3227fbbc522409bd2ac259db58d23f190e83f55f1aebe85564190b34fae16"
+            expected_sha="fd61bf956f25bd1659df596a536f271c4da01c01787ae183e5752b2d0bf02cab"
             ;;
         linux/aarch64|linux/arm64)
             target=linux_arm64
-            expected_sha="662a79276ce97fac71637a76727278b28849078caa4dda25f3b7ba0567109e8b"
+            expected_sha="16784e4bf062aae31ae2967dea2da10c663fb1fd642536f0789174e44a5d71b8"
             ;;
         darwin/x86_64|darwin/amd64)
             target=darwin_amd64
-            expected_sha="502d711c882c5b906f948ea3c0607be9def95119c6a2130883b9c9c757dbc4cb"
+            expected_sha="6947cde0c2b03f34bc83c1cd37d6c4e96e1be3517064238ee3acaba4fa0d3182"
             ;;
         darwin/aarch64|darwin/arm64)
             target=darwin_arm64
-            expected_sha="cef6f8a28da8fe276b1b502062f05a0cff9466451d4f07f70ec1c5a0cbd3d4fb"
+            expected_sha="78f1718693324750312ab7c84ce52813cc4799103564981e201ba4827ba64bd1"
             ;;
         *)
             warn_temporal_install_failed "unsupported platform: $OS/$RAW_ARCH"

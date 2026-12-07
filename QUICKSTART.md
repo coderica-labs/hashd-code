@@ -2,7 +2,68 @@
 
 ## Install
 
-Install the server: **[docs/INSTALL.md](docs/INSTALL.md)**.
+**Prerequisites**
+
+- **Git 2.46 or newer** — hashd refuses an older Git. Ubuntu 24.04 ships 2.43.0
+  (add `ppa:git-core/ppa`, then upgrade git); Debian 12 ships 2.39.5.
+- **Node.js 20 or newer** — the agent CLIs are npm packages; that is the
+  agent's prerequisite, not hashd's. `hashd doctor` prints the exact
+  OS-correct install commands.
+- **A coding agent** — Claude Code by default
+  (`npm i -g @anthropic-ai/claude-code`), or Codex, Antigravity, OpenCode,
+  Kimi, Qwen, or Copilot.
+
+hashd installs everything else — Python, the forge CLIs (`gh`/`glab`/`bkt`/`tea`), diff tools — on its own.
+
+**Install**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
+```
+
+The installer puts `hashd` on your PATH, fetches the forge CLIs, starts the
+local hashd services, and finishes by running `hashd doctor`. It updates your
+shell startup files but cannot change the shell it ran in, so open a new
+terminal (or `source ~/.bashrc` / `~/.zshrc`) to get `~/.local/bin` on PATH
+before the next step.
+
+**Sign an agent in for hashd**
+
+```bash
+hashd agents login claude
+```
+
+hashd runs every agent from its own profile and never uses the agent CLI's
+own login on this machine, so signing the CLI in yourself
+(`claude auth login`) is not enough. `hashd doctor` prints this command when
+the sign-in is missing.
+
+Claude handles every stage out of the box. To use a different agent as your
+only one, sign it in the same way and point every stage at it — a sign-in
+alone does not change which agent the stages use:
+
+```bash
+hashd agents login codex
+hashd config stages-use codex
+```
+
+**Add a project**
+
+```bash
+hashd project add /path/to/your/repo
+```
+
+Scripted, clone and multi-repo forms: [Project Setup](#project-setup) below.
+
+**Open the Web UI**
+
+```bash
+hashd status
+```
+
+The `Server:` line prints the Web address. Open `/ui` at that address in a
+browser. The browser warns that the site is not trusted — hashd generates the
+server's certificate itself. Accept the warning and continue.
 
 ### Your first project
 
@@ -11,19 +72,19 @@ After installation, choose the interface you prefer:
 - **CLI:** run `hashd` in a terminal. With no projects registered, it shows the
   first-project command and team connection instructions. `hashd --help` always
   shows command help; scripts and redirected output retain normal help output.
-- **TUI:** run `hashd watch`. Without a selected project, it opens a welcome or
-  project picker. **Add a project** opens the existing setup interview in your
-  terminal, then returns to the TUI. Local connections can use a local path;
-  remote connections offer server-side cloning or uploading a local repository.
-- **Web:** open `/ui` at your installation's Web address. With no projects,
-  **Add a project** opens the existing project form. Existing projects take you
-  straight to the dashboard.
+- **TUI:** `hashd watch` requires a selected project, so add one first with
+  `hashd project add /path/to/your/repo` (or the Web form below), then run
+  `hashd watch` to open the dashboard.
+- **Web:** open `/ui` at the Web address `hashd status` prints on its
+  `Server:` line (see [Install](#install); the browser's certificate warning
+  is expected). With no projects, **Add a project** opens the existing project
+  form. Existing projects take you straight to the dashboard.
 
 Joining an existing team? Use its server address and access from your
 administrator; follow [Connect to a Server](#going-remote-connect-to-a-server).
 You do not need to register the team's projects again. Web's existing-repository
-path is on the server; CLI/TUI local-repository and upload paths are on the
-computer running the client. Use an absolute path in the TUI.
+path is on the server; the CLI's local-repository and upload paths are on the
+computer running the client.
 
 ## Project Setup
 
@@ -35,10 +96,11 @@ hashd project add /path/to/your/repo
 hashd project add /path/to/your/repo --no-interview --suggest
 hashd project add /path/to/your/repo --no-interview
 
-# Or clone and register in one step (works with any git host)
-hashd project add /path/to/repo --clone https://github.com/user/repo
-hashd project add /path/to/repo --clone https://gitlab.com/user/repo
-hashd project add /path/to/repo --clone https://bitbucket.org/team/repo
+# Or clone and register in one step (works with any https git host).
+# The server clones into ~/.hashd/repos/<name>; no local path is needed.
+hashd project add --clone https://github.com/user/repo --name myrepo
+hashd project add --clone https://gitlab.com/user/repo --name myrepo
+hashd project add --clone https://bitbucket.org/team/repo --name myrepo
 
 # Multi-repo/container onboarding controls
 hashd project add /path/to/platform --primary backend --active frontend
@@ -93,10 +155,13 @@ Then enter `task test` when prompted during project setup.
 ## Option A: CLI Workflow
 
 ```bash
-# Create requirements file in your repo (optional but recommended).
-# Before registration, edit <your-repo>/REQS.md directly.
-# After registration, use the server-backed artifact editor:
-hashd project reqs edit
+# Write your requirements draft outside the managed repo (optional but
+# recommended) -- e.g. /tmp/REQS.md. After registration the repo must stay
+# clean (hashd commits the document itself), so editing REQS.md inside the
+# repo and submitting it is rejected:
+hashd project reqs set --file /tmp/REQS.md   # or: hashd project reqs set < /tmp/REQS.md
+# To edit interactively, use the requirements editor in the TUI
+# (Artifacts menu) or the Web (REQS.md tab of the Plan page).
 
 # Inspect the configured requirements artifact
 hashd project reqs show
