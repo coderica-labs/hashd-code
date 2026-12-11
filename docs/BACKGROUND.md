@@ -26,6 +26,13 @@ The service sees only its own environment: the `PATH` and
 `XDG_CONFIG_HOME` of the shell that ran the installer, not your login shell's
 other variables. Give agents
 anything else they need with `hashd project env set`.
+At each start the server, and every runner, also asks your login shell for its
+`PATH` and appends the folders it searches that the service's own `PATH` lacks,
+so a tool installed later into a new folder (such as `~/go/bin`) is found after
+`hashd restart`; its own entries and their order are kept, and if the shell
+cannot be read (one read, bounded by `timeouts.cli.login_shell_path_read`) it
+says so once in its log and starts with what it has.
+`hashd doctor` shows the search path in use (**search path**).
 
 To leave the server out of your service manager, install with
 `--without-service`. `hashd service install` registers it later, and `hashd
@@ -53,8 +60,7 @@ shell's profile. A runner `hashd runner start` started in the background is
 stopped first, so two never run. Run the command again after changing any of
 these (connecting the runner to another server included), or to repair the
 registration: it replaces the unit with one correct one.
-A unit named `hashd-runner` written by hand from earlier versions of REMOTE.md
-is replaced the same way.
+A unit named `hashd-runner` written by hand is replaced the same way.
 On macOS the service is the launchd agent `hashd-runner`
 (`~/Library/LaunchAgents/hashd-runner.plist`), which runs only while its user
 is logged in, so a Mac runner must stay logged in.

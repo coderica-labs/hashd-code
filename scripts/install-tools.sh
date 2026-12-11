@@ -62,6 +62,16 @@ BROWSER_NODE_VERSION="26.14.0"
 BROWSER_NODE_SHA_LINUX_X64="a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c"
 BROWSER_NODE_SHA_LINUX_ARM64="206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7"
 BROWSER_NODE_SHA_DARWIN_ARM64="1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe"
+# Node's Linux builds link libatomic.so.1, which minimal images (Ubuntu's
+# among them) do not ship; the runtime carries its own copy in node/lib-hashd.
+# Julia's CompilerSupportLibraries_jll publishes it, built against glibc 2.17,
+# in a gzip tarball: gzip is the one decompressor a stock image has. The
+# checksum pins the archive and so its member lib/libatomic.so.1.2.0. The
+# library's ABI is stable, so this pin does not move with BROWSER_NODE_VERSION.
+BROWSER_NODE_LIBATOMIC_URL_LINUX_X64="https://github.com/JuliaBinaryWrappers/CompilerSupportLibraries_jll.jl/releases/download/CompilerSupportLibraries-v1.5.8%2B0/CompilerSupportLibraries.v1.5.8.x86_64-linux-gnu-libgfortran5.tar.gz"
+BROWSER_NODE_LIBATOMIC_SHA_LINUX_X64="3ca5094dccdab7cdc190a8d429922dcf26587888197d39fd72a241bca0820433"
+BROWSER_NODE_LIBATOMIC_URL_LINUX_ARM64="https://github.com/JuliaBinaryWrappers/CompilerSupportLibraries_jll.jl/releases/download/CompilerSupportLibraries-v1.5.8%2B0/CompilerSupportLibraries.v1.5.8.aarch64-linux-gnu-libgfortran5.tar.gz"
+BROWSER_NODE_LIBATOMIC_SHA_LINUX_ARM64="1f53f127e6cf9b339af73f165246c2d51d4f701dbebd17c28ff03470216a62e6"
 
 log() {
     # Single-line status prefix so source and wheel flows render consistently.
@@ -996,18 +1006,33 @@ install_forge_clis() {
     return 0
 }
 
+# browser_node <root> [args...] runs the browser runtime's Node with its private
+# libraries (node/lib-hashd, Linux only) first on the library path. The
+# published playwright-cli wrapper (BROWSER_WRAPPER) does the same inline.
+browser_node() {
+    local root="$1"
+    shift
+    if [ -d "$root/node/lib-hashd" ]; then
+        LD_LIBRARY_PATH="$root/node/lib-hashd${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$root/node/bin/node" "$@"
+    else
+        "$root/node/bin/node" "$@"
+    fi
+}
+
 verify_playwright_runtime() (
     local root="$1"
     export PLAYWRIGHT_BROWSERS_PATH="$root/browsers" NO_UPDATE_NOTIFIER=1
-    "$root/node/bin/node" "$root/node_modules/@playwright/cli/playwright-cli.js" --version || exit 1
+    browser_node "$root" "$root/node_modules/@playwright/cli/playwright-cli.js" --version || exit 1
     # Also checks reuse: a CLI version alone does not prove its browser files
     # still exist or that the OS can launch them. No server or network required.
-    "$root/node/bin/node" - "$root" <<'BROWSER_SMOKE'
+    browser_node "$root" - "$root" <<'BROWSER_SMOKE'
 const root = process.argv[2];
 const {chromium} = require(root + '/node_modules/playwright');
 const timer = setTimeout(() => { console.error('Browser installation smoke timed out'); process.exit(1); }, 30000);
 (async () => {
-    const browser = await chromium.launch({headless: true, timeout: 15000});
+    // With Chromium's sandbox on, as hashd runs it: Playwright launches with
+    // it off by default, which would pass on a host that refuses the sandbox.
+    const browser = await chromium.launch({headless: true, timeout: 15000, chromiumSandbox: true});
     try {
         const page = await browser.newPage();
         page.setDefaultTimeout(5000);
@@ -1036,137 +1061,244 @@ browser_package_manager() {
     done
 }
 
-# browser_apt_table <root> prints, one per line, every package the pinned
-# Playwright's install-deps installs for the headless shell on this host. The
-# table is Playwright's own and has no listing command; install-deps runs
-# "apt-get update && apt-get install ... <packages>" through sudo, su or, as
-# root, sh. Shims for sudo, su and apt-get first on PATH record the packages:
-# nothing runs as root and nothing is installed.
-browser_apt_table() {
-    local shim="$1/apt-table"
-    mkdir -p "$shim" || return 1
-    cat >"$shim/sudo" <<'APT_TABLE_SUDO'
-#!/bin/sh
-[ "$1" != -- ] || shift
-exec "$@"
-APT_TABLE_SUDO
-    cat >"$shim/su" <<'APT_TABLE_SU'
-#!/bin/sh
-# su root -c <command>
-exec sh -c "$3"
-APT_TABLE_SU
-    cat >"$shim/apt-get" <<'APT_TABLE_APT'
-#!/bin/sh
-[ "$1" = install ] || exit 0
-shift
-for arg; do
-    case "$arg" in -*) ;; *) printf '%s\n' "$arg" ;; esac
-done >"$BROWSER_APT_TABLE"
-APT_TABLE_APT
-    chmod +x "$shim/sudo" "$shim/su" "$shim/apt-get" || return 1
-    PATH="$shim:$PATH" BROWSER_APT_TABLE="$shim/packages" NO_UPDATE_NOTIFIER=1 \
-        "$1/node/bin/node" "$1/node_modules/playwright/cli.js" install-deps chromium-headless-shell \
-        </dev/null >/dev/null 2>&1 || return 1
-    cat "$shim/packages"
+# browser_apt_packages <root> <soname>... prints, one per line, the apt
+# package that provides each missing shared library on this host, from the
+# pinned Playwright's own library-to-package table (lib2package) for its host
+# platform. Playwright keeps that table private: install-deps installs whole
+# groups, and its tools group adds xvfb and fonts to every list; its host
+# check, the table's one reader, looks for the headless shell where this
+# version does not unpack it. The table is a plain object literal in the
+# bundle, evaluated alone. Fails, printing nothing, when the bundle's layout
+# differs or a library has no entry; the caller then names the libraries and
+# leaves their install to the operator.
+browser_apt_packages() {
+    local root="$1"
+    shift
+    NO_UPDATE_NOTIFIER=1 browser_node "$root" - "$root" "$@" <<'BROWSER_APT_PACKAGES'
+const [root, ...missing] = process.argv.slice(2);
+const fs = require('fs'), vm = require('vm');
+const bundle = root + '/node_modules/playwright-core/lib/coreBundle.js';
+const {hostPlatform} = require(bundle).utils;
+const source = fs.readFileSync(bundle, 'utf8');
+const start = source.indexOf('"packages/playwright-core/src/server/registry/nativeDeps.ts"() {');
+const end = source.indexOf('// packages/playwright-core/src/server/registry/dependencies.ts', start);
+const body = start < 0 || end < 0 ? null : /\(\) \{([\s\S]*)\}\s*\}\);\s*$/.exec(source.slice(start, end));
+if (!body) process.exit(1);
+const table = vm.runInNewContext('var deps;' + body[1] + ';deps', {})[hostPlatform]?.lib2package;
+const packages = missing.map(lib => table?.[lib]);
+if (!packages.every(Boolean)) process.exit(1);
+console.log([...new Set(packages)].join('\n'));
+BROWSER_APT_PACKAGES
+}
+
+# browser_package_installed <manager> <package> succeeds when the package (on
+# rpm, any capability, such as 'libgbm.so.1()(64bit)') is installed. The setup
+# command names only what is missing: an install of an installed package
+# upgrades it when a newer version is available.
+browser_package_installed() {
+    case "$1" in
+        apt-get) [ "$(dpkg-query -W -f='${db:Status-Status}' "$2" 2>/dev/null)" = installed ] ;;
+        dnf|zypper) rpm -q --whatprovides "$2" >/dev/null 2>&1 ;;
+        apk) apk info -e "$2" >/dev/null 2>&1 ;;
+        pacman) pacman -Q "$2" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+# browser_setup_hint prints the `hashd browser setup` command line that
+# installs what check_browser_libraries found missing: sudo, the absolute
+# hashd, and HASHD_TOOLS_DIR when the tools dir is not the default. Shell twin
+# of config.BrowserSetupCommand (server/internal/config), which doctor shows.
+browser_setup_hint() {
+    local hashd="${HASHD_PACKAGE_BIN_DIR:+$HASHD_PACKAGE_BIN_DIR/hashd}" tools
+    [ -n "$hashd" ] || hashd="$(command -v hashd || echo hashd)"
+    tools="$(cd "$TOOLS_DIR" && pwd)"
+    if [ "$tools" = "$HOME/.hashd/tools/bin" ]; then
+        printf 'sudo %q browser setup\n' "$hashd"
+    else
+        printf 'sudo HASHD_TOOLS_DIR=%q %q browser setup\n' "$tools" "$hashd"
+    fi
 }
 
 # Fails, without launching the browser, when the downloaded headless shell
-# links against shared libraries this host lacks. Names the libraries and, on a
-# recognized package manager, the one command that recovers them.
-# On apt the names come from the pinned Playwright's own table, checked by
-# apt-get's simulation: Ubuntu 24.04 renamed several libraries with a t64
-# suffix, and a plain list fails there. A simulation that lists no packages
-# failed (lists cleared, as on slim images, or stale; a package with no
-# installation candidate; unmet dependencies), and its error does not name the
-# whole set; the command then refreshes the lists and installs the whole
-# table, which apt skips where already installed. dnf, zypper and apk install by soname; pacman finds
-# each library's package in its file database, synced first. A check that
-# cannot run fails too, so the smoke never stands in for it.
+# links against shared libraries this host lacks, and names the libraries.
+# On a recognized package manager it also sets browser_setup_command, the one
+# root-form command (no sudo; `hashd browser setup` runs it as root) that
+# installs them and, when fc-list is missing or lists no font, a font so pages
+# render text. A missing font alone does not fail: the command is set and
+# recorded with a successful outcome.
+# On apt each library's package comes from the pinned Playwright's own table
+# (browser_apt_packages): Ubuntu 24.04 renamed several libraries with a t64
+# suffix, and a plain list fails there. The command refreshes the lists first,
+# since nothing has checked them. dnf, zypper and apk install by soname;
+# pacman finds each library's package in its file database, synced first.
+# Packages already installed are left out (browser_package_installed). A check
+# that cannot run fails too, so the smoke never stands in for it, except with
+# a second argument, started: the browser has already started, so without ldd
+# only the font is checked.
 check_browser_libraries() {
-    local root="$1" binary report reports="" missing lib manager out packages="" command="" refresh=""
+    local root="$1" started="${2:-}" binary report reports="" evidence="" missing="" lib manager out packages="" command="" font=""
     if ! command -v ldd >/dev/null 2>&1; then
-        browser_failure="the browser's shared libraries could not be checked: ldd is not installed"
-        echo "Cannot check the browser's shared libraries: ldd is not installed." >&2
-        echo "It ships with the system C library tools; install them with your system package manager, then re-run the installer." >&2
-        return 1
-    fi
-    for binary in "$root"/browsers/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell; do
-        [ -f "$binary" ] || continue
-        # ldd exits 0 when it lists missing libraries and non-zero only when it
-        # cannot inspect the file.
-        if ! report="$(ldd "$binary" 2>&1)"; then
-            browser_failure="the browser's shared libraries could not be checked: ldd could not inspect $binary"
-            echo "Cannot check the browser's shared libraries: ldd could not inspect $binary:" >&2
-            printf '%s\n' "$report" >&2
+        if [ -z "$started" ]; then
+            browser_failure="the browser's shared libraries could not be checked: ldd is not installed"
+            echo "Cannot check the browser's shared libraries: ldd is not installed." >&2
+            echo "It ships with the system C library tools; install them with your system package manager, then re-run the installer." >&2
             return 1
         fi
-        reports="$reports$report"$'\n'
-    done
-    if [ -z "$reports" ]; then
-        browser_failure="the browser's shared libraries could not be checked: the download has no headless shell under $root/browsers"
-        echo "Cannot check the browser's shared libraries: the download has no headless shell under $root/browsers." >&2
-        return 1
-    fi
-    missing="$(printf '%s' "$reports" | awk '$2 == "=>" && $3 == "not" && $4 == "found" { print $1 }' | sort -u)"
-    [ -n "$missing" ] || return 0
-    manager="$(browser_package_manager)"
-    case "$manager" in
-        apt-get)
-            # Exits 1 when it reports missing packages and when the
-            # simulation fails; both reports go to stdout. LC_ALL=C keeps
-            # apt's output unlocalized.
-            out="$(LC_ALL=C NO_UPDATE_NOTIFIER=1 "$root/node/bin/node" "$root/node_modules/playwright/cli.js" \
-                install-deps --dry-run chromium-headless-shell 2>/dev/null |
-                awk '/^Missing system dependencies/ { listed = 1; next } listed && /^  / { print $1 }')" || true
-            if [ -z "$out" ]; then
-                refresh="sudo apt-get update && "
-                out="$(browser_apt_table "$root")" || out=""
+    else
+        for binary in "$root"/browsers/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell; do
+            [ -f "$binary" ] || continue
+            # ldd exits 0 when it lists missing libraries and non-zero only when it
+            # cannot inspect the file.
+            if ! report="$(ldd "$binary" 2>&1)"; then
+                browser_failure="the browser's shared libraries could not be checked: ldd could not inspect $binary"
+                echo "Cannot check the browser's shared libraries: ldd could not inspect $binary:" >&2
+                printf '%s\n' "$report" >&2
+                return 1
             fi
-            for lib in $out; do
-                [[ "$lib" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || { packages=""; break; }
-                packages="$packages $lib"
-            done
-            ;;
-        dnf|zypper|apk|pacman)
-            for lib in $missing; do
-                [[ "$lib" =~ ^[A-Za-z0-9_+-][A-Za-z0-9_+.-]*\.so(\.[0-9]+)*$ ]] || { packages=""; break; }
-                case "$manager" in
-                    apk) packages="$packages so:$lib" ;;
-                    pacman) packages="$packages usr/lib/$lib" ;;
-                    *) packages="$packages '$lib()(64bit)'" ;;
-                esac
-            done
-            ;;
-    esac
-    if [ -n "$packages" ]; then
+            reports="$reports$report"$'\n'
+            # The raw report under its own invocation, for the record's output.
+            evidence="$evidence\$ ldd $(printf '%q' "$binary")"$'\n'"$report"$'\n'
+        done
+        if [ -z "$reports" ]; then
+            browser_failure="the browser's shared libraries could not be checked: the download has no headless shell under $root/browsers"
+            echo "Cannot check the browser's shared libraries: the download has no headless shell under $root/browsers." >&2
+            return 1
+        fi
+        missing="$(printf '%s' "$reports" | awk '$2 == "=>" && $3 == "not" && $4 == "found" { print $1 }' | sort -u)"
+    fi
+    manager="$(browser_package_manager)"
+    if ! command -v fc-list >/dev/null 2>&1 || [ -z "$(fc-list 2>/dev/null)" ]; then
         case "$manager" in
-            apk) command="sudo apk add$packages" ;;
-            pacman) command="sudo pacman -Fy && sudo pacman -S --needed \$(pacman -Fq$packages)" ;;
-            *) command="${refresh}sudo $manager install -y$packages" ;;
+            apt-get) font=fonts-dejavu-core ;;
+            dnf) font=dejavu-sans-fonts ;;
+            zypper) font=dejavu-fonts ;;
+            apk) font=font-dejavu ;;
+            pacman) font=ttf-dejavu ;;
+        esac
+        [ -z "$font" ] || ! browser_package_installed "$manager" "$font" || font=""
+    fi
+    if [ -n "$missing" ]; then
+        case "$manager" in
+            apt-get)
+                # shellcheck disable=SC2086 # one argument per library
+                out="$(browser_apt_packages "$root" $missing 2>/dev/null)" || out=""
+                for lib in $out; do
+                    [[ "$lib" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || { packages=""; break; }
+                    browser_package_installed apt-get "$lib" || packages="$packages $lib"
+                done
+                ;;
+            dnf|zypper|apk|pacman)
+                for lib in $missing; do
+                    [[ "$lib" =~ ^[A-Za-z0-9_+-][A-Za-z0-9_+.-]*\.so(\.[0-9]+)*$ ]] || { packages=""; break; }
+                    case "$manager" in
+                        apk) packages="$packages so:$lib" ;;
+                        pacman) packages="$packages usr/lib/$lib" ;;
+                        *) browser_package_installed "$manager" "$lib()(64bit)" || packages="$packages '$lib()(64bit)'" ;;
+                    esac
+                done
+                ;;
         esac
     fi
+    if [ -n "$packages" ] || [ -n "$font" ]; then
+        case "$manager" in
+            apk) command="apk add${font:+ $font}$packages" ;;
+            pacman)
+                command="pacman -S --needed --noconfirm${font:+ $font}"
+                [ -z "$packages" ] || command="pacman -Fy && $command \$(pacman -Fq$packages)"
+                ;;
+            # --no-upgrade: a package installed meanwhile stays at its version.
+            apt-get) command="apt-get update && apt-get install -y --no-upgrade$packages${font:+ $font}" ;;
+            *) command="$manager install -y$packages${font:+ $font}" ;;
+        esac
+    fi
+    browser_setup_command="$command"
+    if [ -z "$missing" ]; then
+        if [ -n "$font" ]; then
+            echo "This host has no font for the browser to render page text with. \`hashd browser setup\` installs one." >&2
+            browser_setup_hint_line >&2
+        fi
+        return 0
+    fi
+    browser_kind=libraries
+    browser_output="${evidence%$'\n'}"
     browser_failure="the browser cannot start: this host is missing these shared libraries: $(printf '%s\n' "$missing" | paste -sd ' ' -)"
-    browser_failure_command="$command"
+    browser_root_failure
     echo "The browser cannot start: this host is missing these shared libraries:" >&2
     printf '  %s\n' $missing >&2
-    if [ -n "$command" ]; then
-        echo "Install them, then re-run the installer:" >&2
-        echo "  $command" >&2
+    if [ "$browser_kind" = root ]; then
+        echo "${browser_failure#the browser cannot start: }" >&2
+    elif [ -n "$packages" ]; then
+        # The command comes from whoever reports this attempt: its record may
+        # not be the tools dir's by then (install_browser_runtime).
+        echo "\`hashd browser setup\` installs them; then re-run the installer." >&2
     else
         echo "Install them with your system package manager, then re-run the installer." >&2
     fi
     return 1
 }
 
+# browser_root_failure: when this runs as root, the browser cannot start
+# whatever else is wrong, since Chromium does not start its sandbox for root
+# and hashd never turns it off. `hashd browser setup` cannot change that, so
+# this reason replaces the libraries or sandbox one, whose remedy is setup.
+browser_root_failure() {
+    [ "$(id -u)" = 0 ] || return 0
+    browser_kind=root
+    browser_failure="the browser cannot start: hashd is running as root, and the browser's sandbox does not start for root; run hashd as an ordinary user"
+}
+
+# browser_smoke <root> runs the sandbox-on smoke (verify_playwright_runtime),
+# printing its output. On failure it keeps that output in browser_output and
+# names the kind of start failure, if any (browser_smoke_failure).
+browser_smoke() {
+    if browser_output="$(verify_playwright_runtime "$1" 2>&1)"; then
+        printf '%s\n' "$browser_output"
+        browser_output=
+        return 0
+    fi
+    printf '%s\n' "$browser_output" >&2
+    browser_smoke_failure
+    return 1
+}
+
+# BROWSER_USERNS_SYSCTL reads 1 where AppArmor restricts unprivileged user
+# namespaces. Shell twin of config.AppArmorUsernsSysctl.
+BROWSER_USERNS_SYSCTL="/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+
+# browser_smoke_failure names why the smoke's sandbox-on start failed, from
+# browser_output: root, AppArmor refusing the sandbox (kind sandbox, which
+# `hashd browser setup` lifts), the system refusing it otherwise (kind
+# sandbox_refused, which setup cannot lift), or none of these (no kind).
+browser_smoke_failure() {
+    case "$browser_output" in
+        *"No usable sandbox"*)
+            browser_kind=sandbox_refused
+            browser_failure="the browser cannot start: the system refused its sandbox (No usable sandbox)"
+            if [ "$(cat "$BROWSER_USERNS_SYSCTL" 2>/dev/null)" = 1 ]; then
+                browser_kind=sandbox
+                browser_failure="$browser_failure; this host allows the sandbox's user namespace only for programs with an AppArmor profile"
+            fi
+            ;;
+    esac
+    browser_root_failure
+}
+
 # The outcome of the last browser install attempt, read by `hashd doctor` (config.ReadBrowserInstallStatus). One key=value
-# per line: outcome (succeeded or failed) and, for a failure, the reason naming
-# the step that failed and, where check_browser_libraries named one, the
-# command that recovers the missing libraries. The name must not
+# per line: outcome (succeeded or failed); for a failure, the reason naming
+# the step that failed, and, when the installed browser cannot start, its
+# kind (libraries, sandbox, sandbox_refused or root: what dist/install.sh
+# stops on, offering setup for libraries and sandbox)
+# and the failing command's output (output: backslashes doubled and newlines
+# written as \n, so printf %b reads it back); and, on either outcome, wherever
+# check_browser_libraries named one, the root-form command (no sudo) that
+# installs the shared libraries and the font the host lacks, which
+# `hashd browser setup` runs as root. The name must not
 # match .playwright.* or .playwright-link.*, the staging files a failed install
 # may not leave behind.
 BROWSER_INSTALL_STATUS=".browser-install-status"
 
-# write_browser_install_status <outcome> [reason] [command] replaces the record
+# write_browser_install_status <outcome> [reason] [command] [kind] [output] replaces the record
 # in one rename, so a reader sees the previous record or this one, never half.
 # Each writer stages its own file: installers may run concurrently, and a
 # shared staging name would let one truncate or rename another's record. The
@@ -1174,7 +1306,9 @@ BROWSER_INSTALL_STATUS=".browser-install-status"
 # own attempt names a private file in HASHD_BROWSER_INSTALL_RESULT, which gets
 # a copy of this attempt's record (dist/install.sh does).
 write_browser_install_status() {
-    local file="$TOOLS_DIR/$BROWSER_INSTALL_STATUS" reason="${2:-}" command="${3:-}" nl=$'\n' staged
+    local file="$TOOLS_DIR/$BROWSER_INSTALL_STATUS" reason="${2:-}" command="${3:-}" kind="${4:-}" output="${5:-}" nl=$'\n' staged
+    output="${output//\\/\\\\}"
+    output="${output//$nl/\\n}"
     if ! staged="$(mktemp "$file.XXXXXX")"; then
         echo "Could not record the browser install outcome in $file" >&2
         return 1
@@ -1184,6 +1318,8 @@ write_browser_install_status() {
         # One line per value: a newline would start a new key.
         [ -z "$reason" ] || printf 'reason=%s\n' "${reason//$nl/ }"
         [ -z "$command" ] || printf 'command=%s\n' "${command//$nl/ }"
+        [ -z "$kind" ] || printf 'kind=%s\n' "$kind"
+        [ -z "$output" ] || printf 'output=%s\n' "$output"
     } >"$staged" || ! chmod 644 "$staged" ||
         ! { [ -z "${HASHD_BROWSER_INSTALL_RESULT:-}" ] || cp "$staged" "$HASHD_BROWSER_INSTALL_RESULT"; } ||
         ! mv -f "$staged" "$file"; then
@@ -1214,9 +1350,9 @@ finish_playwright_install() {
     [ -z "$tmp" ] || rm -rf "$tmp"
     [ -z "$link" ] || rm -f "$link"
     if [ "$status" -eq 0 ]; then
-        write_browser_install_status succeeded
+        write_browser_install_status succeeded "" "$browser_setup_command"
     else
-        write_browser_install_status failed "$browser_failure" "$browser_failure_command"
+        write_browser_install_status failed "$browser_failure" "$browser_setup_command" "$browser_kind" "$browser_output"
     fi
 }
 
@@ -1224,19 +1360,25 @@ install_playwright() (
     # Subshell owns temporary files/traps; a failed upgrade leaves the old
     # executable and its browser untouched. Old runtimes may still own sessions.
     set -e
-    local platform expected_sha script_dir lock_dir runtime identity installed prefix
-    # The EXIT trap reads tmp, link and the browser_failure pair, so they are
-    # not local: when the caller redirects this call
-    # (install_playwright 2>file), errexit from a builtin or function unwinds
-    # locals before the trap runs. The subshell keeps them from reaching the
-    # caller. browser_failure names the step running now, so whichever step
+    local platform expected_sha libatomic_url="" libatomic_sha="" script_dir lock_dir runtime identity installed prefix reused=0
+    # The EXIT trap reads tmp, link, browser_failure, browser_setup_command,
+    # browser_kind and browser_output, so they are not local: when the caller
+    # redirects this call (install_playwright 2>file), errexit from a builtin
+    # or function unwinds locals before the trap runs. The subshell keeps them
+    # from reaching the caller. browser_failure names the step running now, so whichever step
     # fails, the recorded reason is that step's.
-    tmp= link= browser_failure_command=
+    tmp= link= browser_setup_command= browser_kind= browser_output=
     browser_failure="could not create a browser staging directory in $TOOLS_DIR"
     trap 'finish_playwright_install $?' EXIT
     case "$OS/$RAW_ARCH" in
-        linux/x86_64|linux/amd64) platform=linux-x64; expected_sha="$BROWSER_NODE_SHA_LINUX_X64" ;;
-        linux/aarch64|linux/arm64) platform=linux-arm64; expected_sha="$BROWSER_NODE_SHA_LINUX_ARM64" ;;
+        linux/x86_64|linux/amd64)
+            platform=linux-x64; expected_sha="$BROWSER_NODE_SHA_LINUX_X64"
+            libatomic_url="$BROWSER_NODE_LIBATOMIC_URL_LINUX_X64"; libatomic_sha="$BROWSER_NODE_LIBATOMIC_SHA_LINUX_X64"
+            ;;
+        linux/aarch64|linux/arm64)
+            platform=linux-arm64; expected_sha="$BROWSER_NODE_SHA_LINUX_ARM64"
+            libatomic_url="$BROWSER_NODE_LIBATOMIC_URL_LINUX_ARM64"; libatomic_sha="$BROWSER_NODE_LIBATOMIC_SHA_LINUX_ARM64"
+            ;;
         darwin/aarch64|darwin/arm64) platform=darwin-arm64; expected_sha="$BROWSER_NODE_SHA_DARWIN_ARM64" ;;
         *)
             browser_failure="unsupported browser platform: $OS/$RAW_ARCH"
@@ -1251,16 +1393,41 @@ install_playwright() (
     browser_failure="the browser lock files package.json and package-lock.json are missing from $lock_dir"
     cp "$lock_dir/package.json" "$lock_dir/package-lock.json" "$tmp/"
     browser_failure="could not compute the browser runtime identity (sha256sum or shasum is required)"
-    # Include the wrapper/smoke revision and Node asset in the installed identity.
-    printf '%s\n' "wrapper-v1 $expected_sha" > "$tmp/identity"
+    # Include the wrapper/smoke revision and the Node and libatomic assets in
+    # the installed identity.
+    printf '%s\n' "wrapper-v2 $expected_sha $libatomic_sha" > "$tmp/identity"
     cat "$tmp/package.json" "$tmp/package-lock.json" >> "$tmp/identity"
     identity="$(sha256_file "$tmp/identity")"
     installed="$(readlink "$TOOLS_DIR/playwright-cli" || true)"
     runtime="$TOOLS_DIR/$(dirname "${installed:-missing}")"
+    browser_failure="the browser smoke test failed: the headless browser did not start or could not drive a page"
     if [ -n "$installed" ] && [ -x "$runtime/playwright-cli" ] && [ -f "$runtime/identity" ] && \
-        [ "$(sha256_file "$runtime/identity")" = "$identity" ] && verify_playwright_runtime "$runtime"; then
+        [ "$(sha256_file "$runtime/identity")" = "$identity" ]; then
+        # browser_smoke and check_browser_libraries check each of their own
+        # steps, so the `if` and `||` cost them no errexit.
+        if browser_smoke "$runtime"; then
+            reused=1
+        elif [ -z "$browser_kind" ] && [ "$OS" = linux ]; then
+            # A start failing for no named reason may be a library removed
+            # since the install, which a fresh download would lack too.
+            browser_failure="the browser's shared libraries could not be checked"
+            check_browser_libraries "$runtime" || :
+        fi
+        # This release's runtime refused to start for a named reason: a fresh
+        # download of the same runtime would meet the same refusal.
+        [ -z "$browser_kind" ] || exit 1
+    fi
+    if [ "$reused" = 1 ]; then
+        # The runtime starts, so its libraries are present; the check still
+        # records a missing font for `hashd browser setup`, with or without
+        # ldd: the start has already shown the libraries are there.
+        if [ "$OS" = linux ]; then
+            browser_failure="the browser's shared libraries could not be checked"
+            check_browser_libraries "$runtime" started
+        fi
         log "playwright" "locked runtime already installed"
     else
+        browser_output=
         runtime="$tmp"
         browser_failure="the Node.js $BROWSER_NODE_VERSION download for the browser runtime failed"
         curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 \
@@ -1271,11 +1438,28 @@ install_playwright() (
             echo "Node SHA256 mismatch; browser installation refused" >&2
             exit 1
         fi
+        if [ -n "$libatomic_url" ]; then
+            browser_failure="the libatomic download for the browser runtime failed"
+            curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 "$libatomic_url" -o "$tmp/libatomic.tar.gz"
+            if [ "$(sha256_file "$tmp/libatomic.tar.gz")" != "$libatomic_sha" ]; then
+                browser_failure="the libatomic download did not match its pinned SHA256 checksum"
+                echo "libatomic SHA256 mismatch; browser installation refused" >&2
+                exit 1
+            fi
+        fi
         browser_failure="the downloaded Node.js $BROWSER_NODE_VERSION could not be unpacked or run"
         mkdir "$tmp/node"
         tar -xzf "$tmp/node.tar.gz" --strip-components=1 -C "$tmp/node"
         rm "$tmp/node.tar.gz"
-        [ "$("$tmp/node/bin/node" --version)" = "v$BROWSER_NODE_VERSION" ]
+        if [ -n "$libatomic_url" ]; then
+            mkdir "$tmp/node/lib-hashd"
+            tar -xzf "$tmp/libatomic.tar.gz" --strip-components=1 -C "$tmp/node/lib-hashd" lib/libatomic.so.1.2.0
+            mv "$tmp/node/lib-hashd/libatomic.so.1.2.0" "$tmp/node/lib-hashd/libatomic.so.1"
+            rm "$tmp/libatomic.tar.gz"
+        fi
+        browser_output="$(browser_node "$tmp" --version 2>&1)" && [ "$browser_output" = "v$BROWSER_NODE_VERSION" ] ||
+            { printf '%s\n' "$browser_output" >&2; exit 1; }
+        browser_output=
         export PLAYWRIGHT_BROWSERS_PATH="$tmp/browsers"
         export PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=30000
         export npm_config_fetch_retries=2 npm_config_fetch_timeout=60000
@@ -1285,7 +1469,7 @@ install_playwright() (
         # for a link and refuses the lock file ("Missing: .playwright.XXXXXX@
         # from lock file").
         prefix="$(cd "$tmp" && pwd -P)"
-        "$tmp/node/bin/node" "$tmp/node/lib/node_modules/npm/bin/npm-cli.js" ci \
+        browser_node "$tmp" "$tmp/node/lib/node_modules/npm/bin/npm-cli.js" ci \
             --prefix "$prefix" --ignore-scripts --no-audit --no-fund
         # Playwright's own post-download host check would print its own
         # install-deps and apt-get advice beside check_browser_libraries' one
@@ -1295,14 +1479,14 @@ install_playwright() (
         # "=" as an assignment, and $tmp lives under the operator's tools dir.
         browser_failure="the Chromium headless shell download failed"
         PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 \
-            "$tmp/node/bin/node" "$tmp/node_modules/playwright/cli.js" install chromium --only-shell
+            browser_node "$tmp" "$tmp/node_modules/playwright/cli.js" install chromium --only-shell
         # A missing library otherwise shows up only as a browser that will not start.
         if [ "$OS" = linux ]; then
             browser_failure="the browser's shared libraries could not be checked"
             check_browser_libraries "$tmp"
         fi
         browser_failure="the browser smoke test failed: the headless browser did not start or could not drive a page"
-        verify_playwright_runtime "$tmp"
+        browser_smoke "$tmp"
         browser_failure="the browser runtime could not be published to $TOOLS_DIR/playwright-cli"
         cat > "$tmp/playwright-cli" <<'BROWSER_WRAPPER'
 #!/usr/bin/env bash
@@ -1312,6 +1496,10 @@ if [ -L "$script" ]; then script="$(dirname "$script")/$(readlink "$script")"; f
 root="$(cd "$(dirname "$script")" && pwd)"
 export PLAYWRIGHT_BROWSERS_PATH="$root/browsers"
 export NO_UPDATE_NOTIFIER=1
+# The runtime's own libatomic (Linux only); see browser_node in install-tools.sh.
+if [ -d "$root/node/lib-hashd" ]; then
+    export LD_LIBRARY_PATH="$root/node/lib-hashd${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 exec "$root/node/bin/node" "$root/node_modules/@playwright/cli/playwright-cli.js" "$@"
 BROWSER_WRAPPER
         chmod 755 "$tmp/playwright-cli"
@@ -1329,6 +1517,46 @@ BROWSER_WRAPPER
     fi
 )
 
+# browser_setup_hint_line prints, indented, the browser_setup_hint command
+# labelled with the record it acts on: the tools dir's, which a concurrent
+# installer may have replaced. A caller that names its own record
+# (browser_caller_record) shows its own command, so nothing is printed then.
+browser_setup_hint_line() {
+    [ -z "${browser_caller_record:-}" ] || return 0
+    echo "      To fix it, run: $(browser_setup_hint)"
+    echo "      (it acts on the latest browser install record in $TOOLS_DIR: this attempt's unless another installer has finished since)"
+}
+
+# install_browser_runtime runs install_playwright and reports its failure. A
+# failure only warns: the outcome is in the record, which callers read. A
+# caller that names its own record (HASHD_BROWSER_INSTALL_RESULT:
+# dist/install.sh) stops on a browser that cannot start (any kind) and
+# reports it, with the setup command for its own record, so this neither
+# warns that the install goes on nor names a command then.
+install_browser_runtime() {
+    # Do not call the subshell as an `if` condition: bash would disable errexit
+    # throughout it, allowing a failed checksum/download to reach publication.
+    # The WARN reports this attempt, so it reads an invocation-owned copy of
+    # the record: a concurrent installer may replace the shared one.
+    set +e
+    browser_result="${HASHD_BROWSER_INSTALL_RESULT:-}" own_result= browser_caller_record="${HASHD_BROWSER_INSTALL_RESULT:-}"
+    [ -n "$browser_result" ] || { own_result="$(mktemp)"; browser_result="$own_result"; }
+    HASHD_BROWSER_INSTALL_RESULT="$browser_result" install_playwright
+    browser_status=$?
+    set -e
+    browser_kind="$(read_browser_install_status kind "$browser_result")"
+    if [ "$browser_status" -ne 0 ] && { [ -n "$own_result" ] || [ -z "$browser_kind" ]; }; then
+        browser_failure="$(read_browser_install_status reason "$browser_result")"
+        echo "WARN: browser installation failed (${browser_failure:-see error above}); existing runtime retained."
+        echo "      Browser validation will be skipped if unavailable. Re-run the installer after fixing the reported dependency."
+        case "$browser_kind" in
+            libraries|sandbox) browser_setup_hint_line ;;
+            root) echo "      Run hashd as an ordinary user; hashd never turns the browser's sandbox off." ;;
+        esac
+    fi
+    [ -z "$own_result" ] || rm -f "$own_result"
+}
+
 # ---------------------------------------------------------------------
 # --- Entry point ---
 #
@@ -1339,13 +1567,17 @@ BROWSER_WRAPPER
 # explicit platform/dest control (setup.sh and dist/build_wheel.sh use
 # this); `install-tools.sh temporal` vendors only the temporal sidecar
 # (the CI candidate-smoke gate uses this to leave its tool env otherwise
-# unchanged); a bare run installs everything, including pinned cbm in the
-# shared tools directory (or verifies the wheel's embedded copy);
+# unchanged); `install-tools.sh browser` installs only the browser runtime
+# (dist/install.sh runs it against the staged release before it replaces the
+# installed hashd); a bare run installs everything, including pinned cbm in
+# the shared tools directory (or verifies the wheel's embedded copy);
 # `install-tools.sh --without-browser` installs the
 # same set minus the browser runtime, leaving a published runtime and the
-# browser install record untouched (dist/install.sh passes it for its
-# --without-browser flag). Add future install_* calls here.
+# browser install record untouched (dist/install.sh always passes it, having
+# run the browser leg first or skipped it for its --without-browser flag).
+# Add future install_* calls here.
 # ---------------------------------------------------------------------
+
 if [[ "${1:-}" == "cbm" ]]; then
     shift
     install_cbm "$@"
@@ -1355,13 +1587,17 @@ if [[ "${1:-}" == "temporal" ]]; then
     install_temporal
     exit 0
 fi
+if [[ "${1:-}" == "browser" ]]; then
+    install_browser_runtime
+    exit 0
+fi
 without_browser=0
 if [[ "${1:-}" == "--without-browser" ]]; then
     without_browser=1
     shift
 fi
 if [[ -n "${1:-}" ]]; then
-    echo "install-tools: unknown subcommand: $1 (expected 'cbm', 'temporal', '--without-browser', or no argument)" >&2
+    echo "install-tools: unknown subcommand: $1 (expected 'cbm', 'temporal', 'browser', '--without-browser', or no argument)" >&2
     exit 2
 fi
 
@@ -1372,27 +1608,10 @@ install_ripgrep
 install_temporal
 install_forge_clis
 install_cbm --dest "${HASHD_PACKAGE_BIN_DIR:-$TOOLS_DIR}/codebase-memory-mcp"
-# Remote-only clients do not execute agents. Match dist/install.sh's existing
-# remote-host detection; local/source installs get the managed browser runtime
-# unless the operator asked for none. The skip is not an attempt, so it records
-# no outcome; dist/install.sh reports it.
-if [ "$without_browser" -eq 0 ] && { [ -z "${HASHD_SERVER_URL:-}" ] || grep -qE '://(127\.0\.0\.1|localhost|\[::1\])' <<<"$HASHD_SERVER_URL"; }; then
-    # Do not call the subshell as an `if` condition: bash would disable errexit
-    # throughout it, allowing a failed checksum/download to reach publication.
-    # The WARN reports this attempt, so it reads an invocation-owned copy of
-    # the record: a concurrent installer may replace the shared one.
-    set +e
-    browser_result="${HASHD_BROWSER_INSTALL_RESULT:-}" own_result=
-    [ -n "$browser_result" ] || { own_result="$(mktemp)"; browser_result="$own_result"; }
-    HASHD_BROWSER_INSTALL_RESULT="$browser_result" install_playwright
-    browser_status=$?
-    set -e
-    if [ "$browser_status" -ne 0 ]; then
-        browser_failure="$(read_browser_install_status reason "$browser_result")"
-        echo "WARN: browser installation failed (${browser_failure:-see error above}); existing runtime retained."
-        echo "      Browser validation will be skipped if unavailable. Re-run the installer after fixing the reported dependency."
-        echo "      Linux shared libraries may require your administrator; Hashd does not run sudo."
-    fi
-    [ -z "$own_result" ] || rm -f "$own_result"
+# Every install gets the managed browser runtime unless the operator asked for
+# none. The skip is not an attempt, so it records no outcome; dist/install.sh
+# reports it.
+if [ "$without_browser" -eq 0 ]; then
+    install_browser_runtime
 fi
 echo "Tool install complete."

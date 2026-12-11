@@ -9,9 +9,10 @@
 **Prerequisites**
 
 - **Git 2.46 or newer** — hashd refuses an older Git.
-  - Ubuntu 24.04 ships 2.43.0: add `ppa:git-core/ppa`, then upgrade git.
-  - Debian 12 ships 2.39.5.
-  - A minimal Linux image also needs `libatomic1` and the browser runtime's shared libraries; the installer and `hashd doctor` list any that are missing, with the command to install them.
+  - Supported: macOS, Arch Linux, Ubuntu 26.04 LTS, Fedora (current release).
+  - Best effort: Ubuntu 24.04 LTS (ships Git 2.43; add `ppa:git-core/ppa`, then upgrade git), Debian 12 (ships Git 2.39.5; build a newer Git from source), and any distribution whose own packages lack Git 2.46.
+  - The installer prints the commands for your system; [docs/INSTALL.md](docs/INSTALL.md) lists them all.
+  - A minimal Linux image also needs the browser runtime's shared libraries; the installer and `hashd doctor` list any that are missing, with the command to install them.
 - **Node.js 20 or newer** — the agent CLIs are npm packages; that is the agent's prerequisite, not hashd's. `hashd doctor` prints the exact OS-correct install commands.
 - **A working AI agent** — Claude Code by default (`npm i -g @anthropic-ai/claude-code`), or Codex, Antigravity, OpenCode, Kimi, Qwen, or Copilot; you can also [set different agents for different stages](docs/AGENT_MANAGEMENT.md).
 
@@ -38,7 +39,7 @@ to get `~/.local/bin` on PATH before the next step.
 hashd agents login claude
 ```
 
-hashd runs every agent from its own profile and never uses the agent CLI's own login on this machine, so signing the CLI in yourself (`claude auth login`) is not enough. `hashd doctor` prints this command when the sign-in is missing.
+hashd runs every agent from its own profile and never uses the agent CLI's own login on this machine, so signing the CLI in yourself (`claude auth login`) is not enough. `hashd doctor` prints this command when the sign-in is missing. On a team server, or with more than one runner, add `--push`: the server keeps the sign-in and every runner uses it. API keys, shared keys and gateways: [Sign your agents in](docs/AGENT_MANAGEMENT.md#authentication).
 
 Claude handles every stage out of the box. To use a different agent as your only one, sign it in the same way and point every stage at it — a sign-in alone does not change which agent the stages use:
 
@@ -467,21 +468,23 @@ The Telegram bot covers the full workflow from mobile. Send `/` for the button m
 
 1. Create a bot via [@BotFather](https://t.me/BotFather) (`/newbot`), copy the token:
    ```bash
-   hashd telegram bot <YOUR_TOKEN>
+   hashd connector telegram bot <YOUR_TOKEN>
    ```
 2. Start the bot:
    ```bash
-   hashd telegram start
+   hashd connector telegram start
    ```
 3. Pair your account:
    ```bash
-   hashd telegram connect
+   hashd connector telegram connect
    ```
    Open the bot privately, tap Start, and send the code.
 
 The bot also auto-starts when you run `hashd run`.
 
-Each user runs `hashd telegram connect`, opens the project’s bot privately, taps Start, and sends the code. Notifications go to that recipient’s bound account only while they can still read the project. Unbound users receive no Telegram notifications; there is no shared-chat fallback. This applies in solo mode too.
+Each user runs `hashd connector telegram connect`, opens the project’s bot privately, taps Start, and sends the code. Notifications go to that recipient’s bound account only while they can still read the project. Unbound users receive no Telegram notifications; there is no shared-chat fallback. This applies in solo mode too.
+
+**Alert messages:** once your account is paired, send the bot `notifications off` in your private chat to stop the messages it sends you unprompted -- alerts and attention pushes -- `notifications on` to start them again, or `notifications` to see whether they are on. Replies to your own commands are not affected. Turning them on sends only the alerts that show from then on, with no backlog of the ones skipped while they were off. Pairing, or pairing again, turns them on. In the Web, the Telegram card under Settings > Profile has an Alert messages switch that does the same.
 
 ### Slack
 
@@ -499,6 +502,10 @@ hashd-server holds one connection to a Slack workspace over Socket Mode, an outb
    ```
 
 Tokens are never taken as arguments or flags. `hashd connector slack status` shows the workspace, the bot, and whether the connection is established, with the reason when it is not. `hashd connector slack setup --clear` removes the connection, without a prompt.
+
+**Linking your account:** run `hashd connector slack connect` (or press "Get a pairing code" on the Slack card under Settings > Profile in the Web); it prints a short-lived pairing code. Open the hashd bot in a direct message -- the app's Home tab has a Messages tab for exactly that -- and send the code. The bot links your Slack account and confirms in the same conversation; `hashd connector slack status` then ends with `linked as <name> (<id>)`. `hashd connector slack disconnect` (or the card's disconnect) removes your own link again, without a prompt. For an app created before the app definition included the Messages tab, an administrator switches on App Home > Messages Tab in Slack, or people cannot message the bot.
+
+**Alert messages:** once your account is linked, each new alert addressed to you is sent once as a direct message from the bot -- the alert as the Notifications page shows it, with a link to its record in the Web UI. Those links need a `web.public_url` the operator set to an address people can reach (see [Public Web URL](docs/ARCHITECTURE.md#public-web-url)); while it is unset or points at a loopback address, the message arrives without the link. When the alert ends, the bot edits that message to add one line in the Notifications page's words: `Cleared.`, `Dismissed by <who> (<surface>).` or `Expired.` Send the bot `notifications off` to stop these messages, `notifications on` to start them again for the alerts that show from then on, or `notifications` to see whether they are on; linking again also turns them on. From hashd, `hashd connector slack notifications on|off` does the same, `hashd connector slack status` shows the setting under your link, and the Slack card under Settings > Profile in the Web has an alert messages switch.
 
 ### Supporting Commands
 
@@ -569,7 +576,7 @@ workstream answers; monitor story answers with `hashd flow status <story>`.
 | `hashd project tech` | Show current project tech stack |
 | `hashd project tech --suggest` | AI-analyze and save a tech stack suggestion |
 | `hashd project reqs [show]` | Show configured REQS artifact content through hashd-server |
-| `hashd project reqs set [--file <path>]` | Overwrite REQS from a file or stdin (atomic, lock-guarded) |
+| `hashd project reqs set [--file <path>]` | Overwrite REQS from a file or stdin (atomic, lock-guarded); creates REQS.md when absent |
 | `hashd project spec [show]` | Show configured SPEC artifact content through hashd-server |
 | `hashd project spec set [--file <path>]` | Overwrite SPEC from a file or stdin (atomic, lock-guarded) |
 | `hashd project repo list [--json]` | List repos registered under the current project |
@@ -719,7 +726,7 @@ Transient failures are retried automatically in two layers: the agent runner ret
 
 See **[docs/INSTALL.md](docs/INSTALL.md)** for full installation instructions including platform-specific commands. Building from source instead? See **[DEVELOPMENT.md](DEVELOPMENT.md)**.
 
-- **Git 2.46 or newer** - the only OS-level prerequisite (a minimal Linux image also needs `libatomic1` for the browser runtime). (Python 3.11+ is handled by the installer; it bootstraps a runtime via [uv](https://github.com/astral-sh/uv) when your system has none.)
+- **Git 2.46 or newer** - the only OS-level prerequisite. Supported: macOS, Arch Linux, Ubuntu 26.04 LTS, Fedora (current release). Best effort: Ubuntu 24.04 LTS (Git 2.43), Debian 12 (Git 2.39.5), and any distribution whose own packages lack Git 2.46; [docs/INSTALL.md](docs/INSTALL.md) gives the install commands for each. (Python 3.11+ is handled by the installer; it bootstraps a runtime via [uv](https://github.com/astral-sh/uv) when your system has none.)
 - **At least one AI coding agent** - Claude Code by default (see [Agent Configuration](#agent-configuration)). Agent CLIs are npm packages, so installing one needs **Node.js 20+**; that is the agent's prerequisite, not hashd's. `hashd doctor` prints the exact OS-correct install commands.
 - A forge CLI for your host: [gh](https://cli.github.com/) (GitHub), [glab](https://gitlab.com/gitlab-org/cli) (GitLab), [bkt](https://github.com/avivsinai/bitbucket-cli) (Bitbucket), or [tea](https://about.gitea.com/products/tea/) (Gitea). The curl installer auto-installs pinned prebuilt versions; links are manual fallbacks. Azure Repos needs no CLI: hashd calls its REST API with a stored credential.
 - [delta (git-delta)](https://github.com/dandavison/delta) - bundled TUI side-by-side, syntax-highlighted, word-level diff renderer (auto-installed by the installer / `setup.sh`)
@@ -727,15 +734,11 @@ See **[docs/INSTALL.md](docs/INSTALL.md)** for full installation instructions in
 - [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) - bundled code intelligence backend (auto-fetched by the installer / `setup.sh`; setup fails if the pinned binary cannot be fetched or executed)
 - A project with tests (Makefile, package.json, Taskfile, etc.)
 
-Authenticate the forge you use:
+Store a credential for the forge you use; a workstream's PRs use only this stored credential (per-forge steps are in [docs/INSTALL.md](docs/INSTALL.md)):
 
 ```bash
-gh auth login                         # GitHub
-glab auth login                       # GitLab
-bkt auth login --kind cloud --web     # Bitbucket OAuth
-bkt auth login --kind cloud --web-token # Bitbucket API-token alternative
-tea login add --name work --url https://git.example.com --token $TOKEN  # Gitea
-hashd forge login --host dev.azure.com --scope <organisation>           # Azure Repos (Entra sign-in)
+hashd forge login --host <host>                                 # GitHub, GitLab, Bitbucket or Gitea
+hashd forge login --host dev.azure.com --scope <organisation>   # Azure Repos (Entra sign-in)
 ```
 
 A workstream's forge operations (PR create, status, threads, merge, watch,

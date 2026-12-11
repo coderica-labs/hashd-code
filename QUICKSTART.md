@@ -4,8 +4,13 @@
 
 **Prerequisites**
 
-- **Git 2.46 or newer** — hashd refuses an older Git. Ubuntu 24.04 ships 2.43.0
-  (add `ppa:git-core/ppa`, then upgrade git); Debian 12 ships 2.39.5.
+- **Git 2.46 or newer** — hashd refuses an older Git.
+  - Supported: macOS, Arch Linux, Ubuntu 26.04 LTS, Fedora (current release).
+  - Best effort: Ubuntu 24.04 LTS (ships Git 2.43; add `ppa:git-core/ppa`,
+    then upgrade git), Debian 12 (ships Git 2.39.5; build a newer Git from
+    source), and any distribution whose own packages lack Git 2.46.
+  - The installer prints the commands for your system;
+    [docs/INSTALL.md](docs/INSTALL.md) lists them all.
 - **Node.js 20 or newer** — the agent CLIs are npm packages; that is the
   agent's prerequisite, not hashd's. `hashd doctor` prints the exact
   OS-correct install commands.
@@ -27,16 +32,32 @@ shell startup files but cannot change the shell it ran in, so open a new
 terminal (or `source ~/.bashrc` / `~/.zshrc`) to get `~/.local/bin` on PATH
 before the next step.
 
-**Sign an agent in for hashd**
+**Sign your agents in**
 
-```bash
-hashd agents login claude
-```
+hashd runs every agent from its own profile. The agent's own login on your
+machine is not used, so sign each agent in for hashd once.
 
-hashd runs every agent from its own profile and never uses the agent CLI's
-own login on this machine, so signing the CLI in yourself
-(`claude auth login`) is not enough. `hashd doctor` prints this command when
-the sign-in is missing.
+| You have | Solo, one machine | Team server, or more than one runner |
+|---|---|---|
+| A Claude or ChatGPT subscription | `hashd agents login claude` | `hashd agents login claude --push` |
+| Your own API key | `hashd agents login claude --method api-key` | the same |
+| One key for everybody | not needed | `hashd agents login claude --scope server --method api-key` (administrator) |
+| A gateway in front of the provider | add `--scope server --method api-key --base-url <url>` | the same (administrator) |
+
+Use `codex` in place of `claude` for Codex. Other agents, and what each choice
+means: [Sign your agents in](docs/AGENT_MANAGEMENT.md#authentication).
+
+*Solo.* Run `hashd agents login claude`. Claude's own sign-in opens in your
+browser and stays on this machine; hashd never sees it. `hashd doctor` prints
+this command when the sign-in is missing.
+
+*Team.* Each person runs `hashd agents login claude --push` once, from a
+machine that has Claude installed and where they have joined the server
+(`hashd join`). The server keeps the sign-in encrypted and
+every runner can use it, so nobody signs in runner by runner. A person with no
+account of their own runs on the project's key or the team's key, when an
+administrator has set one. A run uses the first that exists: the person's own
+sign-in, the project key, the team key.
 
 Claude handles every stage out of the box. To use a different agent as your
 only one, sign it in the same way and point every stage at it — a sign-in
@@ -98,6 +119,8 @@ hashd project add /path/to/your/repo --no-interview
 
 # Or clone and register in one step (works with any https git host).
 # The server clones into ~/.hashd/repos/<name>; no local path is needed.
+# The command shows the clone's progress and waits as long as the server's
+# timeouts.reqs.ingest_clone_timeout allows.
 hashd project add --clone https://github.com/user/repo --name myrepo
 hashd project add --clone https://gitlab.com/user/repo --name myrepo
 hashd project add --clone https://bitbucket.org/team/repo --name myrepo
@@ -155,11 +178,10 @@ Then enter `task test` when prompted during project setup.
 ## Option A: CLI Workflow
 
 ```bash
-# Write your requirements draft outside the managed repo (optional but
-# recommended) -- e.g. /tmp/REQS.md. After registration the repo must stay
-# clean (hashd commits the document itself), so editing REQS.md inside the
-# repo and submitting it is rejected:
-hashd project reqs set --file /tmp/REQS.md   # or: hashd project reqs set < /tmp/REQS.md
+# Write your requirements in a file outside the managed repo. hashd copies
+# it into the repository's REQS.md and commits it, creating REQS.md if the
+# repository has none:
+hashd project reqs set --file ~/REQS.md   # or: hashd project reqs set < ~/REQS.md
 # To edit interactively, use the requirements editor in the TUI
 # (Artifacts menu) or the Web (REQS.md tab of the Plan page).
 
@@ -279,18 +301,18 @@ Manage your full workflow from mobile:
 
 ```bash
 # 1. Create a bot via @BotFather on Telegram, copy the token
-hashd telegram bot <YOUR_TOKEN>
+hashd connector telegram bot <YOUR_TOKEN>
 
 # 2. Start the bot
-hashd telegram start
+hashd connector telegram start
 
 # 3. Pair your account, then open the bot privately, tap Start and send the code
-hashd telegram connect
+hashd connector telegram connect
 ```
 
 The bot also auto-starts when you run `hashd run`. Send `/` for the button menu.
 
-Each user runs `hashd telegram connect`, opens the project’s bot privately, taps Start, and sends the code. Notifications go to that recipient’s bound account only while they can still read the project. Unbound users receive no Telegram notifications; there is no shared-chat fallback. This applies in solo mode too.
+Each user runs `hashd connector telegram connect`, opens the project’s bot privately, taps Start, and sends the code. Notifications go to that recipient’s bound account only while they can still read the project. Unbound users receive no Telegram notifications; there is no shared-chat fallback. This applies in solo mode too.
 
 ## Shell Completion
 
@@ -346,6 +368,7 @@ hashd invite alice@example.com     # prints Alice's one-time join link to send h
 hashd join '<join-link>'           # first time on a Team server: choose a password
                                    # (without a terminal, pipe it on stdin)
 hashd status             # shows the server, your identity, and health
+hashd agents login claude --push   # your agent sign-in, kept by the server for every runner
 hashd list -p <project>
 hashd list --mine -p <project>   # only the stories and workstreams you own
 hashd list --needs-me -p <project>   # only what waits on your decision or answer

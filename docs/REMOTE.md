@@ -65,6 +65,21 @@ Send the returned join link to that person. The invitation belongs to that
 account; first-time setup lets the person choose a password. They open the link
 in a browser or use `hashd join '<join-link>'` on their machine.
 
+With company sign-in on and passwords for the server owner only
+(`sso.login.password owner_only`), the person does not use the join link:
+they sign in with **Sign in with Microsoft** on the Web login page, which
+activates them. Invite the name the person signs in to Microsoft with (their
+UPN); a first sign-in is matched to the invited email by that name.
+`hashd login --sso` works too once an administrator turns on
+`sso.login.device_code`, which is off by default. The setup is
+in [INSTALL.md](INSTALL.md) and the Web's Server > Company sign-in page.
+A person whose company sign-in is refused because they were not invited, or
+because their invitation expired, is told to ask an administrator, who invites
+them with `hashd invite`. A removed person is told to ask an administrator
+about their access. On a server where company sign-in is not enabled, a
+person who tries it is told to sign in with their password (`hashd login
+<email>`).
+
 Team mode keeps per-person identity and ownership. Only a story's owner may
 change it, and assignment remains open-grab. Unassigned work does not run and
 takes no change until someone takes it with `hashd assign`; closing it takes it
@@ -72,15 +87,17 @@ for the person closing. Work in flight cannot be unassigned.
 Server settings are available only when the server offers their actions. The
 TUI and Web do not grant permissions independently.
 
-Before running agents, register the person's agent credentials:
+Each person signs their agent in once, from a machine that has the agent
+installed and where they have joined this server (`hashd join`). Without a sign-in, their work runs only on a project key or team
+key that an administrator has set.
 
 ```bash
-hashd agents login claude
+hashd agents login claude --push
 ```
 
-Use the agent actually selected for the stage. See
-[Agent management](AGENT_MANAGEMENT.md#per-user-credentials-team-servers) for
-sign-in methods and runner placement.
+The server keeps that sign-in for every runner. Use the agent the stages are
+set to. The other ways to sign in, and shared keys:
+[Sign your agents in](AGENT_MANAGEMENT.md#authentication).
 
 ## Runner guide
 
@@ -98,7 +115,7 @@ sign-in methods and runner placement.
 | Propose an Arc | The story's runner runs the plan_split agent in Arc mode for every Arc proposal attempt: the first request, a revision, a retry, and the attempt that resumes after a round of questions is answered. The attempt gets its runner and is refused as a refine is; a refusal fails the attempt with its reason. The server keeps the project planning lock and stores the runner's proposal, or the questions it asks, on the story's Arc proposal. |
 | Return a descoped criterion's prose | Descoping a draft's criterion runs the planner that matches the criterion to its REQS prose on the story's runner. The return gets its runner and is refused as a refine is; a refusal leaves the criterion live and unchanged. The server keeps the project planning and requirements locks, checks the runner's answer against the REQS text it sent, and writes the returned prose to REQS. |
 | Rule on a requirements conflict | The workstream's runner runs the acceptance-criteria amendment deriver for the ruling, in the workstream's checkout; the server reads its input, decides the result and posts the yes/no proposal, or applies the ruling as guidance. A ruling given while the runner is offline is refused at once (`runner.offline`), and one on a workstream with no runner is refused (`runner.unassigned`): the ruling is not saved and the question stays open. Reconnect the runner or move the story, then answer again. A yes or no on a posted proposal is recorded as other answers are. |
-| Suggest a repository's settings | `hashd project repo edit <repo> --suggest` and `hashd project interview --suggest` on a registered project detect each registered repository on one runner the requester may use, chosen as a new story's runner is, on the requester's clone there (made when they have none) at the repository's default branch, with their sign-in on that runner. The server renders the detect prompt from its own checkout of the repository, with its prompt templates and the project's overrides, and the runner gets only the rendered text. The prompt's manifest, README and file listing come from the server's checkout; the files the agent reads come from the repository's published default branch. With no eligible runner the request is refused (`placement.no_eligible_runner`). If the runner is lost, or its launch fails, that repository's detection fails naming the runner; ask again. A detection whose server worker dies, or that is cancelled, ends without a result, and the waiting command says so; ask again. |
+| Suggest a repository's settings | `hashd project repo edit <repo> --suggest` and `hashd project interview --suggest` on a registered project detect each registered repository on one runner the requester may use, chosen as a new story's runner is, on the requester's clone there (made when they have none) at the repository's default branch, with their sign-in on that runner. The server renders the detect prompt from its own checkout of the repository, with its prompt templates and the project's overrides, and the runner gets only the rendered text. The prompt's manifest, README and file listing come from the server's checkout; the files the agent reads come from the repository's published default branch. With no eligible runner the request is refused (`placement.no_eligible_runner`). If the runner is lost, or its launch fails, that repository's detection fails naming the runner; ask again. The add-project wizard's detection runs on the server, and a failure it cannot recover from by retrying is recorded as a failed result carrying its Diagnostic, so the waiting command reports it at once. A detection whose server worker dies, or that is cancelled, ends without a result, and the waiting command says so; ask again. |
 | Suggest a description or tech stack | `hashd project describe --suggest`, `hashd project tech --suggest` and `hashd project repo edit <repo> --suggest` run the pm_describe agent on one runner the requester may use, chosen as a new story's runner is, on the requester's clone there at the repository's default branch, using the requester's sign-in on that runner when available, otherwise a usable shared API key for the project or the server. With no usable account the request ends with the sign-in Diagnostic. With no eligible runner the request is refused (`placement.no_eligible_runner`). If the runner is lost while it works, the request fails naming the runner and no further step is launched; ask again. A multi-repository project's description and tech read every non-ignored registered repository's view on that runner. The server keeps the describe's events, transcripts and agent calls, and the proposals are reviewed there. The add-project wizard still runs on the server. |
 | Propose a directives revision | `hashd directives ai-edit` and `hashd directives ai-edit project` run the pm_edit agent on one runner the requester may use, chosen as a new story's runner is, in the requester's clone there of the project's root at its default branch (a view of every non-ignored registered repository for a multi-repository project), using the requester's sign-in on that runner. The server renders the prompt from the level's current text and the instruction, and the runner gets only the rendered text. With no eligible runner the request is refused (`placement.no_eligible_runner`) and nothing is dispatched. The agent is launched once per request; if the runner is lost, or its launch fails, the request fails naming the runner; ask again. The server keeps the edit's events, transcripts and agent calls, and nothing is saved until the person confirms the proposal, whose save is refused if the directives have changed since. `hashd directives ai-edit workstream <ws>` runs the same way on the story's assigned runner, acting as the story's owner, refused when the story has no runner (`runner.unassigned`), its runner is offline (`runner.offline`, with the move step) or the owner may not use it. If that runner is lost, or the story moves to another runner while the proposal is drafted, the request fails naming the runner; ask again. |
 | Where a chat turn runs | A conversation whose story is placed on a runner runs each turn there, as the person sending. Any other conversation goes back to the runner its last turn ran on, while that runner is connected and admits the sender. A first turn, or one whose last runner cannot be used, runs on the server's own runner when it is connected, admits the sender and the sender can run the chat agent there; otherwise on a runner the sender may use, chosen as a new story's runner is. With no eligible runner the send is refused (`placement.no_eligible_runner`) and nothing is written. A chat never assigns a story to a runner. |
@@ -193,9 +210,7 @@ keeps the sign-in and CA trust saved for it. A loopback address without a
 port keeps its port 80 (`http://127.0.0.1` dials `https://127.0.0.1:80`); a
 remote `http://` address is left as given.
 Saved connections record the `https://` address: `hashd server set`, `hashd
-restart` and a runner's start save it, and upgrading to this release rewrites
-the server user's saved connection and the runner profile in its ops root,
-keeping their sign-in and CA (runtime migration `M038_local_https_connections`).
+restart` and a runner's start save it.
 
 CLI join saves trust for hashd clients; it does not install the CA into the
 operating system or browser. A browser opening a direct hashd HTTPS address
@@ -309,17 +324,21 @@ hashd calls these outside addresses, and only when the named condition holds:
 | The forge's API (GitHub, GitLab, Gitea, Bitbucket, Azure DevOps), through its CLI (`gh`, `glab`, `tea`, `bkt`) or REST | Opening, reading, updating and merging pull requests, review threads and forge sign-ins |
 | Each agent's provider endpoint (for example `api.anthropic.com`, `api.openai.com`, or a configured `base_url`) | An agent hashd launches calls its provider; the server calls it itself when it forwards an agent's requests with a shared key, and when it checks a shared key |
 | AWS STS and the Bedrock endpoint of the configured region | A shared agent credential names an IAM role |
-| `models.dev`, `raw.githubusercontent.com` (LiteLLM prices) and `pricing.us-east-1.amazonaws.com` | Pricing agent usage for cost reports |
+| `models.dev`, `raw.githubusercontent.com` (LiteLLM prices) and `pricing.us-east-1.amazonaws.com` | Pricing agent usage for cost reports. Set `pricing.litellm_url`, `pricing.models_dev_url` or `pricing.bedrock_base_url` (system scope, administrators only) to fetch that catalogue from an internal mirror instead; a region's Bedrock catalogue is fetched from the base followed by `/<region>/index.json`. Set `pricing.catalogue_fetch` to `false` to turn all three catalogue fetches off; usage is then priced from `pricing.overrides` and any catalogue snapshot already under `<ops>/cache/`. |
 | Connector endpoints: Jira and Confluence (`api.atlassian.com`, the Atlassian site), Linear (`api.linear.app`), ClickUp (`api.clickup.com`), Figma (`api.figma.com`, and each SVG export URL Figma returns when an uncached frame is resolved, which can be on another host), GitHub, Azure Boards (`dev.azure.com`, `almsearch.dev.azure.com`) | A project enables that connector |
 | Remote MCP servers a repository declares, and their OAuth endpoints | An agent run that is granted such a server |
 | `api.telegram.org` | A project has a Telegram bot token |
-| `login.microsoftonline.com` | Team sign-in through Entra; Azure DevOps and Azure Boards forge sign-in and token renewal, in Solo and Team |
+| `login.microsoftonline.com` | Company sign-in to a Team server: redeeming a browser or device-code sign-in (`sso.login.enabled`), and renewing each bound account at each housekeeping sweep whether or not sign-in is on; Azure DevOps and Azure Boards forge sign-in and token renewal, in Solo and Team |
 | The forge's SSH host, port 22 (`ssh.dev.azure.com` for Azure DevOps), over a direct TCP connection | Registering a forge SSH key scans the host key, even without a project remote |
 | The configured npm registry, normally `registry.npmjs.org` | A runner reports its setup: it runs each installed agent's `latest_version_cmd` (`npm view ...`) to find its newest release |
 | The configured OTLP endpoints | OTLP export is configured |
 
 Tailscale is reached only through the local `tailscaled`, which makes its own
 connections under its own settings.
+
+`hashd project add --clone` shows the server-side clone's progress as it
+runs and waits as long as the server's `timeouts.reqs.ingest_clone_timeout`
+allows.
 
 Every HTTP(S) call follows `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (and
 their lower-case forms) of the process that makes it. Cloning a project
@@ -448,6 +467,7 @@ A runner on another release than the server's stops with a Diagnostic naming
 which side needs updating, and does not reconnect. `hashd runner list` and
 `hashd runner show` print each runner's version, the server's version and
 `compatible: true` or `false`.
+A runner or client is brought to the server's release by naming that release with `--version <tag>` when running the installer (docs/INSTALL.md).
 
 **What happens to work when a runner is not connected** (stopped, on another
 release, or its machine or WSL instance is down):
@@ -507,6 +527,37 @@ destination with `hashd run <story>`.
 release migrated, and a backup written by a later hashd is refused on restore
 (docs/BACKUP.md, "Versions"). Going back to an earlier release is not supported.
 
+## License
+
+hashd reads an installation's license from one file at the top of the ops
+root (`license.jwt`), so it survives restarts and rides every whole-install
+backup and restore (docs/BACKUP.md). Install one from the license file you
+were issued, and read it back:
+
+```bash
+hashd license install <file>
+hashd license status
+```
+
+`hashd status` also shows the license beside the mode, for example
+`License:   pro for Example Inc, valid until 2027-01-25`. With no license
+installed, a solo-mode server runs the free plan and both that line and
+`hashd license status` say `License:   Free plan (solo mode)`, while on a
+team-mode server the status line says `none installed` and
+`hashd license status` answers `No license installed.`
+
+Checking is entirely offline: the license is a signed token verified
+against the public keys built into the hashd build, never against a
+network service, and every read re-verifies the stored file -- so what
+status reports is the current time's verdict: valid, not yet valid (with
+its start), expired (with its expiry), or signed by a key this build does
+not carry, for example a development-key license on a release build. An
+install replaces the stored license only after every check passes, so a
+refused file leaves the previous license byte-for-byte unchanged.
+
+Nothing is gated on the license yet: the deployment mode and every other
+behaviour stay the same with or without one.
+
 ## Production baseline
 
 A shared VM or container deployment meets the production baseline when:
@@ -546,11 +597,13 @@ See [Network and remote connections](TROUBLESHOOTING.md#network-and-remote-conne
 
 Before accepting work, each runner reports hashd's own setup checks through
 its existing check-in: Git 2.46 or newer (including the authenticated URL-reset
-capability), the runner user's configured Git committer (and author in Solo), writable
+capability), writable
 runner storage, directory/file creation under the actual stage fence, and
 every installed agent at or above its `minimum_version` in
 `server/internal/config/defaults.yaml` (an agent whose version output names
 no release is not judged).
+New commits take both author and committer from the assignment: the project's
+`git_name`/`git_email` in Solo, and the story owner's account on a Team server.
 The same report carries agent-tool facts: one per agent in the runner's own
 embedded agent declarations that has a `version_cmd`, found the way the launch
 path finds it. Each fact names the agent and gives the version hashd would run,
@@ -572,7 +625,12 @@ owner can work on for Private). Present tools are always shown.
 The runner reports again on reconnect, and while connected it observes again
 on its own after `timeouts.runnerconnect.agent_tools_interval` (6 hours
 shipped; 0 observes only at connect), sending the whole report on its next
-heartbeat check-in. These observations do not install tools,
+heartbeat check-in. `hashd doctor` and `hashd runner show` ask each connected
+runner they report to observe its setup at once and read the report its
+check-in carries; doctor asks its runners together. A runner that has not
+answered after `timeouts.api.runner_head_observation` (10 seconds shipped)
+is shown with its last report, and its observation still lands through the
+check-in for the next read. These observations do not install tools,
 set an identity, change placement eligibility, or describe a project's build tools.
 
 Use `hashd runner show <id>` or `hashd doctor` to see the machine, observation

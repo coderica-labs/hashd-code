@@ -289,6 +289,11 @@ services and running, and names their output files:
 (for example `~/.hashd/runner/runner.log`). Run it on the machine in question.
 Running them in the background: [BACKGROUND.md](BACKGROUND.md).
 
+The running release and schema version are on the Release line of
+`hashd status`, in the Server health row of the Web's Settings > Diagnostics
+and at the foot of its main navigation, and on the Release line of the TUI's
+Diagnostics report from Settings.
+
 When registering a service needs something only an administrator or a machine
 setting can give, the installer, `hashd service install` and `hashd runner
 service install` stop with that exact step: the installer before it restarts
@@ -523,8 +528,10 @@ Hook failed: exit status 1
 - **Path assumptions.** Hooks run in the worktree (`$HASHD_WORKTREE_PATH`),
   not the project root. Use absolute paths or paths rooted at the worktree.
 - **Missing tool on PATH.** Hooks inherit the parent's environment, so the
-  tool must be on the PATH that started the hashd server. Try
-  `which <tool>` from the same shell that runs `hashd`.
+  tool must be on the server's search path: the PATH that started it,
+  plus the folders your login shell searches, read at each start. `hashd
+  doctor` shows it (**search path**); after adding a folder to your shell's
+  PATH, run `hashd restart`.
 - **Partial success.** If a multi-step hook fails halfway, add
   `set -euo pipefail` at the top so later steps don't run on garbage state.
 

@@ -1,6 +1,7 @@
 #!/bin/bash
 # hashd installer
 # Usage: curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
+#        ... | bash -s -- [--replace-install] [--without-browser] [--without-service] [--version <tag>]
 # Intended for packaged wheel installs/upgrades.
 # This script should be safe to re-run; install, migration, and restart work
 # are expected to be idempotent.
@@ -127,7 +128,7 @@ hashd_install_check() {
             printf '\n%s\n' \
                 'No installation changes have been made.' \
                 'To update normally, use the existing installation and operations root.' \
-                'To explicitly replace it, rerun this installer with --replace-install.'
+                "To explicitly replace it, rerun this installer with --replace-install${REQUESTED_TAG:+ ($INSTALL_RERUN --replace-install)}."
         fi
     } >&2
     [ "$replacement" = 1 ]
@@ -460,7 +461,7 @@ hashd_install_preserve_error() {
     die 'Could not preserve the previous runnable hashd build' \
         'install.preserve_previous' \
         "Prerequisite: $1\nCause: $2" \
-        'Restore the named prerequisite from the existing installation, or correct the reported filesystem error, then rerun this installer.' \
+        "Restore the named prerequisite from the existing installation, or correct the reported filesystem error, then rerun this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}." \
         'Keep the existing installation in place until preservation succeeds; no retained build handoff was published.'
 }
 
@@ -576,10 +577,11 @@ note() {
 
 # die: render a structured diagnostic and exit non-zero.
 #
-# Usage: die "<title>" "<source>" "<explanation>" "<help line>" ["<help line>" ...]
+# Usage: [DIE_STATUS=<status>] die "<title>" "<source>" "<explanation>" "<help line>" ["<help line>" ...]
 # The explanation may contain literal "\n" for multi-line context. Help lines
 # render as a "Suggestions:" bullet list -- give the ONE OS-correct fix command,
-# not a multi-platform menu.
+# not a multi-platform menu. The exit status is DIE_STATUS when set (the
+# browser stop exits BROWSER_MISSING_EXIT), otherwise 1.
 die() {
     local title="$1" source="$2" explanation="$3"
     shift 3
@@ -600,7 +602,7 @@ die() {
             printf '  - %s\n' "$hint" >&2
         done
     fi
-    exit 1
+    exit "${DIE_STATUS:-1}"
 }
 
 # --- uv bootstrap ---
@@ -679,7 +681,7 @@ bootstrap_uv() {
             "install.uv_bootstrap" \
             "uv is hashd's zero-prerequisite path to a Python 3.11+ runtime, and the curl bootstrap from https://astral.sh failed.\nThis usually means no network access or a proxy blocking astral.sh." \
             "Install uv manually: https://docs.astral.sh/uv/getting-started/installation/" \
-            "Then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
+            "Then re-run: $INSTALL_RERUN"
     fi
     export PATH="$HOME/.local/bin:$PATH"
     if ! UV_BIN="$(uv_path)"; then
@@ -687,7 +689,7 @@ bootstrap_uv() {
             "install.uv_bootstrap" \
             "The uv installer ran but uv is not on PATH at \$HOME/.local/bin/uv." \
             "Open a new shell or run: export PATH=\"\$HOME/.local/bin:\$PATH\"" \
-            "Then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
+            "Then re-run: $INSTALL_RERUN"
     fi
     ok "uv installed" "$("$UV_BIN" --version 2>/dev/null | extract_semver || echo present)"
 }
@@ -697,13 +699,16 @@ bootstrap_uv() {
 # hashd-server)
 # available on PATH; `--with` injects the bot/connector/tui wheels into the same
 # managed environment. uv provides a Python 3.11+ interpreter itself, so this
-# works even when the host has no system Python. --constraints pins the
-# release's lock-resolved dependency versions in that environment.
+# works even when the host has no system Python. When the release publishes a
+# constraints file, --constraints pins its lock-resolved dependency versions in
+# that environment; a release that predates the file is installed without one.
 install_via_uv() {
+    local constraints=()
+    [ -z "$CONSTRAINTS" ] || constraints=(--constraints "$CONSTRAINTS")
     HASHD_BIN="${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
     step "Installing hashd via uv (Python 3.11+ managed by uv)"
     "$UV_BIN" tool install --force --python 3.11 \
-        --constraints "$CONSTRAINTS" \
+        "${constraints[@]}" \
         --with "$CLIENT_WHEEL" \
         --with "$BOT_WHEEL" \
         --with "$FIGMA_WHEEL" \
@@ -722,36 +727,81 @@ install_via_uv() {
 }
 
 # install_via_pipx: the classic healthy-toolchain path. Unchanged behavior:
-# pipx owns the primary wheel, runpip injects the extras. Every pip call takes
-# the constraints file, so the resolved dependency versions are the release's
-# tested ones.
+# pipx owns the primary wheel, runpip injects the extras. When the release
+# publishes a constraints file, every pip call takes it, so the resolved
+# dependency versions are the release's tested ones; a release that predates
+# the file is installed without one, as its own installer installed it.
 install_via_pipx() {
+    local constraints=()
+    [ -z "$CONSTRAINTS" ] || constraints=(-c "$CONSTRAINTS")
     HASHD_BIN="${PIPX_BIN_DIR:-$HOME/.local/bin}/hashd"
     step "Installing hashd via pipx"
-    pipx install --force --pip-args "--find-links $WORK_DIR --constraint $CONSTRAINTS" "$WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$CLIENT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$BOT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$FIGMA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$GITHUB_CONNECTOR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$JIRA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$CONFLUENCE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$AZURE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$CLICKUP_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$LINEAR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$NOTION_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade -c "$CONSTRAINTS" "$TUI_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx install --force --pip-args "--find-links $WORK_DIR${CONSTRAINTS:+ --constraint $CONSTRAINTS}" "$WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$CLIENT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$BOT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$FIGMA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$GITHUB_CONNECTOR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$JIRA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$CONFLUENCE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$AZURE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$CLICKUP_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$LINEAR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$NOTION_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx runpip hashd install --upgrade "${constraints[@]}" "$TUI_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
     pipx ensurepath 2>/dev/null || true
 }
 
-# git_install_hint: the ONE OS-correct command to install git. git is a system
-# prerequisite hashd shells out to for every project op (worktrees, commits,
-# merges) -- the installer checks for it but, like a C library or coreutils,
-# never bundles or installs it. Detect the platform's package manager so the
-# suggestion is a single copy-paste line, not a multi-distro menu.
+# git_install_hint: the OS-correct commands, one per line, that install git
+# 2.46 or newer. git is a system prerequisite hashd shells out to for every
+# project op (worktrees, commits, merges) -- the installer checks for it but,
+# like a C library or coreutils, never bundles or installs it. The commands are
+# the ones docs/INSTALL.md ("Install git 2.46 or newer by platform") gives,
+# word for word. A Mac without Homebrew is first told how to install it. On
+# Linux, /etc/os-release names the distribution: the best-effort Ubuntu 24.04
+# and Debian 12 get their own commands, a supported one (Arch, Ubuntu 26.04,
+# Fedora) its package manager's line, and any other the generic line, because
+# its own packages may lack git 2.46 and reinstalling them would be refused
+# again. Without an os-release the package manager decides, in the probe order
+# browser_package_manager (scripts/install-tools.sh) repeats.
+GIT_OS_RELEASE=/etc/os-release
 git_install_hint() {
+    local os_id="" os_version=""
     if [ "$PLATFORM" = "macosx" ]; then
-        echo "xcode-select --install"
-    elif command -v apt-get &>/dev/null; then
+        if ! command -v brew &>/dev/null; then
+            echo '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+            if [ "${MACHINE:-}" = aarch64 ]; then
+                echo 'eval "$(/opt/homebrew/bin/brew shellenv)"'
+            else
+                echo 'eval "$(/usr/local/bin/brew shellenv)"'
+            fi
+        fi
+        echo "brew install git"
+        return
+    fi
+    if [ -r "$GIT_OS_RELEASE" ]; then
+        os_id="$(. "$GIT_OS_RELEASE" && printf '%s' "${ID:-}")"
+        os_version="$(. "$GIT_OS_RELEASE" && printf '%s' "${VERSION_ID:-}")"
+    fi
+    case "$os_id/$os_version" in
+        ubuntu/24.04)
+            echo "sudo apt-get update && sudo apt-get install -y software-properties-common"
+            echo "sudo add-apt-repository ppa:git-core/ppa"
+            echo "sudo apt update && sudo apt install git"
+            return
+            ;;
+        debian/12)
+            echo "sudo apt-get update && sudo apt-get install -y build-essential gettext libcurl4-gnutls-dev libexpat1-dev libssl-dev zlib1g-dev"
+            echo "curl -fsSL https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.gz | tar -xz"
+            echo "cd git-2.56.1 && make prefix=/usr/local NO_TCLTK=YesPlease all && sudo make prefix=/usr/local NO_TCLTK=YesPlease install"
+            return
+            ;;
+        /*|arch/*|ubuntu/26.04|fedora/*) ;;
+        *)
+            echo "$GIT_GENERIC_HINT"
+            return
+            ;;
+    esac
+    if command -v apt-get &>/dev/null; then
         echo "sudo apt-get install -y git"
     elif command -v dnf &>/dev/null; then
         echo "sudo dnf install -y git"
@@ -762,9 +812,10 @@ git_install_hint() {
     elif command -v apk &>/dev/null; then
         echo "sudo apk add git"
     else
-        echo "install git with your system package manager"
+        echo "$GIT_GENERIC_HINT"
     fi
 }
+GIT_GENERIC_HINT="Install Git 2.46 or newer from your distribution's backports or from source: https://git-scm.com/downloads/linux"
 
 # rc_targets: the shell rc files the installer manages (PATH + completions).
 # Always ~/.bashrc (bash). macOS Terminal runs zsh and never sources ~/.bashrc,
@@ -942,15 +993,91 @@ warn_external_tools() {
     echo "WARN: external tool install skipped ($1)."
     echo "      This step vendors gitleaks, git-delta, ripgrep, and the forge CLIs (gh, glab, bkt, tea)."
     echo "      Without them: the merge secret-scan and your forge's features will not work."
-    echo "      Fix: re-run this installer once the fetch succeeds."
+    echo "      Fix: re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)} once the fetch succeeds."
 }
 
 # remote_server_paired: true when HASHD_SERVER_URL names a non-loopback server.
-# Such a client has no local server to own and runs no agents, so it gets
-# neither a local owner nor the browser runtime. install-tools.sh repeats this
-# test because it is fetched standalone and cannot source this file.
+# Such a client has no local server to own, so it gets no local owner. It still
+# gets the browser runtime, like every other machine.
 remote_server_paired() {
     [ -n "${HASHD_SERVER_URL:-}" ] && ! printf '%s' "$HASHD_SERVER_URL" | grep -qE '://(127\.0\.0\.1|localhost|\[::1\])'
+}
+
+# verify_release_tag <tag>: return when <tag> is a published release of $REPO;
+# otherwise stop the install with a Diagnostic. Runs before anything is
+# downloaded and never substitutes another release. Asks github.com, like the
+# latest-release redirect, to stay clear of the api.github.com 60/hr
+# unauthenticated cap. Deliberately not the /releases/tag/<tag> page: GitHub
+# serves it for a bare git tag with no release too. Only a published release
+# answers its client-wheel download URL with a redirect off github.com, to the
+# asset's storage. Redirects that stay on https://github.com/ are followed one
+# request at a time: GitHub answers a renamed or transferred repository (as
+# codr1/hashd-code now is) with a 301 to its new name, and the release answer
+# comes from there. The redirect to storage is never followed, so no asset
+# body is downloaded. Without curl -L, each hop is read by hand; a chain that
+# never leaves github.com within the hop bound is a failed lookup.
+verify_release_tag() {
+    local tag="$1" code="invalid" rc=0 url next="" out hops=0
+    # Only a name a release tag can have goes into the URL: curl resolves ".."
+    # and a "/" would name another github.com path.
+    if [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+        url="https://github.com/$REPO/releases/download/$tag/hashd_client-${tag#v}-py3-none-any.whl"
+        while :; do
+            # No -f: an HTTP 404 exits 0 with code 404, so any non-zero exit
+            # is a failed request (network, DNS, TLS) and is reported as one,
+            # never read as an answer about the release.
+            out="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$url" 2>/dev/null)" || rc=$?
+            if [ "$rc" != 0 ]; then
+                code="curl exit $rc"
+                break
+            fi
+            read -r code next <<<"$out" || true
+            case "$next" in
+                https://github.com/*) ;;
+                *) break ;;
+            esac
+            hops=$((hops + 1))
+            if [ "$hops" -ge 5 ]; then
+                code="redirect chain on github.com did not end after $hops hops"
+                break
+            fi
+            url="$next"
+        done
+    fi
+    case "$code" in
+        302) return 0 ;;
+        404|invalid)
+            die "$tag is not a published hashd release" \
+                "install.release_not_found" \
+                "github.com/$REPO has no release tagged $tag.\nThe installer installs only the release it is asked for and never falls back to the latest one.\nNothing has been downloaded or installed." \
+                "Pick a release tag, as published (for example v0.12.0), from https://github.com/$REPO/releases" \
+                "Then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash -s -- --version <tag>"
+            ;;
+        *)
+            die "No hashd release found" \
+                "install.release_lookup" \
+                "Could not read release $tag from github.com/$REPO.\nThis usually means no network access or GitHub is unreachable." \
+                "Check connectivity, then re-run: $INSTALL_RERUN" \
+                "Or browse releases manually: https://github.com/$REPO/releases"
+            ;;
+    esac
+}
+
+# release_publishes_constraints <version>: succeed when the release numbered
+# <version> (the tag without its "v") publishes hashd-constraints-<version>.txt.
+# v0.11.1 is the first release that does, so this is a fact of the release and
+# never inferred from a failed download. Compared field by field as integers:
+# sort -V is not guaranteed on macOS.
+release_publishes_constraints() {
+    local major minor patch
+    IFS=. read -r major minor patch _ <<<"$1"
+    major="${major%%[!0-9]*}"
+    minor="${minor%%[!0-9]*}"
+    patch="${patch%%[!0-9]*}"
+    major="${major:-0}" minor="${minor:-0}" patch="${patch:-0}"
+    if [ "$major" -ne 0 ]; then [ "$major" -gt 0 ]; return; fi
+    if [ "$minor" -ne 11 ]; then [ "$minor" -gt 11 ]; return; fi
+    [ "$patch" -ge 1 ]
 }
 
 # hashd_install_service <hashd>: register this machine's server as its user
@@ -1047,35 +1174,245 @@ browser_install_status() {
     done <"$1"
 }
 
-# install_external_tools <base url> <os> <arch>: fetch the selected release's
-# install-tools.sh and browser lock files into $WORK_DIR and run it. Under
-# --without-browser (WITHOUT_BROWSER=1) the lock files are not fetched and
-# install-tools.sh is told to skip the browser leg. A fetch failure that keeps
-# the browser from installing is kept in BROWSER_INSTALL_FAILURE; one that keeps
-# install-tools.sh from running is recorded for doctor too. install-tools.sh
-# copies this run's outcome to BROWSER_INSTALL_RESULT, private to this run:
-# concurrent installers share the tools dir's record, so it may be another's.
-install_external_tools() {
-    local base_url="$1" tools_os="$2" tools_arch="$3" browser_lock cbm_bin_dir
-    local tools_args=()
-    BROWSER_INSTALL_FAILURE= BROWSER_INSTALL_RESULT="$WORK_DIR/browser-install-result"
-    mkdir -p "$WORK_DIR/scripts" "$WORK_DIR/vendor/playwright"
+# hashd_launcher: the hashd entry point the selected install method writes.
+hashd_launcher() {
+    if [ "$INSTALL_VIA" = uv ]; then
+        printf '%s\n' "${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
+    else
+        printf '%s\n' "${PIPX_BIN_DIR:-$HOME/.local/bin}/hashd"
+    fi
+}
+
+# fetch_install_tools <base url>: fetch the selected release's install-tools.sh
+# into $WORK_DIR, once per run. A failure that keeps it from running is kept in
+# BROWSER_INSTALL_FAILURE, recorded for doctor unless the browser was skipped,
+# and stops the install.
+fetch_install_tools() {
+    local base_url="$1"
+    [ ! -f "$WORK_DIR/scripts/install-tools.sh" ] || return 0
+    mkdir -p "$WORK_DIR/scripts"
     if ! curl --fail --silent --location \
         --retry 3 --retry-delay 2 \
         --connect-timeout 10 --max-time 60 \
         "$base_url/scripts/install-tools.sh" -o "$WORK_DIR/scripts/install-tools.sh" 2>/dev/null; then
         BROWSER_INSTALL_FAILURE="install-tools.sh could not be downloaded from $base_url/scripts/install-tools.sh"
         warn_external_tools "could not download installer script"
-        if [ "${WITHOUT_BROWSER:-0}" != 1 ] && ! remote_server_paired; then
+        if [ "${WITHOUT_BROWSER:-0}" != 1 ]; then
             record_browser_install_failure "$BROWSER_INSTALL_FAILURE"
         fi
         die "Code tools could not be verified" "install.cbm" \
-            "$BROWSER_INSTALL_FAILURE" "Re-run the hashd installer after restoring access to the release."
+            "$BROWSER_INSTALL_FAILURE" "Restore access to the release, then re-run: $INSTALL_RERUN"
     fi
+}
+
+# install_browser <base url> <os> <arch>: fetch the selected release's
+# install-tools.sh and browser lock files into $WORK_DIR and run its browser
+# leg. dist/install.sh runs it before it replaces the installed hashd and its
+# tools. Under --without-browser (WITHOUT_BROWSER=1) it does nothing. A lock
+# fetch failure that keeps the browser from installing is kept in
+# BROWSER_INSTALL_FAILURE. install-tools.sh copies this run's outcome to
+# BROWSER_INSTALL_RESULT, private to this run: concurrent installers share the
+# tools dir's record, so it may be another's. A release whose install-tools.sh
+# predates the `browser` subcommand refuses it (exit 2, no outcome recorded);
+# BROWSER_LEG_DEFERRED then leaves the browser to install_external_tools' run.
+# When the browser is installed but cannot start, browser_start_check offers
+# `hashd browser setup` or stops the install here.
+install_browser() {
+    local base_url="$1" tools_os="$2" tools_arch="$3" browser_lock
+    BROWSER_INSTALL_FAILURE= BROWSER_INSTALL_RESULT="$WORK_DIR/browser-install-result" BROWSER_LEG_DEFERRED=0 BROWSER_SETUP_RAN=0 BROWSER_SETUP_DIR=
+    remove_stale_browser_setup_dirs
+    [ "${WITHOUT_BROWSER:-0}" != 1 ] || return 0
+    step "Installing the browser runtime"
+    fetch_install_tools "$base_url"
+    mkdir -p "$WORK_DIR/vendor/playwright"
+    for browser_lock in package.json package-lock.json; do
+        if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
+            "$base_url/vendor/playwright/$browser_lock" \
+            -o "$WORK_DIR/vendor/playwright/$browser_lock"; then
+            BROWSER_INSTALL_FAILURE="${BROWSER_INSTALL_FAILURE:+$BROWSER_INSTALL_FAILURE; }the browser lock file $browser_lock could not be downloaded from $base_url/vendor/playwright/$browser_lock"
+            warn_external_tools "could not download browser lock $browser_lock; browser installation will report unavailable"
+        fi
+    done
+    install_browser_leg "$tools_os" "$tools_arch"
+    browser_start_check "$tools_os" "$tools_arch"
+}
+
+# install_browser_leg <os> <arch>: one run of the fetched install-tools.sh's
+# browser leg, whose outcome alone is then in BROWSER_INSTALL_RESULT.
+install_browser_leg() {
+    local status=0
+    rm -f "$BROWSER_INSTALL_RESULT"
+    # The setup hint names the entry point the wheel install is about to write.
+    # Its link is deliberately not followed: before the install it may point
+    # into a previous uv/pipx environment.
+    HASHD_PACKAGE_BIN_DIR="$(dirname "$(hashd_launcher)")" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_INSTALL_RESULT" HASHD_TOOLS_OS="$1" HASHD_TOOLS_ARCH="$2" bash "$WORK_DIR/scripts/install-tools.sh" browser || status=$?
+    if [ "$status" = 2 ] && [ ! -f "$BROWSER_INSTALL_RESULT" ]; then
+        BROWSER_LEG_DEFERRED=1
+    elif [ "$status" != 0 ]; then
+        warn_external_tools "installer script failed"
+    fi
+}
+
+# remove_stale_browser_setup_dirs: remove the BROWSER_SETUP_DIRs earlier runs
+# left in the tools dir, which only a run that was killed does. A live run's
+# is kept: its name carries the process id of the run that owns it.
+remove_stale_browser_setup_dirs() {
+    local dir pid
+    for dir in "${HASHD_TOOLS_DIR:-$HOME/.hashd/tools/bin}"/.browser-setup.*; do
+        [ -d "$dir" ] || continue
+        pid="${dir##*/.browser-setup.}"
+        pid="${pid%%.*}"
+        case "$pid" in
+            ''|*[!0-9]*) ;;
+            *) ! kill -0 "$pid" 2>/dev/null || continue ;;
+        esac
+        rm -rf "$dir"
+    done
+}
+
+# remove_browser_setup_dir: remove this run's BROWSER_SETUP_DIR, if any.
+remove_browser_setup_dir() {
+    [ -z "$BROWSER_SETUP_DIR" ] || rm -rf "$BROWSER_SETUP_DIR"
+    BROWSER_SETUP_DIR=
+}
+
+# stage_browser_setup_hashd <tools dir>: stage what `hashd browser setup`
+# runs from: the release's hashd, extracted from $WHEEL (the installed hashd,
+# if any, is the previous release's and may lack the command), and this
+# run's browser record, which setup reads through HASHD_BROWSER_INSTALL_RESULT
+# rather than the tools dir's shared record, which a concurrent installer may
+# replace at any time. Both go into BROWSER_SETUP_DIR, a directory under the
+# tools dir, named for this run's process id, that this invocation creates and
+# removes once its browser step ends, whether the browser starts or the run
+# stops: concurrent installers, of this release or another, each run their
+# own. Uses the Python already resolved for the install, or uv's.
+stage_browser_setup_hashd() {
+    local dest cause python=("${PYTHON:-}")
+    [ -n "${PYTHON:-}" ] || python=("$UV_BIN" run --no-project --python 3.11 python)
+    if [ -z "$BROWSER_SETUP_DIR" ]; then
+        cause="$(mktemp -d "$1/.browser-setup.$$.XXXXXX" 2>&1)" || DIE_STATUS="$BROWSER_MISSING_EXIT" die \
+            "Could not stage hashd for browser setup" "install.browser_setup" \
+            "The browser is installed but cannot start, and no directory for the release's hashd, which runs \`hashd browser setup\`, could be created in $1.\nCause: ${cause//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+            "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+        BROWSER_SETUP_DIR="$cause"
+    fi
+    # Renamed into place: setup, as root, may have rewritten the previous copy.
+    if ! cause="$(cp "$BROWSER_INSTALL_RESULT" "$BROWSER_SETUP_DIR/record.new" 2>&1 &&
+        mv -f "$BROWSER_SETUP_DIR/record.new" "$BROWSER_SETUP_DIR/record" 2>&1)"; then
+        remove_browser_setup_dir
+        DIE_STATUS="$BROWSER_MISSING_EXIT" die "Could not stage hashd for browser setup" "install.browser_setup" \
+            "The browser is installed but cannot start, and this run's browser record, which \`hashd browser setup\` reads, could not be copied to $BROWSER_SETUP_DIR/record.\nCause: ${cause//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+            "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+    fi
+    dest="$BROWSER_SETUP_DIR/hashd"
+    [ ! -x "$dest" ] || return 0
+    if cause="$("${python[@]}" - "$WHEEL" "hashd-$VERSION.data/data/bin/hashd" "$dest" 2>&1 <<'PY'
+import shutil
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as wheel, wheel.open(sys.argv[2]) as source, open(sys.argv[3], 'wb') as target:
+    shutil.copyfileobj(source, target)
+PY
+)" && cause="$(chmod 755 "$dest" 2>&1)"; then
+        return 0
+    fi
+    remove_browser_setup_dir
+    DIE_STATUS="$BROWSER_MISSING_EXIT" die "Could not stage hashd for browser setup" "install.browser_setup" \
+        "The browser is installed but cannot start, and the release's hashd, which runs \`hashd browser setup\`, could not be extracted to $dest.\nCause: ${cause//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+        "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+}
+
+# browser_start_check <os> <arch>: after the browser leg, stop or offer
+# setup when this run's record says the installed browser cannot start
+# (kind libraries, sandbox, sandbox_refused or root). Any other outcome carries on, for
+# browser_runtime_outcome to report. For libraries and sandbox it shows the
+# `hashd browser setup` command, run under sudo as shown: absolute paths,
+# HASHD_TOOLS_DIR and this run's staged record in HASHD_BROWSER_INSTALL_RESULT,
+# since sudo resets the environment. With sudo on PATH and
+# --yes, or a yes on the terminal (/dev/tty: `curl | bash` keeps stdin busy),
+# it runs exactly that command, at most once per invocation, then runs the
+# browser leg again. Otherwise, and always for root and sandbox_refused, which
+# setup cannot fix, it stops with BROWSER_MISSING_EXIT before anything is
+# replaced. Without sudo, which setup runs under, it offers nothing. A stop
+# setup could fix shows this attempt's command; the browser step ends here
+# either way, and with it the staged setup hashd and record that command names.
+browser_start_check() {
+    local result="$BROWSER_INSTALL_RESULT" kind reason output tools setup command answer="" status=0 help
+    [ -f "$result" ] || return 0
+    if [ "$(browser_install_status "$result" outcome)" = succeeded ]; then
+        remove_browser_setup_dir
+        return 0
+    fi
+    kind="$(browser_install_status "$result" kind)"
+    case "$kind" in libraries|sandbox|sandbox_refused|root) ;; *) remove_browser_setup_dir; return 0 ;; esac
+    # The stop's own words say the browser cannot start; the reason says why.
+    reason="$(browser_install_status "$result" reason)"
+    reason="${reason#the browser cannot start: }"
+    # Recorded with backslashes doubled and newlines as \n: die's %b decodes it.
+    output="$(browser_install_status "$result" output)"
+    if [ "$kind" = root ]; then
+        help=("Run hashd as an ordinary user: re-run this installer as that user${REQUESTED_TAG:+ ($INSTALL_RERUN)}, not as root." \
+            "hashd never turns the browser's sandbox off, and \`hashd browser setup\` cannot change this.")
+    elif [ "$kind" = sandbox_refused ]; then
+        help=("Find out why this system refuses the sandbox from the output above, allow it, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}." \
+            "AppArmor does not restrict user namespaces here, so \`hashd browser setup\` cannot change this, and hashd never turns the sandbox off.")
+    else
+        tools="$(hashd_install_path "${HASHD_TOOLS_DIR:-$HOME/.hashd/tools/bin}")"
+        stage_browser_setup_hashd "$tools"
+        setup="$BROWSER_SETUP_DIR/hashd"
+        printf -v command 'sudo HASHD_TOOLS_DIR=%q HASHD_BROWSER_INSTALL_RESULT=%q %q browser setup' "$tools" "$BROWSER_SETUP_DIR/record" "$setup"
+        help=()
+        if ! command -v sudo >/dev/null 2>&1; then
+            help=("Install sudo and allow this user to use it: \`hashd browser setup\` runs with root through sudo.")
+        elif [ "$BROWSER_SETUP_RAN" != 1 ]; then
+            if [ "${ASSUME_YES:-0}" = 1 ]; then
+                answer=yes
+            elif { : </dev/tty; } 2>/dev/null; then
+                printf '\nThe browser cannot start: %s\nThe installer can fix this by running:\n  %s\nRun it now? [y/N] ' "$reason" "$command" >/dev/tty
+                IFS= read -r answer </dev/tty || answer=""
+            fi
+        fi
+        case "$answer" in
+            y|Y|yes|Yes|YES)
+                BROWSER_SETUP_RAN=1
+                step "Running: $command"
+                if sudo HASHD_TOOLS_DIR="$tools" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_SETUP_DIR/record" "$setup" browser setup; then
+                    install_browser_leg "$1" "$2"
+                    browser_start_check "$1" "$2"
+                    return 0
+                else
+                    status=$?
+                    reason="$reason; hashd browser setup failed (exit $status), its output is above"
+                fi
+                ;;
+        esac
+        # The staged hashd goes with this run, so the command shown no longer
+        # runs as it stands: the remedy is the run that stages it again.
+        # INSTALL_RERUN ends in "-s -- --version <tag>" only when a release
+        # was requested; otherwise --yes needs its own "-s --".
+        local rerun_yes="$INSTALL_RERUN --yes"
+        [ -n "$REQUESTED_TAG" ] || rerun_yes="$INSTALL_RERUN -s -- --yes"
+        help+=("This attempt's setup command was: $command" \
+            "Its staged hashd is removed as this run stops: re-run this installer with --yes ($rerun_yes), or answer yes when it asks, and it stages that command again and runs it with sudo.")
+    fi
+    remove_browser_setup_dir
+    DIE_STATUS="$BROWSER_MISSING_EXIT" die "hashd's browser cannot start" "install.browser_start" \
+        "Reason: ${reason//\\/\\\\}\n\nOutput of the failing command:\n$output\n\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+        "${help[@]}"
+}
+
+# install_external_tools <base url> <os> <arch>: fetch the selected release's
+# install-tools.sh into $WORK_DIR and run it for every tool but the browser,
+# which install_browser has already handled, unless it deferred it.
+install_external_tools() {
+    local base_url="$1" tools_os="$2" tools_arch="$3" cbm_bin_dir tools_args=(--without-browser)
+    mkdir -p "$WORK_DIR/vendor"
+    fetch_install_tools "$base_url"
     if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
         "$base_url/vendor/cbm.lock" -o "$WORK_DIR/vendor/cbm.lock"; then
         die "Code tools could not be verified" "install.cbm" \
-            "The release's vendor/cbm.lock could not be downloaded." "Re-run the hashd installer after restoring access to the release."
+            "The release's vendor/cbm.lock could not be downloaded." "Restore access to the release, then re-run: $INSTALL_RERUN"
     fi
     # The wheel already carries CBM beside hashd. Verify/repair that copy,
     # without downloading a second binary into the shared tools directory.
@@ -1115,29 +1452,20 @@ PY
     # uv/pipx supply Python beside hashd; a bare host need not have python3.
     if ! PATH="$cbm_bin_dir:$PATH" bash "$WORK_DIR/scripts/install-tools.sh" cbm --dest "$cbm_bin_dir/codebase-memory-mcp"; then
         die "Code tools could not be installed" "install.cbm" \
-            "The pinned codebase-memory-mcp binary could not be installed and verified." "Resolve the installer failure above, then re-run the hashd installer."
+            "The pinned codebase-memory-mcp binary could not be installed and verified." "Resolve the installer failure above, then re-run: $INSTALL_RERUN"
     fi
-    if [ "${WITHOUT_BROWSER:-0}" = 1 ]; then
-        tools_args=(--without-browser)
-    else
-        for browser_lock in package.json package-lock.json; do
-            if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
-                "$base_url/vendor/playwright/$browser_lock" \
-                -o "$WORK_DIR/vendor/playwright/$browser_lock"; then
-                BROWSER_INSTALL_FAILURE="${BROWSER_INSTALL_FAILURE:+$BROWSER_INSTALL_FAILURE; }the browser lock file $browser_lock could not be downloaded from $base_url/vendor/playwright/$browser_lock"
-                warn_external_tools "could not download browser lock $browser_lock; browser installation will report unavailable"
-            fi
-        done
-    fi
-    if ! PATH="$cbm_bin_dir:$PATH" HASHD_PACKAGE_BIN_DIR="$cbm_bin_dir" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_INSTALL_RESULT" HASHD_TOOLS_OS="$tools_os" HASHD_TOOLS_ARCH="$tools_arch" bash "$WORK_DIR/scripts/install-tools.sh" "${tools_args[@]}"; then
+    [ "${BROWSER_LEG_DEFERRED:-0}" != 1 ] || tools_args=()
+    # Empty HASHD_SERVER_URL: an install-tools.sh that predates the `browser`
+    # subcommand skips the browser for a remote server, and every install
+    # gets the browser unless --without-browser. A current one does not read it.
+    if ! PATH="$cbm_bin_dir:$PATH" HASHD_SERVER_URL= HASHD_PACKAGE_BIN_DIR="$cbm_bin_dir" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_INSTALL_RESULT" HASHD_TOOLS_OS="$tools_os" HASHD_TOOLS_ARCH="$tools_arch" bash "$WORK_DIR/scripts/install-tools.sh" "${tools_args[@]}"; then
         warn_external_tools "installer script failed"
     fi
 }
 
 # browser_runtime_outcome: print the installer's last line about the browser
 # runtime, and return 0 or BROWSER_MISSING_EXIT. Prints nothing for a
-# remote-paired client (it never gets the runtime) and for a successful
-# install. Otherwise the outcome is what install_external_tools and this run's
+# successful install. Otherwise the outcome is what install_browser and this run's
 # BROWSER_INSTALL_RESULT say happened, never install-tools.sh's exit status: a
 # failure there need not be the browser's, and a browser failure does not fail
 # it. A runtime still in place after a failed upgrade is the previous one,
@@ -1145,9 +1473,6 @@ PY
 # BROWSER_MISSING_EXIT.
 browser_runtime_outcome() {
     local runtime="${HASHD_TOOLS_DIR:-$HOME/.hashd/tools/bin}/playwright-cli" result="${BROWSER_INSTALL_RESULT:-}" reason
-    if remote_server_paired; then
-        return 0
-    fi
     if [ "${WITHOUT_BROWSER:-0}" = 1 ]; then
         if [ -x "$runtime" ]; then
             printf "browser runtime: existing runtime kept at %s, not upgraded (skipped at the operator's request via --without-browser)\n" "$runtime"
@@ -1181,17 +1506,37 @@ fi
 
 set -e
 REPLACE_INSTALL=0
+ASSUME_YES=0
 WITHOUT_BROWSER=0
 WITHOUT_SERVICE=0
-for arg in "$@"; do
-    case "$arg" in
+REQUESTED_TAG=""
+INSTALL_USAGE="Usage: install.sh [--replace-install] [--without-browser] [--without-service] [--version <tag>]"
+while [ $# -gt 0 ]; do
+    case "$1" in
         --replace-install) REPLACE_INSTALL=1 ;;
         --without-browser) WITHOUT_BROWSER=1 ;;
         --without-service) WITHOUT_SERVICE=1 ;;
-        -y|--yes) ;; # Already non-interactive; never authorizes replacement.
-        *) echo "Usage: install.sh [--replace-install] [--without-browser] [--without-service]" >&2; exit 1 ;;
+        # Answers yes to running `hashd browser setup`; never authorizes replacement.
+        -y|--yes) ASSUME_YES=1 ;;
+        --version)
+            # The tag as published (v0.12.0); a missing "v" is not added.
+            case "${2:-}" in
+                ''|-*) echo "$INSTALL_USAGE" >&2; exit 1 ;;
+            esac
+            REQUESTED_TAG="$2"
+            shift
+            ;;
+        *) echo "$INSTALL_USAGE" >&2; exit 1 ;;
     esac
+    shift
 done
+
+# The command every refusal offers to re-run: it keeps the requested release,
+# so the advice never installs the latest one instead.
+INSTALL_RERUN="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
+if [ -n "$REQUESTED_TAG" ]; then
+    INSTALL_RERUN="$INSTALL_RERUN -s -- --version $REQUESTED_TAG"
+fi
 
 # Refuse before dependency installation, downloads, migrations, or service changes.
 OPS_ROOT="${HASHD_OPS_ROOT:-$(hashd_install_default_root '' "$(hashd_install_path "$HOME/.hashd")")}"
@@ -1228,13 +1573,61 @@ printf '%shashd installer%s  %s%s (%s)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$PLAT
 # hashd shells out to the system git for every project op (worktrees, commits,
 # merges). Unlike the specialty tools this installer vendors (gitleaks,
 # git-delta, the forge CLIs), git is a base system dependency -- like a C
-# library -- that hashd requires but never installs. Fail here, before any
-# download or toolchain work, with the one command that fixes it.
+# library -- that hashd requires but never installs. hashd refuses a git older
+# than 2.46. Fail here, before any download or toolchain work, with the
+# commands that fix it.
+GIT_TITLE=""
 if ! command -v git &>/dev/null; then
-    die "git is required but was not found on PATH" \
+    GIT_TITLE="git is required but was not found on PATH"
+else
+    GIT_VERSION="$(git --version 2>/dev/null | extract_semver || true)"
+    IFS=. read -r GIT_MAJOR GIT_MINOR _ <<<"${GIT_VERSION:-0.0.0}"
+    if [ -z "$GIT_VERSION" ]; then
+        GIT_TITLE="git on PATH did not report its version; hashd requires git 2.46 or newer"
+    elif [ "$GIT_MAJOR" -lt 2 ] || { [ "$GIT_MAJOR" -eq 2 ] && [ "$GIT_MINOR" -lt 46 ]; }; then
+        GIT_TITLE="git $GIT_VERSION is older than 2.46, the oldest git hashd supports"
+    fi
+fi
+if [ -n "$GIT_TITLE" ]; then
+    GIT_HELP=()
+    while IFS= read -r line; do GIT_HELP+=("$line"); done < <(git_install_hint)
+    die "$GIT_TITLE" \
         "install.preflight" \
         "hashd drives every project through git -- creating worktrees, committing micro-commits, and merging -- by shelling out to your system git.\nIt is a base system prerequisite the installer checks for but does not provide." \
-        "Install git, then re-run this installer:  $(git_install_hint)"
+        "${GIT_HELP[@]}" \
+        "Then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+fi
+
+# --- Resolve the release ---
+#
+# Before the toolchain step, which can download uv or pipx: a release that
+# cannot be installed is refused before anything is downloaded or installed.
+if [ -n "$REQUESTED_TAG" ]; then
+    step "Checking release $REQUESTED_TAG"
+    verify_release_tag "$REQUESTED_TAG"
+    RELEASE_TAG="$REQUESTED_TAG"
+    ok "Release" "$RELEASE_TAG (requested)"
+else
+    step "Finding latest release"
+
+    # Resolve the latest tag WITHOUT api.github.com. github.com/<repo>/releases/latest
+    # is a web/CDN 302 redirect to /releases/tag/<tag> -- no 60/hr unauthenticated
+    # cap, the cap that broke fresh-box installs (no `gh` yet, so unauthenticated).
+    RELEASE_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null || true)"
+    RELEASE_TAG=""
+    case "$RELEASE_URL" in
+        */releases/tag/*) RELEASE_TAG="${RELEASE_URL##*/releases/tag/}" ;;
+    esac
+
+    if [ -z "$RELEASE_TAG" ]; then
+        die "No hashd release found" \
+            "install.release_lookup" \
+            "Could not read the latest release from github.com/$REPO.\nThis usually means no network access or GitHub is unreachable." \
+            "Check connectivity, then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash" \
+            "Or browse releases manually: https://github.com/$REPO/releases"
+    fi
+
+    ok "Latest release" "$RELEASE_TAG"
 fi
 
 # --- Resolve the Python toolchain ---
@@ -1304,28 +1697,6 @@ fi
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-# --- Find latest release ---
-step "Finding latest release"
-
-# Resolve the latest tag WITHOUT api.github.com. github.com/<repo>/releases/latest
-# is a web/CDN 302 redirect to /releases/tag/<tag> -- no 60/hr unauthenticated
-# cap, the cap that broke fresh-box installs (no `gh` yet, so unauthenticated).
-RELEASE_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null || true)"
-RELEASE_TAG=""
-case "$RELEASE_URL" in
-    */releases/tag/*) RELEASE_TAG="${RELEASE_URL##*/releases/tag/}" ;;
-esac
-
-if [ -z "$RELEASE_TAG" ]; then
-    die "No hashd release found" \
-        "install.release_lookup" \
-        "Could not read the latest release from github.com/$REPO.\nThis usually means no network access or GitHub is unreachable." \
-        "Check connectivity, then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash" \
-        "Or browse releases manually: https://github.com/$REPO/releases"
-fi
-
-ok "Latest release" "$RELEASE_TAG"
-
 # --- Resolve wheel names (downloaded via direct release-asset CDN URLs) ---
 # The core wheel is a pure-Python carrier for per-platform Go binaries:
 # python tag py3-none, platform tag set explicitly by the release build
@@ -1352,10 +1723,16 @@ LINEAR_WHEEL="hashd_connector_linear-${VERSION}-py3-none-any.whl"
 NOTION_WHEEL="hashd_connector_notion-${VERSION}-py3-none-any.whl"
 TUI_WHEEL="hashd_tui-${VERSION}-py3-none-any.whl"
 CLIENT_WHEEL="hashd_client-${VERSION}-py3-none-any.whl"
-# The release's lock-resolved dependency versions. Both install paths apply it
-# (uv --constraints, pip --constraint) so a fresh install never substitutes a
-# newer dependency release the candidate was not tested with.
-CONSTRAINTS="hashd-constraints-${VERSION}.txt"
+# The release's lock-resolved dependency versions, published from v0.11.1 on.
+# When the release publishes them, both install paths apply them (uv
+# --constraints, pip --constraint) so a fresh install never substitutes a newer
+# dependency release the candidate was not tested with. An older release has
+# no constraints file: CONSTRAINTS stays empty, the file is not downloaded and
+# the release installs as its own installer installed it.
+CONSTRAINTS=""
+if release_publishes_constraints "$VERSION"; then
+    CONSTRAINTS="hashd-constraints-${VERSION}.txt"
+fi
 
 # Download via direct release-asset CDN URLs -- no api.github.com, so immune to
 # the unauthenticated 60/hr limit that fresh boxes (no `gh` yet) used to hit.
@@ -1373,26 +1750,27 @@ else
     _curl_dl=(-sS)
 fi
 DL_BASE="https://github.com/$REPO/releases/download/$RELEASE_TAG"
-# The constraints file rides the same loop, CDN base and retry policy as the
-# wheels. Only its failure diagnostic is distinct, so the report names the
-# asset that actually failed to download.
-for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL" "$CONSTRAINTS"; do
+# The constraints file, when the release publishes one, rides the same loop,
+# CDN base and retry policy as the wheels. Only its failure diagnostic is
+# distinct, so the report names the asset that actually failed to download. It
+# is in the loop only for a release that has it, so its failure is a network one.
+for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL" ${CONSTRAINTS:+"$CONSTRAINTS"}; do
     printf '  %s\n' "$_wheel"
     _download_source="install.wheel_download"
-    _download_cause="no wheel was published for this platform ($PLATFORM/$MACHINE)"
+    _download_cause=", or no wheel was published for this platform ($PLATFORM/$MACHINE)"
     case "$_wheel" in
         "$CONSTRAINTS")
             _download_source="install.constraints_download"
-            _download_cause="the release predates the constraints asset"
+            _download_cause=""
             ;;
     esac
     if ! curl -fL --connect-timeout 20 --retry 3 --retry-delay 2 \
             "${_curl_dl[@]}" -o "$WORK_DIR/$_wheel" "$DL_BASE/$_wheel"; then
         die "Could not download $_wheel" \
             "$_download_source" \
-            "Failed to download $_wheel from the $RELEASE_TAG release.\nThis is a direct CDN download (no GitHub API), so it usually means no network access, or $_download_cause." \
+            "Failed to download $_wheel from the $RELEASE_TAG release.\nThis is a direct CDN download (no GitHub API), so it usually means no network access$_download_cause." \
             "Check the release assets: https://github.com/$REPO/releases/tag/$RELEASE_TAG" \
-            "Then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
+            "Then re-run: $INSTALL_RERUN"
     fi
 done
 
@@ -1409,7 +1787,7 @@ LINEAR_WHEEL="$WORK_DIR/$LINEAR_WHEEL"
 NOTION_WHEEL="$WORK_DIR/$NOTION_WHEEL"
 TUI_WHEEL="$WORK_DIR/$TUI_WHEEL"
 CLIENT_WHEEL="$WORK_DIR/$CLIENT_WHEEL"
-CONSTRAINTS="$WORK_DIR/$CONSTRAINTS"
+CONSTRAINTS="${CONSTRAINTS:+$WORK_DIR/$CONSTRAINTS}"
 
 ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/confluence/azure/clickup/linear/notion connectors + TUI"
 
@@ -1417,15 +1795,29 @@ ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/conf
 # scripts/install-tools.sh, which owns every vendored tool and its pin.
 # Nothing between here and there needs one.
 
+# --- Install the browser runtime ---
+# Against the staged release, before the wheels and the other tools replace
+# the installed ones, so that a stop here leaves an installed hashd, its tools
+# and its running server as they were. Use the selected release's installer
+# and npm lock, not moving main. Browser binaries remain install-time upstream
+# downloads, never wheel payloads.
+TOOLS_BASE_URL="https://raw.githubusercontent.com/$REPO/$RELEASE_TAG"
+TOOLS_OS="$PLATFORM"
+if [ "$TOOLS_OS" = "macosx" ]; then
+    TOOLS_OS="darwin"
+fi
+TOOLS_ARCH="$MACHINE"
+case "$TOOLS_ARCH" in
+    x86_64) TOOLS_ARCH="amd64" ;;
+    aarch64) TOOLS_ARCH="arm64" ;;
+esac
+install_browser "$TOOLS_BASE_URL" "$TOOLS_OS" "$TOOLS_ARCH"
+
 # --- Install hashd wheels ---
 # Snapshot the actual prior installation before either wheel replacement or
 # external-tool refresh. Only restart receives this handoff; normal startup
 # continues to resolve the replacement installation.
-if [ "$INSTALL_VIA" = uv ]; then
-    previous_launcher="${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
-else
-    previous_launcher="${PIPX_BIN_DIR:-$HOME/.local/bin}/hashd"
-fi
+previous_launcher="$(hashd_launcher)"
 PREVIOUS_LOCATION="$(hashd_install_preserve "$previous_launcher")"
 trap hashd_install_packaged_outcome EXIT
 # Either pipx (healthy existing toolchain) or uv (provides Python 3.11+ and the
@@ -1455,7 +1847,7 @@ if [ ! -x "$HASHD_BIN" ]; then
         "install.hashd_missing" \
         "hashd installed but the hashd entry point is not at $HASHD_BIN and not on PATH.\nInstall method: $INSTALL_VIA." \
         "Open a new shell or run: export PATH=\"\$HOME/.local/bin:\$PATH\"" \
-        "Then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
+        "Then re-run: $INSTALL_RERUN"
 fi
 bin_dir="$(dirname "$HASHD_BIN")"
 hashd_install_record "$HASHD_BIN" "$OPS_ROOT"
@@ -1470,23 +1862,14 @@ ensure_dir_on_path "$bin_dir" "# hashd bin dir (managed by hashd install scripts
 install_completions
 
 # --- Install external tools (gitleaks, git-delta, ...) ---
-# Use the selected release's installer and npm lock, not moving main. Browser
-# binaries remain install-time upstream downloads, never wheel payloads.
-TOOLS_OS="$PLATFORM"
-if [ "$TOOLS_OS" = "macosx" ]; then
-    TOOLS_OS="darwin"
-fi
-TOOLS_ARCH="$MACHINE"
-case "$TOOLS_ARCH" in
-    x86_64) TOOLS_ARCH="amd64" ;;
-    aarch64) TOOLS_ARCH="arm64" ;;
-esac
-step "Installing external tools (gitleaks, git-delta, ripgrep, forge CLIs, browser)"
+# Use the selected release's installer, not moving main. The browser runtime
+# was installed before the wheels.
+step "Installing external tools (gitleaks, git-delta, ripgrep, forge CLIs)"
 # Wire the bundled-tools dir onto PATH before the install runs, so the freshly
 # dropped gitleaks/delta binaries resolve as bare commands everywhere (the
 # user's shell and any subprocess), not just via hashd's tools-dir-aware code.
 ensure_tools_dir_on_path
-install_external_tools "https://raw.githubusercontent.com/$REPO/$RELEASE_TAG" "$TOOLS_OS" "$TOOLS_ARCH"
+install_external_tools "$TOOLS_BASE_URL" "$TOOLS_OS" "$TOOLS_ARCH"
 
 # Existing databases stay untouched until restart has passed its read-only
 # prechecks and stopped the old server. Fresh owner bootstrap creates its DB.
@@ -1524,7 +1907,8 @@ else
         die "could not provision the hashd owner" \
             "install.owner" \
             "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_ERR}" \
-            "Create it manually, then re-run the installer: $HASHD_BIN admin user add $OWNER_EMAIL"
+            "Create it manually, then re-run the installer: $HASHD_BIN admin user add $OWNER_EMAIL" \
+            ${REQUESTED_TAG:+"Then re-run: $INSTALL_RERUN"}
     fi
     ok "Owner: $OWNER_EMAIL"
 fi
@@ -1629,10 +2013,8 @@ echo ""
 
 # --- Forge auth ---
 printf '%sAuthenticate a forge%s (only the one you use):\n' "$C_BOLD" "$C_RESET"
-note "GitHub:    gh auth login"
-note "GitLab:    glab auth login"
-note "Bitbucket: bkt auth login --kind cloud --web"
-note "Gitea:     tea login add --name work --url https://git.example.com --token \$TOKEN"
+note "hashd forge login --host <host>"
+note "Per-forge steps: docs/INSTALL.md, or the instructions hashd prints when a credential is missing."
 echo ""
 
 # The install always writes PATH + completions into your shell rc, so the

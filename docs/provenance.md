@@ -152,6 +152,21 @@ hashd lineage export STORY-0012 --format in-toto --details=3  # only the review 
   state, as `hashd lineage --format json` lists them), human decisions, agent
   calls (model, tokens, duration), the chain's `links` — plus a `chain`
   section with `prev_hash` and `record_hash` for verifiability.
+  The commit row also names its recorded `operation` and its `actor` (a
+  user by name, the system, or `not_recorded`), `requested_by` names
+  the story's owner, each human decision's `decided_by` names who
+  decided it (`not_recorded` for a decision recorded without a person),
+  and `merged_by` names who asked hashd to merge each of the story's
+  landings (`not_recorded` for a PR merged on the forge, a merge no person
+  requested, and landings recorded before this was); those names are
+  resolved by the server and read as they are now.
+  `checks` lists the story's test executions: each one's id (the
+  reference to the full record `GET /test-executions/{id}` serves), site,
+  command, `tested_commit`, runner, start time and `outcome`, the recorded
+  process outcome and collection state (`state: not_recorded` for an
+  execution that recorded no process outcome). Like the names, the checks
+  are read as they are now, and none of them enters the subject,
+  `record_hash`, `links` or verify; the SLSA export carries neither.
 
 Reviews stay compact by default. `--details` adds each review's stored
 `record` whole, as recorded; `--details=N` only review N. A story export

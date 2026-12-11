@@ -4,6 +4,50 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.11.2 - 2026-12-11
+
+v0.11.2 makes a first install on a stock Linux machine work from the installer alone (a Git check, the browser and what it needs from the system, a chosen release with `--version`), makes `hashd project add` say what it is doing and what it found, treats a repository's own agent settings the same way for every agent, adds company sign-in through Microsoft Entra and personal Slack alerts, and adds reports by team and by person. This release changes the database schema: upgrade from v0.11.0 or v0.11.1, and the first start migrates the database.
+
+### What's Changed
+
+- **hashd's own tools install and start on a stock machine.** The installer checks for Git 2.46 or newer before it installs anything. The browser's Node carries its own `libatomic`, and the browser is installed on every machine unless `--without-browser` is given. One command, `sudo hashd browser setup`, gives a machine what the browser needs from the system: its shared libraries, a font and, where the host restricts user namespaces through AppArmor (Ubuntu 23.10 and later), a profile for hashd's browser only. When the browser cannot start, the installer names the reason, shows that command and asks whether to run it; declined, it stops and leaves an installed hashd as it was. `hashd doctor` shows the same reason and command. The requirements in `README.md`, `QUICKSTART.md` and `docs/INSTALL.md` name the supported systems and the best-effort ones (#4176).
+
+- **`install.sh --version <tag>` installs a chosen release.** The installer installs the published release it is asked for instead of the latest (#4148). It accepts the release when GitHub answers the repository name with a redirect, installs a release published before v0.11.1 without a constraints file, and every message that says to run the installer again carries `--version <tag>` (#4191).
+
+- **Adding a project says what it is doing.** `hashd project add --clone` shows what it is doing and reports its own failures (#4182). `--suggest` says what happened when the agent's investigation fails (#4154), asks the agent again when an accepted command cannot be launched (#4138), and says when the agent left the description to you (#4177). hashd says which of a project's tools are not installed (#4158) and, when a project's command fails, names the programs its output says are missing (#4181). `hashd project add` writes only the settings chosen for the new project, and `hashd doctor` reports a project whose search hook is off (#4172). `hashd project reqs set` creates `REQS.md` when the repository has none (#4141).
+
+- **Stored project overrides of the search hook are removed.** Project registration stored `mcp.grep_hook: false` for every project it added, which kept Claude stages from launching with the search hook. The upgrade removes, once, a stored project-level `mcp.grep_hook: false` from every existing project, without asking and with no exceptions, and prints one line per project it changed. The system configuration is unchanged and still applies: the hook is back on in those projects unless the system config turns it off. A project that should keep it off sets it again with `hashd --project <name> project config set mcp.grep_hook false`.
+
+- **Forge sign-in is hashd's own, everywhere.** Every hint to sign in to a forge, from the installer, `hashd doctor` and the forge commands, names `hashd forge login`, which stores the token in hashd (#4179, #4177). The Bitbucket instructions name a token that Bitbucket offers today (#4174). A prompt that reads a secret shows a star for each character (#4157).
+
+- **A repository's own agent settings no longer stop a launch.** Every agent treats a repository's own settings the same way (#4168). A repository's Claude hooks (#4159) and its agent credential settings (#4165) no longer stop a launch, and Copilot records the run's folder as trusted (#4170). The server and each runner also search the folders the person's login shell searches, so a tool installed there is found (#4175). `hashd doctor` and `hashd runner show` ask each connected runner for a fresh setup observation (#4173). hashd's commits never depend on the machine's git identity (#4162). A shared Claude API key with a `base_url` accepts a gateway's own key (#4147).
+
+- **Company sign-in to a Team server through Microsoft Entra.** With `sso.login.enabled`, the Web login page offers **Sign in with Microsoft**, and `hashd login --sso` signs in with a device code once `sso.login.device_code` is turned on (off by default, since device codes are phishable). Only members of the configured tenant are admitted; a first sign-in matches the invited user by UPN and binds the account, and later sign-ins follow the binding. Nobody is created at sign-in. `sso.login.password owner_only` keeps password sign-in for the owner alone; everyone else, invited people included, signs in with their company account. At each housekeeping sweep hashd asks Entra about each bound account; when the directory has disabled or deleted it, hashd revokes the user's tokens and Web sessions, issues them no new one, and alerts the administrators. People who only use a password are not checked against the directory. Company sign-in is offered, and can be switched on, only where it can work. The settings are on the Web's Server > Company sign-in page, or `hashd config set`. **To use it,** add `https://<web host>/ui/login/sso/callback` under the app registration's Mobile and desktop applications platform (no client secret) and set `web.public_url` (#2217, #2244; builds on PR #4133).
+
+- **Company sign-in refusals and join links.** A refused company sign-in points to an administrator, and a join link's expiry is readable (#4140).
+
+- **Slack and Telegram alerts.** A person links their Slack account to their hashd account (#4130); hashd tells that person in Slack when it needs them, and the person controls it (#4137). The Telegram commands move under `hashd connector` (#4136), and a paired Telegram user can switch their alert messages on and off (#4169).
+
+- **Agent sign-in.** The agents' sign-in methods live on Settings > Agents (#4142), and the documentation tells how to sign your agents in, once (#4144).
+
+- **Reports and records.** `GET /cost` and `GET /reports/story-flow` report by team and by person; this is the REST API, and the Web and TUI do not show these reports yet (#4152). Each agent call records the person it acted for (#4143). `hashd lineage export` names the people and the checks (#4146). The server records when work waits at a human gate and serves its age and aging level (#4180).
+
+- **Review, merge and stories.** A reviewed test value can be accepted for the whole repository (#4153). A pull request operation does not wait behind a full runner (#4171). The attention count beside a story is the forge's at every stage change: a count read before the story's latest stage change is never shown (#4188). A story's text can be corrected until its plan starts (#4155). Only processes with an inherited workspace lock are stopped (#4164).
+
+- **Retention and network.** Kept agent sessions on a runner expire after `retention.agent_session_days` days; the default `0` keeps them (#4156). Price catalogue fetches can be turned off or pointed at an internal mirror (#4161).
+
+- **The running release is shown** in the Web, the TUI settings and `hashd status` (#4163).
+
+- **Security updates.** `go.opentelemetry.io/otel`, `golang.org/x/crypto`, `golang.org/x/net` and `golang.org/x/text` are raised to releases that fix known vulnerabilities (#4193).
+
+- **Documentation.** `WF.md` is the workflow reference (#4151).
+
+### Known issues
+
+- **Anything new created directly in your home directory after hashd started is not available to stories until hashd restarts.** hashd's own folder is in your home directory by default, and a story's stage and the local runner can use only the entries that directory had when hashd started. Two cases met in testing: on a machine where `npm` has never run, a project whose setup runs `npm install` or `npm ci` stops with a permission error on `~/.npm`; and after a first `git config --global`, which creates `~/.gitconfig`, stories fail with `unable to access '~/.gitconfig': Permission denied`. Create what is needed (for npm, `mkdir -p ~/.npm`), then run `hashd restart`. This is unchanged from v0.11.0 and v0.11.1.
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.1...v0.11.2
+
 ## v0.11.1 - 2026-12-06
 
 v0.11.1 fixes fresh-install reliability (`hashd watch`, zsh login shell completions, and the Quickstart/README path to a first story), upgrades the bundled Temporal server to 1.31.5, lets a team server upgrade on its own host without signing in first, adds administrator Slack workspace connection and agent sign-in method policy, surfaces and lets you accept reviewed secret-scan findings from Web and TUI alongside human-review stop reasons, and cleans up runner remote updates and import pickers.

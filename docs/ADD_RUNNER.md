@@ -104,7 +104,31 @@ boot; on macOS it runs only while the runner user is logged in. What it
 writes, where its output goes, and how to stop or remove it:
 [Run the runner in the background](BACKGROUND.md#run-the-runner-in-the-background).
 
-## 5. Confirm
+## 5. Sign your agents in
+
+A runner runs each person's work on that person's own agent sign-in, and a new
+runner has none.
+
+- **Once for every runner.** From a machine that has the agent installed and
+  where you have joined the server as yourself (`hashd join`; a runner's own
+  connection is not enough):
+
+  ```bash
+  hashd agents login claude --push
+  ```
+
+  The server keeps the sign-in and every runner uses it, this one included. A
+  person who has already done this has nothing to do here.
+- **On this runner only.** Use **Sign in** on the runner's row on the Web or
+  TUI Fleet page. On a private runner you can also run
+  `hashd agents login claude` on the runner machine; a shared runner has no
+  single owner and refuses that command.
+
+A person with no sign-in runs on the project's key or the team's key, when an
+administrator has set one. All the ways:
+[Sign your agents in](AGENT_MANAGEMENT.md#authentication).
+
+## 6. Confirm
 
 On the runner machine:
 

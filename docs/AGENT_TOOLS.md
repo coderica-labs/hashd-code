@@ -40,20 +40,14 @@ reconnects. While connected, it observes them again on its own after
 `timeouts.runnerconnect.agent_tools_interval` (6 hours shipped; 0 observes
 only at connect), and sends the whole report on its next heartbeat check-in.
 
-To report again at once from a separately connected remote runner, restart
-it on its machine:
-
-```bash
-hashd runner stop
-hashd runner start
-```
-
-With the runner installed as a service, these stop and start the service
-([Run the runner in the background](BACKGROUND.md#run-the-runner-in-the-background)).
-
-These commands do not reach the server's local runner, which the server
-starts itself. To refresh its report, restart the server with
-`hashd restart`, which waits for running work as usual.
+`hashd doctor` and `hashd runner show` ask each connected runner they
+report to observe its setup at once, so after you fix a machine they show
+what it reports now. A runner that has not answered after
+`timeouts.api.runner_head_observation` (10 seconds shipped), because its
+agents' version and newest-release commands take longer, is shown with its
+last report; its observation still arrives through its check-in, and the
+next read shows it. A disconnected or revoked runner is not asked and shows
+its last report.
 
 ## 3. Update a tool hashd will not act on
 
@@ -65,8 +59,9 @@ declaration: the owning installer's `update` when that installer has the tool
 pinned or cannot write it, otherwise the agent's `install`.
 
 1. On that runner machine, as the runner user, run the command shown.
-2. Restart the runner (step 2) or wait for the next observation.
-3. Check the refreshed facts with `hashd runner show <runner>` or Fleet.
+2. Run `hashd runner show <runner>` or `hashd doctor`: each asks the
+   connected runner to observe at once and shows the refreshed facts
+   (step 2). Fleet shows them once that observation has arrived.
 
 The runner service runs with the `PATH` of the shell that installed it. If the
 command puts the tool in a directory that `PATH` does not include, run

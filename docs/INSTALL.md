@@ -40,6 +40,18 @@ The installer reports both installations and stops before changes without that
 flag. Replacement does not migrate projects, settings or authentication; a fresh
 installation defaults to solo mode.
 
+The installer installs the latest release. To install a named release instead,
+pass its tag as published, leading `v` included:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash -s -- --version v<version>
+```
+
+A tag that is not a published release is refused before anything is downloaded
+or installed; the installer never installs the latest release in its place.
+Releases before v0.11.1 published no dependency constraints file, so they are
+installed without one, as their own installer installed them.
+
 > **Working on hashd itself?** This page is the user install. Building from
 > source is a contributor path that needs access to the hashd source repository;
 > its `DEVELOPMENT.md` covers the Go/Task/sqlc toolchain and `setup.sh`.
@@ -50,7 +62,10 @@ installation defaults to solo mode.
 
 #### System Tools
 
-The only OS-level prerequisite is **git 2.46 or newer**; hashd refuses an older Git. Python is handled by the installer.
+The only OS-level prerequisite is **git 2.46 or newer**; hashd refuses an older Git, and the installer stops before downloading anything when it finds one, printing the commands below for your system. Python is handled by the installer.
+
+- **Supported:** macOS, Arch Linux, Ubuntu 26.04 LTS, Fedora (current release).
+- **Best effort:** Ubuntu 24.04 LTS (ships Git 2.43), Debian 12 (ships Git 2.39.5), and any distribution whose own packages lack Git 2.46.
 
 | Tool | Required | Purpose |
 |------|----------|---------|
@@ -74,38 +89,51 @@ The only OS-level prerequisite is **git 2.46 or newer**; hashd refuses an older 
 **Install git 2.46 or newer by platform:**
 
 ```bash
-# --- Arch Linux ---
-sudo pacman -S git
-
 # --- macOS (Homebrew) ---
+# No Homebrew yet: install it, then put it on this shell's PATH with the line for your Mac
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+eval "$(/opt/homebrew/bin/brew shellenv)"   # Apple silicon
+eval "$(/usr/local/bin/brew shellenv)"      # Intel
 brew install git
 
-# --- Ubuntu 24.04 (ships 2.43.0): add the git-core PPA, then upgrade ---
+# --- Arch Linux ---
+sudo pacman -S --noconfirm git
+
+# --- Ubuntu 26.04 LTS ---
+sudo apt-get install -y git
+
+# --- Fedora ---
+sudo dnf install -y git
+
+# --- Ubuntu 24.04 LTS (best effort; ships 2.43): add the git-core PPA, then upgrade ---
+sudo apt-get update && sudo apt-get install -y software-properties-common
 sudo add-apt-repository ppa:git-core/ppa
 sudo apt update && sudo apt install git
+
+# --- Debian 12 (best effort; ships 2.39.5, and bookworm-backports carries no git): build 2.56.1 (it carries the fix for CVE-2026-111760) from source ---
+sudo apt-get update && sudo apt-get install -y build-essential gettext libcurl4-gnutls-dev libexpat1-dev libssl-dev zlib1g-dev
+curl -fsSL https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.gz | tar -xz
+cd git-2.56.1 && make prefix=/usr/local NO_TCLTK=YesPlease all && sudo make prefix=/usr/local NO_TCLTK=YesPlease install
 ```
 
-Debian 12 ships git 2.39.5, below the floor; install a newer git before installing hashd.
+Any other Linux distribution (the installer prints this line for every distribution not named above, since its own packages may lack Git 2.46): Install Git 2.46 or newer from your distribution's backports or from source: https://git-scm.com/downloads/linux
+
 Check with `git --version`.
 
 The installer fetches pinned prebuilt forge CLIs for GitHub, GitLab,
-Bitbucket, and Gitea. After install, authenticate the forge(s) you use:
-
-```bash
-gh auth login                         # GitHub
-glab auth login                       # GitLab
-bkt auth login --kind cloud --web     # Bitbucket OAuth
-# Bitbucket API-token alternative:
-bkt auth login --kind cloud --web-token
-tea login add --name work --url https://git.example.com --token $TOKEN  # Gitea
-```
-
-A workstream's forge operations (opening, watching and merging its PR) never
-use the CLI's own login: they act as the workstream's owner, with the
-credential that owner stored for the host. Store yours before the first PR:
+Bitbucket, and Gitea. A workstream's forge operations (opening, watching and
+merging its PR) never use a CLI's own login: they act as the workstream's
+owner, with the credential that owner stored for the host. Store yours before
+the first PR:
 
 ```bash
 hashd forge login --host github.com   # or your GitLab, Bitbucket or Gitea host
+```
+
+For Bitbucket Cloud, store an Atlassian API token with scopes, created at https://id.atlassian.com/manage-profile/security/api-tokens with Bitbucket as the app, that has `read:repository:bitbucket`, `write:repository:bitbucket`, `read:pullrequest:bitbucket` and `write:pullrequest:bitbucket`. A repository, project or workspace access token with `repository:write` and `pullrequest:write` also works. Store it under the Bitbucket host:
+
+```bash
+hashd forge login --host bitbucket.org
 ```
 
 Azure Repos needs no CLI. Sign in to your organisation with Microsoft Entra:
@@ -164,6 +192,26 @@ replace the shipped `coderica-hashd` placeholder:
 hashd config set sso.entra.client_id <application-client-id>
 hashd config set sso.entra.tenant <tenant-id, domain, or organizations>
 ```
+
+To let people sign in to a Team server with their company account, add
+`https://<web host>/ui/login/sso/callback` as a second redirect URI under the
+same **Mobile and desktop applications** platform, set `sso.entra.tenant` to
+your tenant ID or domain (not `organizations`), and turn it on (it is refused,
+naming what is missing, until it can work). The registration needs no client
+secret. The same settings are on the Web's Server > Company sign-in page.
+
+```bash
+hashd config set web.public_url https://<web host>
+hashd config set sso.login.enabled true
+hashd config set sso.login.password owner_only   # optional: passwords for the owner only
+```
+
+Invite each person by the email that is their UPN; they sign in with **Sign in
+with Microsoft** on the Web login page. People who only use a password are not
+checked against the directory. `hashd login --sso` (device code) is off
+until `hashd config set sso.login.device_code true`; pair that with an Entra
+Conditional Access policy for the device code flow. How it works:
+docs/ARCHITECTURE.md, **Company sign-in to hashd**.
 
 If your tenant does not let users consent to apps, a tenant administrator
 grants consent once under the app's **API permissions** > **Grant admin
@@ -239,6 +287,83 @@ fails immediately if the binary cannot be fetched or executed.
 # Debian/Ubuntu: sudo apt install libnotify-bin
 ```
 
+### Browser
+
+The installer puts a private browser (Chromium's headless shell, driven by
+Playwright) in hashd's tools directory. Agents use it to check web pages. On
+Linux it can also need things from the system that only root can install.
+`hashd browser setup`, run with sudo, gives your hashd browser exactly
+those things and changes nothing else:
+
+- the shared libraries the browser links and the host lacks, installed with
+  the host's package manager;
+- a font from the host's package manager, when the host has none, so pages
+  render text;
+- on hosts that restrict unprivileged user namespaces through AppArmor
+  (Ubuntu 23.10 and later, where the browser prints `No usable sandbox`), the
+  AppArmor profile `/etc/apparmor.d/hashd-chrome-headless-shell-<id>`, one
+  for each tools directory, so each account and each tools directory gets its
+  own. It lets your hashd browser's headless shell, in your tools directory,
+  start its sandbox. Setup writes `/etc/apparmor.d/hashd-chrome-headless-shell-<id>`
+  for your tools directory when it is missing, or leaves it as it is when it
+  is present, and loads it in both cases. It reads and changes no other file
+  there. It fails if the host has no `/etc/apparmor.d`. Remove an AppArmor
+  profile you wrote by hand that names the browser by the same path as
+  hashd's own profile before you run setup, because AppArmor refuses the
+  sandbox when two profiles name one program by the identical path; a
+  profile that reaches the browser through `@{HOME}`, as earlier hashd
+  documentation gave it, can stay.
+
+For the default tools directory, `~/.hashd/tools/bin`:
+
+```bash
+sudo "$(command -v hashd)" browser setup
+```
+
+For a tools directory set through `HASHD_TOOLS_DIR` (an absolute path), which
+sudo would otherwise drop:
+
+```bash
+sudo HASHD_TOOLS_DIR="$HASHD_TOOLS_DIR" "$(command -v hashd)" browser setup
+```
+
+The installer and `hashd doctor` print the exact command, with absolute paths
+and `HASHD_TOOLS_DIR` when your tools directory is not the default. Run it as
+the user who runs hashd: under sudo it sets up that user's browser. It prints
+each system command before running it, needs no answers, and can be run again
+safely. It reports what it installed, wrote and loaded; whether the browser
+then starts is checked by the installer's start check after setup and by
+`hashd doctor`. It never turns the browser's sandbox off. macOS needs none of this.
+
+`sudo hashd browser setup` runs the hashd installed in your own account and
+the package install that hashd recorded there. Allowing a user to run it
+through sudoers is therefore the same as giving that user root.
+
+The AppArmor profile lets programs in that account's hashd tools directory
+create user namespaces, as they can on a distribution that has no such
+restriction.
+
+The installer starts the browser with its sandbox on, as hashd runs it. When
+the browser is installed but cannot start, the installer names one of three
+reasons, with the failing command's own output:
+
+| Reason | What to do |
+|---|---|
+| Libraries missing: the host lacks shared libraries the browser links. | Run the `hashd browser setup` command the installer shows. |
+| Sandbox refused by the system: the host does not allow the sandbox's user namespace for a program with no AppArmor profile (Ubuntu 23.10 and later; the browser prints `No usable sandbox`). | Run the `hashd browser setup` command the installer shows. It installs a profile for hashd's browser only. Where AppArmor does not restrict user namespaces, setup cannot change the refusal and is not offered: the installer stops, saying the sandbox was refused, and `hashd doctor` says the same. |
+| hashd running as root: the browser's sandbox does not start for root. | Run hashd as an ordinary user: install it as that user. `hashd browser setup` cannot fix this, and hashd never turns the sandbox off. |
+
+For the first two, when `sudo` is available, the installer asks on the
+terminal whether to run the command now (`-y` or `--yes` answers yes). On yes
+it runs exactly the command it showed, once, then installs the browser again
+and carries on. Otherwise it stops with exit status 75. A stop comes before
+anything is replaced: an installed hashd, its tools and its running server are
+left as they were. The command it shows runs the hashd of the release being
+installed, which the installer keeps in the tools directory only while it
+runs: a run that stops or is declined removes it, and a later run removes
+any a killed run left. To run it after a stop, re-run the installer with
+`--yes`, or answer yes when it asks.
+
 ### Verify Setup
 
 ```bash
@@ -265,6 +390,11 @@ hashd status
 
 It shows the server, its health, and whether the service is installed and
 running.
+
+The running release and schema version are on the Release line of
+`hashd status`, in the Server health row of the Web's Settings > Diagnostics
+and at the foot of its main navigation, and on the Release line of the TUI's
+Diagnostics report from Settings.
 
 ## Next
 

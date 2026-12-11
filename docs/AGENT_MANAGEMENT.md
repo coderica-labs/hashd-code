@@ -11,7 +11,7 @@ hashd project add /path/to/repo --no-interview
 
 The first command runs investigation only. It prints the canonical settings block, stores those proposed settings in the project-add cache, and exits without modifying project state.
 
-The second command reuses the stored defaults, applies any explicit flag overrides, prints the same canonical settings block again, and then executes project add.
+The second command reuses the stored defaults, applies any explicit flag overrides, prints the same canonical settings block again, and then executes project add. The new project's `config.yaml` holds only what was chosen for it; every other setting comes from the system config or the defaults.
 
 Use explicit flags on the second command when the proposal needs correction, for example:
 
@@ -29,6 +29,33 @@ hashd project add /path/to/repo --suggest
 ```
 
 That runs the same investigation, stores the defaults, and then opens the wizard with AI-prefilled values.
+
+A repository whose investigation fails or times out keeps its commands as detected from the repository, and the failure is shown as a warning naming `hashd project interview --suggest`.
+
+Each command the agent proposes is tried as its answer arrives, before the
+proposal is shown, printed or stored: `bash -lc` in the repository's checkout,
+where exit 126 or 127 means the command cannot be launched. A command that
+cannot be launched is not shown; the add asks that repository's detect agent
+once more, with the command's exit code and whole output, and tries its new
+answer the same way, while the commands that launched stay as proposed. When
+the first answer left lint inside a replaced command and the second answer puts
+it inside a command that launched or that a flag, a stored value or a skip
+keeps, the first answer's failed command stays and goes to you. A
+second answer with no command for the failed one counts as one that cannot be
+launched, except a build it withdraws as skipped, which leaves no build
+command. You
+then review the tried proposal in the usual wizard. If a command from the
+second answer cannot be launched either, an interactive add shows you the
+command and its whole output and asks for your own; without a terminal, or
+with `--yes` or `--no-interview`, the add is refused, naming the command, its
+output and the flag that supplies it. After the review the usual launch check
+runs, except that a command already tried and not changed since is not run
+again. A command you type, edit or pass by flag gets that check and its
+refusal, which shows each such command's whole output under `Output:`, and is
+never sent back to the agent. Both refusals name each missing program once
+(a command's leading program that `command -v` cannot find in that same
+`bash -lc` shell), with every repository, key and command that needs it. With `--no-dry-run`, or for a
+repository the server took in, nothing is tried.
 
 ## Switching Agents
 
@@ -51,6 +78,8 @@ to a disabled inherited assignment, or starting the next stage on it is refused
 with the setting to change. The same decision applies to local and remote runners.
 
 
+hashd installs or updates an agent binary only on request: `hashd runner tool update <runner> <agent>`, `hashd runner tool update --all` and `hashd runner tool install <runner> <agent>`, offered to the runner's owner or an administrator. Each runs on the runner as its user, without sudo: the proven installer's declared `update`, or hashd's own install into the tools directory (`hashd_install`). hashd never pins a version, and a dispatch whose agent is missing is refused with the install command.
+
 ### Per-stage assignment
 
 Each workflow stage has a "shape" describing the invocation it needs. Assign an
@@ -65,7 +94,20 @@ hashd project config set stage.breakdown qwen
 hashd project config set stage.review claude
 ```
 
-Resume stages are not separately configurable. A `*_resume` stage continues a session its base stage opened, and that session id is specific to the agent that minted it, so `review_resume` always runs on whatever `review` runs on. It has no agent key of its own at any layer: the agent comes from the base stage's ladder alone, role entries included -- project `stage_agents.review` > project `stage_agents.reviewer` > system `stage_agents.review` > system `stage_agents.reviewer` > the stage's `default_agent`. `adjudicate` and `scope_adjudicate` add two rungs before their default, project then system `stage_agents.reviewer`, so they fall back to the reviewers' agent when nothing names theirs. A matched entry whose agent is not declared in the registry or has no shape for the stage keeps the stage on that agent rather than falling to a lower rung or its default, and its launch is refused with a Diagnostic naming the stage, the agent, the setting key and layer (and either the valid agents or the missing shape), so no other agent runs in its place. The full ladder is in [WF.md, Stage-agent roles](../WF.md#stage-agent-roles). Assigning a base stage therefore carries its resume with it, and a write to a resume stage's agent key is refused.
+Resume stages are not separately configurable. A `*_resume` stage continues a session its base stage opened, and that session id is specific to the agent that minted it, so `review_resume` always runs on whatever `review` runs on. It has no agent key of its own at any layer: the agent comes from the base stage's ladder alone, role entries included -- project `stage_agents.review` > project `stage_agents.reviewer` > system `stage_agents.review` > system `stage_agents.reviewer` > the stage's `default_agent`. `adjudicate` and `scope_adjudicate` add two rungs before their default, project then system `stage_agents.reviewer`, so they fall back to the reviewers' agent when nothing names theirs. A matched entry whose agent is not declared in the registry or has no shape for the stage keeps the stage on that agent rather than falling to a lower rung or its default, and its launch is refused with a Diagnostic naming the stage, the agent, the setting key and layer (and either the valid agents or the missing shape), so no other agent runs in its place. Assigning a base stage therefore carries its resume with it, and a write to a resume stage's agent key is refused.
+
+A stage runs the agent of the first `stage_agents` entry that matches, where
+`<stage>` is the stage (its base stage for a resume stage) and `<role>` is that
+stage's role:
+
+1. project `stage_agents.<stage>`
+2. project `stage_agents.<role>`
+3. system `stage_agents.<stage>`
+4. system `stage_agents.<role>`
+5. project `stage_agents.reviewer`, for `adjudicate` and `scope_adjudicate` only
+6. system `stage_agents.reviewer`, for `adjudicate` and `scope_adjudicate` only
+
+Then the stage's own `default_agent`. An `adjudicate` or `scope_adjudicate` entry, or a `reviewer_adjudicator` entry, in either layer outranks a `reviewer` entry in both. A key present with any value matches, and a project `stage_agents` that is not a map hides the whole system section.
 
 A `stage_agents.<x>_resume` entry left in an existing config file loads without error and is ignored: nothing rewrites the file, and there is no migration for it. Reset still accepts those keys on purpose, so clear a leftover with `hashd project config reset stage_agents.<x>_resume`, or `hashd config reset stage_agents.<x>_resume` for a system-level one. The refusal a write returns names that same command.
 
@@ -109,7 +151,7 @@ Every configurable stage belongs to exactly one role, and a resume stage follows
 
 | role | stages |
 |---|---|
-| `planner` | `breakdown`, `browser_classify`, `chat`, `concern_triage`, `detect`, `failing_tests`, `plan_add`, `plan_split`, `pm_annotate`, `pm_describe`, `pm_discovery`, `pm_docs`, `pm_edit`, `pm_refine`, `pm_route`, `pm_spec`, `tech_tree` |
+| `planner` | `ac_amendment_derive`, `breakdown`, `browser_classify`, `chat`, `concern_triage`, `detect`, `failing_tests`, `plan_add`, `plan_split`, `pm_annotate`, `pm_describe`, `pm_discovery`, `pm_docs`, `pm_edit`, `pm_refine`, `pm_route`, `pm_spec`, `tech_tree` |
 | `coder` | `fix_generation`, `implement` |
 | `reviewer` | `final_review`, `review` |
 | `reviewer_adjudicator` | `adjudicate`, `scope_adjudicate` |
@@ -122,9 +164,11 @@ hashd project config set planner qwen --force
 hashd project config set coder claude
 ```
 
-A role write stores one `stage_agents.<role>` entry; an existing stage pin keeps outranking it, and the write warns about each entry that does. With no `adjudicate`, `scope_adjudicate` or `reviewer_adjudicator` entry in either layer, the adjudication stages fall back to the `reviewer` agent, so a `reviewer` write must also suit them.
+A role write (`hashd config set <role> <agent>`, `hashd project config set stage_agents.<role> <agent>`) stores one `stage_agents.<role>` entry in that layer and leaves per-stage entries untouched, so a stage pin keeps outranking its role. The write's warnings name each entry that outranks the new role entry on a stage it covers -- for a project write, that project's stage entries; for a system write, the system stage entries and every project's stage and role entries -- with the stages it holds, its layer and its reset command. A reviewer write also reports an `adjudicate`, `scope_adjudicate` or `reviewer_adjudicator` entry in either layer that keeps adjudication off the reviewer fallback. A role reset removes that layer's `stage_agents.<role>` entry and its `stage_agents.<stage>` entries for the role's own stages, never another role's: resetting `reviewer` clears `review` and `final_review` and leaves `adjudicate`, `scope_adjudicate` and `reviewer_adjudicator` alone. With no `adjudicate`, `scope_adjudicate` or `reviewer_adjudicator` entry in either layer, the adjudication stages fall back to the `reviewer` agent, so a `reviewer` write must also suit them.
 
 A `stage_agents.<name>` or `stage.<name>` write naming neither a stage nor a role is refused with a "Did you mean" for the nearest stage and the nearest role, plus the valid names of both: `set stage_agents.reviewerr codex` suggests `review` (a stage) or `reviewer` (a role). An unknown agent name is refused with the nearest agent suggested. If the agent does not support every stage shape the key covers -- for a `reviewer` write, the adjudication stages falling back to it included -- the assignment is rejected. `hashd doctor` reports a `stage_agents` entry already in project or system config that names neither a stage nor a role, with the same suggestion.
+
+`stages-use <agent>` (`hashd config stages-use`, `hashd project config stages-use`) sets all four roles to the agent in its layer and clears that layer's `stage_agents.<stage>` entries, so every stage runs the agent unless an entry in the other layer outranks it. A stage the agent has no shape for is reported as a warning; its launch is then refused with a Diagnostic naming the stage, the agent and the missing shape, and no other agent runs in its place.
 
 ### Stage reference
 
@@ -283,6 +327,8 @@ placeholder, so a stage reassigned to claude, codex or opencode gets its model
 (and claude's or codex's effort); kimi, qwen and copilot declare no
 templates. A value with no slot sends nothing and is reported as not
 applicable.
+
+An empty or non-string entry already stored (written by hand; the write path refuses an empty value) shadows the rungs below it and leaves the stage on its unconfigured value. An entry must have a slot in every command the stage launches: final_review's schema and verifier repairs launch its agent's `review_resume` shape, which carries both.
 
 ### Direct config editing
 
@@ -443,57 +489,63 @@ carries on.
 
 ## Authentication
 
-Most CLI coding agents support both OAuth (interactive login) and API key authentication. When both are configured, agents differ on which takes precedence -- leading to silent auth failures or unexpected billing. Hashd verifies auth by delegating to each agent CLI's own status command and only strips API-key env vars when the project explicitly forces OAuth mode.
-
 Every agent that `hashd agents login` supports runs from hashd's own profile and never uses the agent CLI's own login on this machine. Sign it in for hashd with `hashd agents login <agent>`; doctor and the stage preflight check that sign-in, not the CLI's status command.
 
-### Auth mode
+### Which account a run uses
 
-Set with `hashd project config set auth-mode <mode>`:
+A run acts for a person: the story's owner, or the person who asked for project-level work such as detect. It uses the first of these that exists:
 
-| Mode | Behavior |
-|------|----------|
-| **auto** (default) | Preserve API keys; verify auth through the agent CLI's status command |
-| **oauth** | Strip API keys for agents where key overrides OAuth |
-| **api-key** | Preserve API keys |
+1. that person's own sign-in or key for the agent;
+2. the project's shared key;
+3. the team's shared key.
 
-Most users should leave this at `auto`. It avoids guessing from private credential files and lets the agent CLI choose the active auth mode. Use `oauth` only when you deliberately want hashd to remove API-key env vars before invoking agents where keys override OAuth.
+On a solo server, a run with none of them can still use an API key for the agent from the server's or the project's environment ([API keys in the server's environment](#api-keys-in-the-servers-environment)). Otherwise the run is refused before it starts, naming `hashd agents login <agent>`. The order is the same on the server and on every runner, in solo and team mode (docs/ARCHITECTURE.md, "Agent credentials and auth preflight").
 
-### Per-agent auth behavior
+A registered credential is injected for your runs, in both deployment modes, and overrides the server host's own environment. The exception is a server sign-in whose mode is `manual`: it stays on the server, unused ([Which sign-in runs use](#which-sign-in-runs-use)).
 
-Each agent handles the OAuth/API-key conflict differently:
+Every run acts for a person. A launch that names nobody (no acting user, and no workstream or story to read an owner from) is refused before it starts, with a Diagnostic that names the launch (`ownership.launch_without_owner`); a launch of unassigned work is refused naming `hashd assign` (`ownership.unassigned`). Project-level stages that a user asks for act for that user: discovery and its tech tree, project description and build detection have no story or workstream to read an owner from, so their agent acts for the requesting user (`RunStageOptions.ActingOwner`) and runs from a run home on that user's credential like any owned run. Only then can the stage fence hold the launch to what its shape allows; a launch left on the host's own profile is not contained by shape, and an agent with an OS sandbox of its own (codex) cannot run commands there.
 
-| Agent | Key overrides OAuth? | What hashd does | verify_auth command |
-|-------|---------------------|-----------------|---------------------|
-| **Claude** | Yes (`ANTHROPIC_API_KEY` wins) | Keeps key in `auto`; strips key in `oauth` | `claude auth status` |
-| **Codex** | No (OAuth wins) | Nothing to strip | `codex login status` |
-| **Kimi** | No (OAuth wins) | Nothing to strip | Not declared; no verified non-interactive status command |
-| **Qwen** | Mutually exclusive | Nothing to strip | Not declared; `qwen auth status` always exits 0 since qwen-code v0.15.11 |
-| **OpenCode** | Provider-specific | Nothing to strip | Not declared; no single status command covers every provider |
-| **Copilot** | N/A (token hierarchy) | Nothing to strip | `gh auth status` |
+Team-server runs on an owned workstream **refuse to dispatch** when the owner has no live sign-in or key for the run's agents and neither a project key nor a team key serves them. The refusal names the exact command to fix it.
 
-### Login and logout commands
+When a run proves a credential dead (expired, revoked, or a token-rotation conflict), the server records it: the next dispatch fails instantly with the recovery steps instead of burning another run. Re-registering clears the state.
 
-These sign the agent CLI itself in and out on this machine. hashd's runs do not use that sign-in: `hashd agents login <agent>` is what signs an agent in for hashd.
+### Your own subscription
 
-| Agent | Login | Logout |
-|-------|-------|--------|
-| Claude | `claude` (opens browser) | N/A |
-| Codex | `codex login` | `codex logout` |
-| Kimi | `kimi login` | `kimi logout` |
-| Qwen | `qwen auth` | `qwen auth` (select different method) |
-| OpenCode | N/A (set env vars) | N/A |
-| Copilot | `copilot login` | `copilot logout` |
+Claude and Codex sign in with your subscription. There are three ways to keep that sign-in:
 
-### Per-user credentials (team servers)
+| | On each runner | Kept by the server (`--push`) | Kept by the server, by proxy (`--proxy`) |
+|---|---|---|---|
+| You sign in | once on every runner, per agent | once | once |
+| Where the login lives | on that runner | on the server, encrypted | on the server, encrypted |
+| What a run holds | the agent's own login | an access token, never the refresh token | a placeholder that works nowhere else |
+| Who keeps it fresh | the agent itself | the server, before a launch | the server, on each request |
+| Choose it when | you have one machine, or the server must never hold your login | you have more than one runner | runs must never hold a token |
+| Keep in mind | a new runner has no sign-in until you sign in there | a Claude stage can outlast its token and fail; the server needs the agent installed; a login kept in a system keychain cannot be pushed from that machine | every request goes through the server; Claude only |
 
-On a team server, agents run on the server but the work belongs to individual users -- so runs act as the **story owner**, using a credential that user registered:
+#### On each runner
+
+Run `hashd agents login claude` or `hashd agents login codex` on each runner machine. Sign-in writes directly into that runner's per-owner agent home, the same home its launch probe reads. A paired runner uses its saved connection identity; on the server machine, the local runner uses the same layout. Existing login files are not copied or used as a fallback: sign in again on each machine. A registered API key still takes precedence, and signing in on the server machine replaces it; a sign-in the server keeps (push or proxy) is never removed by it, and its sign-in mode decides which sign-in runs use (below).
+
+Where a browser likely cannot reach the agent's localhost sign-in callback -- an SSH session (`SSH_CONNECTION`/`SSH_TTY`), WSL, a terminal multiplexer (`HERDR_ENV`, `TMUX`, `STY`, `ZELLIJ`), a container, or Linux with no `DISPLAY`/`WAYLAND_DISPLAY` -- `hashd agents login` says so and runs the agent's declared `headless_sign_in` instead: codex's device code (`codex login --device-auth`: a link and a one-time code for a browser on any device), claude's paste-the-code sign-in (`claude auth login` prints a link whose page shows a code to paste back). An agent declaring none gets its browser sign-in, with the reason it may not finish. A device-code sign-in the account refuses is reported and, on a terminal, the browser sign-in starts in its place, saying why; with no terminal the refusal (`agents.login.headless_refused`) is the result, and no browser sign-in is left waiting. The sign-in still lands in the same per-owner agent home.
+
+#### Kept by the server (`--push`)
+
+`hashd agents login claude --push` or `hashd agents login codex --push` signs the agent in once for every runner. The agent's own sign-in (browser, or its headless sign-in as below) runs in a fresh temporary folder on the machine you run it on, and its login file (claude's `.credentials.json`, codex's `auth.json`) is registered with the server as your subscription credential, stored encrypted. It is a registered credential, so it outranks a runner's own sign-in on every runner. Only the server refreshes it: before a launch whose deadline the access token would not outlast, the server runs the agent's own refresh (claude's stream-JSON initialize, codex's app-server `account/read`) on its copy and stores the result; the server needs the agent installed for that. A run gets only the access token -- claude in `CLAUDE_CODE_OAUTH_TOKEN`, codex an `auth.json` holding no refresh token -- never the refresh token, and writes nothing back. Claude refreshes only inside its own expiry window, so a still-valid token can be handed to a stage that outlasts it: the stage then fails as an ordinary agent error. The sign-in is always fresh, never a copy of an existing login: two refreshers on one refresh token leave one signed out. An agent that keeps its login outside a file (a system keychain) cannot be pushed from that machine. Codex `auth.json` registrations made before push are push registrations, with no change to what is stored.
+
+#### Kept by the server, by proxy (`--proxy`)
+
+`hashd agents login claude --proxy` is the same sign-in, kept and refreshed on the server the same way, but its runs never hold the access token. A run gets a placeholder key and the address of a forwarder on its own host (claude: `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`, pointing at `127.0.0.1`); the forwarder admits only that placeholder and only the paths the agent declares (`proxy.paths` in `defaults.yaml`), and sends each request over the runner's paired connection to the server, which puts the access token on it and sends it to the provider. What the provider answers, a usage limit included, comes back unchanged. The placeholder is worthless anywhere else and ends with the run; the server refuses the request once the run's attempt ends. A sign-in the server cannot keep current answers the run with an authentication error naming `hashd agents login claude --proxy`. There is no fallback to push or to another credential. Only agents that declare `proxy:` take it; codex stays on push, since its ChatGPT sign-in keeps a token codex reads itself.
+
+#### Which sign-in runs use
+
+Each agent with a sign-in the server can keep (claude, codex) has a sign-in mode, stored on that sign-in (`delivery` in its non-secret settings): `manual` (runs use your own sign-in on each machine that runs them; the server sign-in stays kept, unused, and never leaves the server), `push`, or `proxy` (claude). With no mode set it is `auto`: push when the server keeps a sign-in for you, manual when it does not, shown as `auto — using push now` or `auto — using manual now`. `hashd agents mode <agent>` shows it and `hashd agents mode <agent> <auto|manual|push|proxy>` sets it; without a server sign-in there is nothing to set, and push or proxy is refused naming `hashd agents login <agent> --push`. `hashd agents login <agent> --push`, `--proxy` and `--manual` sign in and set the mode in one act (`--manual` signs in on this machine). Plain `hashd agents login <agent>` never changes the mode; when it is push or proxy, it ends naming `hashd agents mode <agent> manual` and `--manual`. `hashd agents`, the Web Agent logins row and the TUI settings modal (`m`) name the two sign-ins by where they are ("Server sign-in: kept / none", "Your sign-in on <machine>: signed in / not signed in"), show the mode and set it among the modes the server offers (`GET /agents/credentials` `modes`, `PUT /agents/{agent}/mode`). An API-key registration has no mode.
+
+#### Signing out
 
 ```bash
-hashd agents login <agent>     # register your credential with the server
-hashd agents logout <agent>    # remove it, and sign the agent out on this machine
+hashd agents                   # your sign-ins and keys, and their health
+hashd agents logout <agent>    # remove what the server keeps for you, and sign the agent out on this machine
 hashd agents logout <agent> --runner <id-or-name>   # sign the agent out on that runner only
-hashd agents                   # shows your registered credentials and their health
 ```
 
 The two logout forms have distinct effects:
@@ -502,9 +554,9 @@ The two logout forms have distinct effects:
 - `hashd agents logout <agent> --runner <id-or-name>` is Fleet's Sign out on that runner. It sends one `DELETE /agents/{agent}/login?runner_id=<id-or-name>`; the server resolves the runner (an unknown or ambiguous name is refused with the server's Diagnostic) and the runner runs the agent's own sign-out in your hashd login folder there. The command then follows that attempt through `GET /agents/{agent}/login?runner_id=...`, printing its progress and the agent's output, and succeeds only when the attempt ends with the agent confirming it is signed out; a failed sign-out exits non-zero with the runner's Diagnostic, as does one it cannot confirm. It never removes or changes a registered credential: when one remains that runs still receive, the result says so and names `hashd agents logout <agent>`. It needs no terminal.
 - Removing a registered credential in TUI or Web Settings also runs the agent's own sign-out in the login folder that row names as "Your sign-in on <machine>": your hashd login folder on the server machine, through Fleet's Sign out on the server's local runner. Settings reports the two outcomes separately: the server's removal result line, then the sign-out's outcome.
 
-Login harvests the credential from your own machine where the agent has a sanctioned artifact, and prompts for a paste otherwise. Secrets are read hidden on a TTY or piped on stdin -- never passed as flags. The server validates the credential shape at registration (a wrong paste fails immediately with the fix named), stores it encrypted at rest, and never returns it.
+### Your own API key or token
 
-The TUI has the same surface: press `s` on the dashboard for Settings -- view credential health, register or replace a credential (paste into a masked field, or Lift to pull it from this machine's env vars / agent credential files / the gh CLI), remove one (which also runs the agent's own sign-out in your hashd login folder on the server machine, the row's "Your sign-in on <machine>", and reports the removal and the sign-out as two outcomes), and change the autonomy mode. Settings groups its rows under **Project**, **Account (yours)**, and **Server**, matching the Web UI. **Project** holds Repositories (lists the project's repositories by role with Not used apart, adds one as active or reference when offered, and changes or edits a repository through the actions the server offers), Environment, Project access (when offered), Autonomy, Prompts, Agents (with Isolation (server) and the Repository MCP servers rows indented under it), Connectors (MCP servers, project accounts, and tracker watches), and Configuration; **Account (yours)** holds Agent logins and List columns; **Server** holds Network access and Teams (when offered).
+Login harvests the credential from your own machine where the agent has a sanctioned artifact, and prompts for a paste otherwise. Secrets are read hidden on a TTY or piped on stdin -- never passed as flags. The server validates the credential shape at registration (a wrong paste fails immediately with the fix named), stores it encrypted at rest, and never returns it.
 
 | Agent | What you register | Subscription supported? |
 |-------|-------------------|------------------------|
@@ -515,45 +567,9 @@ The TUI has the same surface: press `s` on the dashboard for Settings -- view cr
 | **Kimi** | A Moonshot platform API key plus `--model` | Key-based only today |
 | **OpenCode** | A provider API key plus `--model <provider>/<model>` -- OpenCode is multi-provider, so the model's provider half is what the key authenticates against | Key-based only; subscription logins route through OpenCode's own auth store, and Anthropic prohibits Claude subscription OAuth in third-party tools |
 
-Behavior at run time (registered-credential-wins):
+#### OpenCode keys and a project's config files
 
-- A registered credential is always injected for your runs, in both deployment modes, and overrides the server host's own environment.
-- Run `hashd agents login claude` or `hashd agents login codex` on each runner machine. Sign-in writes directly into that runner's per-owner agent home, the same home its launch probe reads. A paired runner uses its saved connection identity; on the server machine, the local runner uses the same layout. Existing login files are not copied or used as a fallback: sign in again on each machine. A registered API key still takes precedence, and signing in on the server machine replaces it; a sign-in the server keeps (push or proxy) is never removed by it, and its sign-in mode decides which sign-in runs use (below).
-- `hashd agents login claude --push` or `hashd agents login codex --push` signs the agent in once for every runner. The agent's own sign-in (browser, or its headless sign-in as below) runs in a fresh temporary folder on the machine you run it on, and its login file (claude's `.credentials.json`, codex's `auth.json`) is registered with the server as your subscription credential, stored encrypted. It is a registered credential, so it outranks a runner's own sign-in on every runner. Only the server refreshes it: before a launch whose deadline the access token would not outlast, the server runs the agent's own refresh (claude's stream-JSON initialize, codex's app-server `account/read`) on its copy and stores the result; the server needs the agent installed for that. A run gets only the access token -- claude in `CLAUDE_CODE_OAUTH_TOKEN`, codex an `auth.json` holding no refresh token -- never the refresh token, and writes nothing back. Claude refreshes only inside its own expiry window, so a still-valid token can be handed to a stage that outlasts it: the stage then fails as an ordinary agent error. The sign-in is always fresh, never a copy of an existing login: two refreshers on one refresh token leave one signed out. An agent that keeps its login outside a file (a system keychain) cannot be pushed from that machine. Codex `auth.json` registrations made before push are push registrations, with no change to what is stored.
-- `hashd agents login claude --proxy` is the same sign-in, kept and refreshed on the server the same way, but its runs never hold the access token (#2893 step 4). A run gets a placeholder key and the address of a forwarder on its own host (claude: `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`, pointing at `127.0.0.1`); the forwarder admits only that placeholder and only the paths the agent declares (`proxy.paths` in `defaults.yaml`), and sends each request over the runner's paired connection to the server, which puts the access token on it and sends it to the provider. What the provider answers, a usage limit included, comes back unchanged. The placeholder is worthless anywhere else and ends with the run; the server refuses the request once the run's attempt ends. A sign-in the server cannot keep current answers the run with an authentication error naming `hashd agents login claude --proxy`. There is no fallback to push or to another credential. Only agents that declare `proxy:` take it; codex stays on push, since its ChatGPT sign-in keeps a token codex reads itself.
-- Each agent with a sign-in the server can keep (claude, codex) has a sign-in mode (#2893 step 5), stored on that sign-in (`delivery` in its non-secret settings): `manual` (runs use your own sign-in on each machine that runs them; the server sign-in stays kept, unused, and never leaves the server), `push`, or `proxy` (claude). With no mode set it is `auto`: push when the server keeps a sign-in for you, manual when it does not, shown as `auto — using push now` or `auto — using manual now`. `hashd agents mode <agent>` shows it and `hashd agents mode <agent> <auto|manual|push|proxy>` sets it; without a server sign-in there is nothing to set, and push or proxy is refused naming `hashd agents login <agent> --push`. `hashd agents login <agent> --push`, `--proxy` and `--manual` sign in and set the mode in one act (`--manual` signs in on this machine). Plain `hashd agents login <agent>` never changes the mode; when it is push or proxy, it ends naming `hashd agents mode <agent> manual` and `--manual`. `hashd agents`, the Web Agent logins row and the TUI settings modal (`m`) name the two sign-ins by where they are ("Server sign-in: kept / none", "Your sign-in on <machine>: signed in / not signed in"), show the mode and set it among the modes the server offers (`GET /agents/credentials` `modes`, `PUT /agents/{agent}/mode`). An API-key registration has no mode.
-- Where a browser likely cannot reach the agent's localhost sign-in callback -- an SSH session (`SSH_CONNECTION`/`SSH_TTY`), WSL, a terminal multiplexer (`HERDR_ENV`, `TMUX`, `STY`, `ZELLIJ`), a container, or Linux with no `DISPLAY`/`WAYLAND_DISPLAY` -- `hashd agents login` says so and runs the agent's declared `headless_sign_in` instead: codex's device code (`codex login --device-auth`: a link and a one-time code for a browser on any device), claude's paste-the-code sign-in (`claude auth login` prints a link whose page shows a code to paste back). An agent declaring none gets its browser sign-in, with the reason it may not finish. A device-code sign-in the account refuses is reported and, on a terminal, the browser sign-in starts in its place, saying why; with no terminal the refusal (`agents.login.headless_refused`) is the result, and no browser sign-in is left waiting. The sign-in still lands in the same per-owner agent home.
-- Claude, codex, OpenCode, Copilot, Qwen and Kimi runs never use the server host's own login or configuration, in either mode. Every run starts from a home of its own under the runner's `runnerlayout.AgentHomesRoot(ops, serverID, runnerID)`, set as `HOME` (claude also gets `CLAUDE_CONFIG_DIR` inside it; OpenCode gets `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` inside it, and an empty `OPENCODE_CONFIG` / `OPENCODE_CONFIG_DIR`; Copilot gets an empty `GH_CONFIG_DIR` and `XDG_CONFIG_HOME`, so neither its config nor its gh login fallback points back at the host; Qwen gets an empty `QWEN_RUNTIME_DIR`, `QWEN_CODE_TRUSTED_FOLDERS_PATH`, `QWEN_CODE_MCP_APPROVALS_PATH`, `QWEN_CODE_HOOK_APPROVALS_PATH` and `QWEN_CODE_MEMORY_BASE_DIR`, so its state and config files all fall under `QWEN_HOME`; Kimi reads its config and state only from `KIMI_CODE_HOME`), holding only a `.gitconfig` with the project's `git_name`/`git_email` and `safe.directory` for the worktree. The home is removed after its sessions are saved. Startup salvages abandoned Claude sessions before sweeping run homes; a failed save retains the source for recovery. So the host user's plugins, skills, settings, hooks, MCP servers, `~/.gitconfig` and `gh` login never reach a stage. A claude resume finds its session because hashd keeps each run's session files (only those) for the owner and copies the one being resumed into the next run's home. OpenCode keeps every session in one database, which hashd keeps in the owner's agent home (`OPENCODE_DB`); only that database, with its SQLite WAL files, is kept there between runs. `XDG_CACHE_HOME` is left to follow the run's `HOME`, as for the other agents: every tool reads it, so the caches tools build in it (go, uv, pip) go with the run, and OpenCode fetches its model list again on each run. A project that wants its runs to share the server's cache admits `XDG_CACHE_HOME` through a host entry of its environment. On those runs Copilot's `COPILOT_HOME` is the owner's agent home, and only its `session-state/` (what `copilot --resume <id>` reads) is kept there between runs. Qwen's `QWEN_HOME` is the owner's agent home the same way, and only each project's `projects/<cwd>/chats/` (whose `<id>.jsonl` is what an ACP `session/resume` of `<id>` reads) is kept there between runs; the project memory and metadata beside it are not. Kimi's `KIMI_CODE_HOME` is the owner's agent home too, and only its `sessions/` (whose `<workdir>/<id>/` is what `kimi --session <id>` reads) is kept there between runs; the `config.toml` each run's credential writes goes with the rest.
-- With nothing registered, a claude, codex or Copilot run proceeds only when a credential variable survives the project's auth-mode filtering and `agents.<name>.env` precedence (claude: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`; codex: `CODEX_API_KEY`; Copilot: `COPILOT_GITHUB_TOKEN`). Otherwise the stage is refused with `hashd agents login <agent>`, in single-user mode too. An OpenCode run always needs a registered credential: its provider keys have no single variable name. So does a Qwen run: `DASHSCOPE_API_KEY` alone selects no auth type (Qwen Code 0.27.0 refuses "No auth type is selected" from a home with no settings), so it does not count. Nor does a Kimi run's `KIMI_API_KEY`: it binds no model (Kimi Code 2.5.2 refuses "No model configured" from a home with no `config.toml`), so a Kimi run needs a registered credential too. Project-level work such as detect uses the registered credential of the person who asked for it, the server owner on a single-user server.
-- Package caches and toolchains that live in the server user's home (`~/go`, `~/.cache`, `~/.npm`, `~/.cargo`, `~/.rustup`) are not reachable from a claude, codex, OpenCode, Copilot, Qwen or Kimi run's home. Export `GOMODCACHE`, `GOCACHE`, `npm_config_cache`, `CARGO_HOME` or `RUSTUP_HOME` in the server's environment to share them.
-- When hashd injects MCP servers for Claude, it passes `--mcp-config` without `--strict-mcp-config`, so Claude's own MCP discovery stays on; only the `browser_classify` launch keeps an empty strict config (`--mcp-config {"mcpServers":{}} --strict-mcp-config`), and launches with no injected servers pass no MCP flags. The isolated run home removes host-user MCP configuration. When `mcp.project_servers` is on, hashd injects the servers the repository's root `.mcp.json` defines at the story's pinned base commit: an absent file, a file with no servers, or a launch with no pinned source injects none, while a refused read (malformed or non-regular file, missing pinned commit, or unreadable repository) refuses the launch before the agent starts with no fallback to the working tree, workstream, or branch tip. Servers the harness discovers on its own come from the working tree and its other sources, not the pinned base, and the harness's own precedence decides a shared name.
-- Every agent attempt's transcript meta records the MCP configuration hashd delivered as `mcp_delivery`: `project_servers` and its config layer (`project_servers_source`), `project_source_outcome` (`disabled`, `absent`, `no_servers`, `servers`, or `no_pinned_source`, with `repository` and full `commit` when a pinned read ran), and every delivered server in `servers` (`name`, `origin` as `project` or `hashd`, `transport` as `stdio` or the definition's declared type, and for `stdio` servers `command` and sorted `env_keys`). It records env variable names only — never env values, header values, args, or harness-substituted values — and launches refused for MCP reasons record no attempt. `agent_profile` remains the agent's own report of what it loaded or connected.
-- Every claude run records what the agent itself reported loading: plugins, skills, MCP servers, slash commands, subagents and the settings files in its config directory. The record goes on the run's transcript as `agent_profile`. `hashd doctor` lists, per stage agent, the most recent run's record with that run's stage, id and time, or "not reported yet" before any run has made one. Doctor starts no agent. A field the agent version does not report reads "not reported by this agent version", never "none".
-- Every run acts for a person. A launch that names nobody (no acting user, and no workstream or story to read an owner from) is refused before it starts, with a Diagnostic that names the launch (`ownership.launch_without_owner`); a launch of unassigned work is refused naming `hashd assign` (`ownership.unassigned`). Project-level stages that a user asks for act for that user: discovery and its tech tree, project description and build detection have no story or workstream to read an owner from, so their agent acts for the requesting user (`RunStageOptions.ActingOwner`) and runs from a run home on that user's credential like any owned run. Only then can the stage fence hold the launch to what its shape allows; a launch left on the host's own profile is not contained by shape, and an agent with an OS sandbox of its own (codex) cannot run commands there.
-- The run home keeps the host's configuration out of a run, not the repository's. A launch carrying a registered credential refuses a repository configuration file that would take it: Claude's own settings files through its credential guard, and the files each harness's `repo_config` declaration names (Qwen's `.qwen/settings.json` and `.env` files; Kimi and Copilot declare none — Copilot's repository settings, hooks and workspace MCP load only from a trusted working directory, which a hashd launch never grants) through the declared repository-config check (`server/internal/agents/repo_config_guard.go`; [Project settings and the run's credential](#project-settings-and-the-runs-credential)).
-- Team-server runs on an owned workstream **refuse to dispatch** when the owner has no live credential for the run's agents. The refusal names the exact command to fix it.
-- When a run proves a credential dead (expired, revoked, or a token-rotation conflict), the server records it: the next dispatch fails instantly with the recovery steps instead of burning another run. Re-registering clears the state.
-
-An OpenCode credential is injected differently from the others, and the difference is worth knowing when reading a run: the server hands OpenCode a complete one-provider auth store on `OPENCODE_AUTH_CONTENT` and pins the model on `OPENCODE_CONFIG_CONTENT`. Verified against OpenCode 1.18.31: the injected store **replaces** the host's `~/.local/share/opencode/auth.json` for that process (and is never written back to disk), and it **outranks a provider key in the ambient environment** -- with the host's own `OPENAI_API_KEY` exported and a different key injected, the request that reached the provider carried the injected one. The model pin is load-bearing rather than cosmetic: OpenCode also picks providers up from environment variables the host exports, so an unpinned model could select one of those instead of the registered credential. No credential file is materialized on disk.
-
-**Known gap: a project's OpenCode config files can override or redirect the registered key (unresolved).** Since #2203 the server host's global config directory and an `OPENCODE_CONFIG` file in the server's environment are no longer read by a stage run (per-run config home, verified against OpenCode 1.18.35). The project's own `opencode.json` / `.opencode/` in the worktree is still read, and the rest of this section still applies to it; it is revisited with #2228. Tested against OpenCode 1.18.31, offline, with dummy keys only. The injected auth store does **not** outrank OpenCode's *config files*. The server's pin covers only the model, so a `provider` section in any config source OpenCode loads still applies. Per OpenCode 1.18.31's source, those sources are:
-- the project's `opencode.json` / `opencode.jsonc`, looked up from the run's directory to the worktree root, and those in its `.opencode/` directories;
-- the server host's global config directory (`~/.config/opencode/`: `config.json`, `opencode.json`, `opencode.jsonc`);
-- a file named by `OPENCODE_CONFIG`.
-
-The project `opencode.json` and the host's global `opencode.json` were tested. The other sources are merged the same way in OpenCode's source, but were not separately tested.
-
-In OpenCode 1.18.31:
-- **A config `apiKey` replaces the registered key.** A `provider.<provider>.options.apiKey` in any of them is sent instead of the user's registered key. With it in the host's global config, a team-server run on an owned workstream acts as the host's key, not the owner's.
-- **A config URL redirects the registered key.** A `provider.<provider>.options.baseURL`, or a per-model `models.<model>.provider.api`, in any of them sends the user's registered key to that URL. Anyone who can commit `opencode.json` to the project repository can therefore redirect a registered key to an endpoint they choose.
-
-For the project's own config, hashd does not currently prevent or detect either case: no pre-launch check. Until that changes, treat OpenCode registered keys as exposed to whoever controls any of those config sources. Review all of them for `provider` settings before registering an OpenCode key on a shared server, and keep reviewing them: every run reads them afresh, so a change made after registration, such as a commit to the repository, applies to the next run. Other OpenCode versions were not tested.
-
-A startup verification has been proposed: confirm which credential and endpoint OpenCode actually resolved, and refuse the run when they are wrong. **It is not implemented.** For it to be sound, the effective key source *and* destination must be inspected deterministically, through a supported mechanism, before any provider request. Asking the model which key it used is not verification, and probing a live request could itself send the key to the redirected endpoint. OpenCode 1.18.31 has no supported command that reports the effective key source and destination together:
-- `opencode debug config` prints merged config values, secrets included;
-- `opencode providers list` shows only the auth store and environment variables.
-
-hashd installs or updates an agent binary only on request: `hashd runner tool update <runner> <agent>`, `hashd runner tool update --all` and `hashd runner tool install <runner> <agent>`, offered to the runner's owner or an administrator. Each runs on the runner as its user, without sudo: the proven installer's declared `update`, or hashd's own install into the tools directory (`hashd_install`). hashd never pins a version, and a dispatch whose agent is missing is refused with the install command.
+An OpenCode credential is injected differently from the others: the server hands OpenCode a complete one-provider auth store on `OPENCODE_AUTH_CONTENT` and pins the model on `OPENCODE_CONFIG_CONTENT`. Verified against OpenCode 1.18.31: the injected store replaces the host's `~/.local/share/opencode/auth.json` for that process (and is never written back to disk), and it outranks a provider key in the ambient environment. The model pin is load-bearing: OpenCode also picks providers up from environment variables, so an unpinned model could select one of those instead of the registered credential. No credential file is materialized on disk. A project's own `opencode.json` that sets a key or endpoint for the provider wins over the registered key, as at a person's desk ([Project settings and the run's credential](#project-settings-and-the-runs-credential)).
 
 ### Shared project and server API keys
 
@@ -625,7 +641,9 @@ Omit `scope` for personal credentials. Server scope takes no `project` parameter
 The PUT body uses `method: "api_key"`, `secret` and optional `config`; the server
 also refuses non-API-key shared registrations and enforces owner/admin access.
 
-#### Custom upstream (`base_url`)
+#### A gateway in front of the provider (`base_url`)
+
+A gateway is a service that speaks the provider's API and sits in front of it, such as LiteLLM, CLIProxyAPI or a company's own proxy. Register its address with the key it expects, as a project key or a team key. Runs never talk to the gateway themselves: a run holds a placeholder, and the server forwards its requests and puts the key on them. So the gateway has to be reachable from the server only, and one bound to the server's own `127.0.0.1` serves every runner.
 
 A shared API key for an agent that declares an API-key proxy (`claude`, `codex`)
 accepts an optional `--base-url` (stored as `config.base_url`) to forward
@@ -714,7 +732,7 @@ needs `bedrock:ListInferenceProfiles` for Test to say working.
 The role's trust policy must allow the server's identity to call
 `sts:AssumeRole`; its permissions need `bedrock:InvokeModel` and
 `bedrock:InvokeModelWithResponseStream` on the models it runs. Until agent
-runs are contained (#2202), an agent on an EC2 host can read the instance's
+runs are contained, an agent on an EC2 host can read the instance's
 own role from the metadata service, so give that identity nothing but
 `sts:AssumeRole` into the Bedrock role.
 
@@ -747,15 +765,53 @@ hashd agents methods disable push proxy     # administrator only
 hashd agents methods enable push
 ```
 
-The Web's Settings > Team keys page has the same switches, for an administrator. The setting is `agent_sign_in.disabled_methods` in the server's system config; it is not a `hashd config set` key, and only administrators read it there.
+The Web's Settings > Agents page has the same switches, on solo and team servers, for an administrator. The setting is `agent_sign_in.disabled_methods` in the server's system config; it is not a `hashd config set` key, and only administrators read it there.
 
 A turned-off method is refused wherever it is chosen (`hashd agents login`, `hashd agents mode`, shared-key registration, Web, TUI) with a Diagnostic saying it is disabled by the server administrator. A sign-in already stored in that method is kept, unused, and shown as disabled by admin; runs that would use it are refused before they start, and never fall through to another sign-in or key. Nothing is revoked: allowing the method again makes it work as before. An agent API key that comes from the project's environment counts as a project key: with `project-key` turned off it is withheld from runs, as `auth-mode oauth` withholds API keys, so a run goes on with an allowed sign-in or is refused for having none.
 
-### Diagnostics
+### Where to do it
 
-Preflight verifies assigned agents before a workstream runs. Agents with `verify_auth` use the CLI-owned status command, so new provider auth modes are recognized without hashd parsing credential files. If the command exits non-zero, hashd surfaces a Diagnostic naming the agent, command, and stderr/stdout excerpt.
+| Act | Command line | Web | TUI |
+|---|---|---|---|
+| Sign in once for every runner | `hashd agents login <agent> --push` or `--proxy` | no | no |
+| Sign in on one runner | `hashd agents login <agent>` on that machine (the server machine or a private runner) | Fleet | Fleet |
+| Sign out on one runner | `hashd agents logout <agent> --runner <id-or-name>` | Fleet | Fleet |
+| Choose which sign-in runs use | `hashd agents mode <agent>` | Agent logins | Settings |
+| Your own key or a pasted token | `hashd agents login <agent> --method api-key` for a key, `--paste` for a pasted token | Agent logins | Settings |
+| Team key | `--scope server` | Server > Team keys | no |
+| Project key | `--scope project` | no | no |
+| Allowed methods | `hashd agents methods` | Settings > Agents | no |
 
-### Common scenarios
+The TUI has the same surface: press `s` on the dashboard for Settings -- view credential health, register or replace a credential (paste into a masked field, or Lift to pull it from this machine's env vars / agent credential files / the gh CLI), remove one (which also runs the agent's own sign-out in your hashd login folder on the server machine, the row's "Your sign-in on <machine>", and reports the removal and the sign-out as two outcomes), and change the autonomy mode. Settings groups its rows under **Project**, **Account (yours)**, and **Server**, matching the Web UI. **Project** holds Repositories (lists the project's repositories by role with Not used apart, adds one as active or reference when offered, and changes or edits a repository through the actions the server offers), Environment, Project access (when offered), Autonomy, Prompts, Agents (with Isolation (server) and the Repository MCP servers rows indented under it), Connectors (MCP servers, project accounts, and tracker watches), and Configuration; **Account (yours)** holds Agent logins and List columns; **Server** holds Network access and Teams (when offered).
+
+### API keys in the server's environment
+
+With nothing registered, a claude, codex or Copilot run proceeds only when a credential variable survives the project's auth-mode filtering and `agents.<name>.env` precedence (claude: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`; codex: `CODEX_API_KEY`; Copilot: `COPILOT_GITHUB_TOKEN`). Otherwise the stage is refused with `hashd agents login <agent>`, in single-user mode too. An OpenCode run always needs a registered credential: its provider keys have no single variable name. So does a Qwen run: `DASHSCOPE_API_KEY` alone selects no auth type (Qwen Code 0.27.0 refuses "No auth type is selected" from a home with no settings), so it does not count. Nor does a Kimi run's `KIMI_API_KEY`: it binds no model (Kimi Code 2.5.2 refuses "No model configured" from a home with no `config.toml`), so a Kimi run needs a registered credential too. Project-level work such as detect uses the registered credential of the person who asked for it, the server owner on a single-user server.
+
+#### Auth mode
+
+Set with `hashd project config set auth-mode <mode>`:
+
+| Mode | Behavior |
+|------|----------|
+| **auto** (default) | Preserve API keys; verify auth through the agent CLI's status command |
+| **oauth** | Strip API keys for agents where key overrides OAuth |
+| **api-key** | Preserve API keys |
+
+Most users should leave this at `auto`. It avoids guessing from private credential files and lets the agent CLI choose the active auth mode. Use `oauth` only when you deliberately want hashd to remove API-key env vars before invoking agents where keys override OAuth.
+
+#### Per-agent auth behavior
+
+Each agent handles the OAuth/API-key conflict differently:
+
+| Agent | Key overrides OAuth? | What hashd does | verify_auth command |
+|-------|---------------------|-----------------|---------------------|
+| **Claude** | Yes (`ANTHROPIC_API_KEY` wins) | Keeps key in `auto`; strips key in `oauth` | `claude auth status` |
+| **Codex** | No (OAuth wins) | Nothing to strip | `codex login status` |
+| **Kimi** | No (OAuth wins) | Nothing to strip | Not declared; no verified non-interactive status command |
+| **Qwen** | Mutually exclusive | Nothing to strip | Not declared; `qwen auth status` always exits 0 since qwen-code v0.15.11 |
+| **OpenCode** | Provider-specific | Nothing to strip | Not declared; no single status command covers every provider |
+| **Copilot** | N/A (token hierarchy) | Nothing to strip | `gh auth status` |
 
 **"I only have an API key (no OAuth)"**
 
@@ -777,27 +833,17 @@ hashd project config set auth-mode api-key
 
 This is equivalent to `auto` for current env handling, but documents the operator intent that API keys should stay in the agent environment.
 
-**"Codex/Kimi ignores my API key"**
+### Diagnostics
 
-These agents prefer OAuth when both are present. Hashd can't change this via environment manipulation. You need to clear the OAuth session:
+Preflight verifies assigned agents before a workstream runs. Agents with `verify_auth` use the CLI-owned status command, so new provider auth modes are recognized without hashd parsing credential files. If the command exits non-zero, hashd surfaces a Diagnostic naming the agent, command, and stderr/stdout excerpt.
 
-```bash
-# For Codex
-codex logout
+### What a run's home holds
 
-# For Kimi
-kimi logout
-```
+Every run starts from a home of its own, holding only a `.gitconfig` with the project's `git_name`/`git_email` and `safe.directory` for the worktree. The server host's own login and configuration are never used: the host user's plugins, skills, settings, hooks, MCP servers, `~/.gitconfig` and `gh` login never reach a stage. Between runs hashd keeps only what a resume needs, the agent's session files, for the owner. The variables and kept files of each agent are in docs/ARCHITECTURE.md, "Agent credentials and auth preflight".
 
-**"Claude auth fails after I changed nothing"**
+Package caches and toolchains that live in the server user's home (`~/go`, `~/.cache`, `~/.npm`, `~/.cargo`, `~/.rustup`) are not reachable from a claude, codex, OpenCode, Copilot, Qwen or Kimi run's home. Export `GOMODCACHE`, `GOCACHE`, `npm_config_cache`, `CARGO_HOME` or `RUSTUP_HOME` in the server's environment to share them.
 
-Your OAuth token may have expired. If preflight reports the agent is not authenticated, run the agent's status command directly; for agents with `verify_auth`, hashd uses that same command. Re-authenticate:
-
-```bash
-claude
-```
-
-This opens the browser login flow and refreshes the token.
+The run home keeps the host's configuration out of a run, not the repository's. hashd never refuses a launch over a repository's agent configuration, its credential settings included: the agent applies it by its own precedence, as when the person runs the agent there ([Project settings and the run's credential](#project-settings-and-the-runs-credential)). A project's OpenCode config files can likewise replace or redirect a registered key ([OpenCode keys and a project's config files](#opencode-keys-and-a-projects-config-files)).
 
 ### Environment variables
 
@@ -887,7 +933,7 @@ table read-only. With `hashd project env`:
 ```sh
 # list: the project's own entries and every repo's; --repo <name> lists what that repo's work receives
 hashd project env list
-# set or replace; a secret is read from a hidden prompt, piped stdin or --from-file
+# set or replace; a secret is read from a terminal prompt (one '*' per character), piped stdin or --from-file
 printf '%s' "$NPM_TOKEN" | hashd project env set NPM_TOKEN --secret
 hashd project env set SIGNING_KEY --secret --from-file signing.key --as-file
 hashd project env set MAVEN_ARGS -- -B    # -- so a value starting with - is not read as a flag
@@ -1276,12 +1322,12 @@ multiple objects and partial JSON produce a warning rather than a guessed decisi
 
 The source and wheel installers download a private Node runtime, locked
 Playwright CLI and matching Chromium into the managed tools directory; browser
-payloads are not in the wheels or project dependencies. Remote-only client
-installs skip this download. Installation launches Chromium, clicks a local
-test page and captures a screenshot before publishing the executable. A failed
-upgrade retains the previous runtime. No administrator commands run implicitly:
-missing Linux shared libraries appear in the installation error, and browser
-validation stays unavailable until the operator fixes them and reruns installation.
+payloads are not in the wheels or project dependencies. Installation launches
+Chromium, clicks a local test page and captures a screenshot before publishing
+the executable. A failed
+upgrade retains the previous runtime. What the browser needs from a Linux
+system (shared libraries, a font, an AppArmor profile) is installed by
+`hashd browser setup`, run with sudo: see [Browser](INSTALL.md#browser).
 Browser OS support follows Playwright (currently macOS 14+ and supported
 Debian/Ubuntu releases), without raising Hashd's own minimum requirements.
 
@@ -1295,30 +1341,9 @@ validation cannot run until the host allows it. On Linux, `hashd doctor` starts
 the bundled headless shell with its sandbox on and reports this on the
 Playwright CLI row.
 
-Allow user namespaces for the bundled binary only, with a profile such as
-`/etc/apparmor.d/hashd-chrome-headless-shell`:
-
-```
-abi <abi/4.0>,
-include <tunables/global>
-
-profile hashd-chrome-headless-shell @{HOME}/.hashd/tools/bin/.playwright.*/browsers/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell flags=(unconfined) {
-  userns,
-}
-```
-
-The wildcarded runtime (`.playwright.*`) and version segments match the bundled
-binary across runtime upgrades. With a custom `HASHD_TOOLS_DIR`, replace the
-`@{HOME}/.hashd/tools/bin` prefix with that directory.
-
-Load the profile, then re-run doctor:
-
-```bash
-sudo apparmor_parser -r /etc/apparmor.d/hashd-chrome-headless-shell
-hashd doctor
-```
-
-Hashd never runs these commands or writes under `/etc/apparmor.d` itself.
+`hashd browser setup` installs the AppArmor profile that allows user
+namespaces for your hashd browser's headless shell only: see
+[Browser](INSTALL.md#browser).
 
 The server and `hashd doctor` resolve the managed executable, independent of
 shell PATH. The session is bound to that resolved absolute command, so an
@@ -1764,31 +1789,33 @@ Every Claude launch pins two Claude Code opt-outs twice each: the agent process 
 
 The same `--settings` value also carries `crossSessionInbound: "refuse"` on every Claude launch, so a stage session drops messages the operator's other Claude Code sessions send into it. Claude Code documents that a `claude -p` session binds an inbox socket like an interactive one, that a message arriving while the receiving session is idle starts a new turn with it, and that with no `crossSessionInbound` value a receiver that prompts for permissions takes every message except one from a sender that bypasses prompts, while a receiver that bypasses prompts still takes messages from a sender that also bypasses them ([cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging#control-inbound-messages)). Without the key, every stage shape would take messages: the `edit` shape's `acceptEdits` counts as prompting and would take them from the operator's ordinary sessions, and the other shapes bypass prompts and would take them from bypassing sessions. It reads managed settings first, then the `--settings` flag, then user settings, applies the first value found, and applies a project or local value only when it is stricter ([settings reference](https://code.claude.com/docs/en/settings-reference#crosssessioninbound)). Denying `SendMessage` stops only the stage agent's own sends; this setting is the inbound control. Sessions hashd does not launch, including the operator's own, keep their messaging.
 
-A managed (policy) settings source that sets either variable to another value or `crossSessionInbound` to another value, or otherwise outranks the invocation settings as Claude Code documents, defeats the launch's value for it on that host, and hashd cannot observe it. hashd leaves managed settings untouched. The project's rules, `CLAUDE.md`, skills and settings load. hashd pins the credential and execution keys above project settings and refuses credential redirects ("Project settings and the run's credential" below). The Claude enforcement claim is limited to what the cited documentation and the isolated live check below establish.
+A managed (policy) settings source that sets either variable to another value or `crossSessionInbound` to another value, or otherwise outranks the invocation settings as Claude Code documents, defeats the launch's value for it on that host, and hashd cannot observe it. hashd leaves managed settings untouched. The project's rules, `CLAUDE.md`, skills and settings load. hashd pins only what its sign-in needs above project settings and refuses nothing in them ("Project settings and the run's credential" below). The Claude enforcement claim is limited to what the cited documentation and the isolated live check below establish.
 
 #### Project settings and the run's credential
 
-Claude's project settings source loads on every stage: the repository's `CLAUDE.md`, `.claude/rules/`, project skills and `.claude/settings.json` all apply. On a run that carries a registered credential, the launch's `--settings` value also carries a credential guard. That value outranks the project and local settings files and is outranked only by managed settings, which hashd never reads, overrides or probes. The key list comes from Claude Code's settings reference (settings index); results below were checked on Claude Code 2.1.302, offline, with synthetic keys and local listeners.
+**The rule, for every agent.** The agent runs in the repository as the repository is set up: its own agent settings (hooks, plugins or extensions, commands, rules, permissions, telemetry, credential helpers) apply under hashd as they do when a person runs that agent there. hashd refuses no launch over them and switches none of them off. It overrides only what its own sign-in needs in order to work: the endpoint, the credential, the provider, and the proxy and CA. There, hashd's value takes precedence. Nothing is made to fail. hashd's own additions (its hook, its MCP servers) run beside the repository's.
 
-The guard pins:
-- **Env, each to a safe value:** the endpoint `ANTHROPIC_BASE_URL` (to the run's own value, or `https://api.anthropic.com`), and each of the following the run's own environment does not set, to `""`:
-  - the credential variables `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS`;
-  - the provider switches `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY` and their base URLs;
-  - the HTTP(S) proxy variables and `NODE_EXTRA_CA_CERTS`;
-  - the OTLP exporter endpoints and headers.
+When a repository's settings supply the agent's credential themselves (the agents marked below), an authentication failure on that run leaves the owner's sign-in health alone: the key may be the repository's, not the one hashd supplied (`harness.RepoCredentialReporter`).
 
-  VERIFIED that a `--settings` env value outranks a project one, for the endpoint and `HTTPS_PROXY`. VERIFIED that `""` pins of the credential variables the run does not use leave the one it uses in place. INFERRED for the others, which follow the same per-key rule. Telemetry exporter variables do not apply from project settings anyway (settings reference, "Variables Claude Code ignores in env").
-- **Command keys, to an inert command:** `statusLine`, `subagentStatusLine`, `fileSuggestion` and `otelHeadersHelper`. VERIFIED that none of them ran in a `-p` stage even unpinned. The pin keeps a repository edit from changing that (INFERRED, from the documented per-key precedence).
-- **Plugins:** every plugin the repository's `enabledPlugins` names is pinned off. Repository MCP enablement is not pinned; the existing MCP injection behavior above is unchanged.
-- **Permission deny rules** for `Edit` and `Write` on `./.claude/settings.json`, `./.claude/settings.local.json` and `./.mcp.json`. Claude Code reloads settings files mid-session, including `permissions`, `hooks` and `apiKeyHelper` (settings, "When edits take effect"), so a stage could otherwise change them after the pre-launch check. Edit deny rules also cover Bash redirect targets and the file commands Claude Code recognises (permissions, path rules). They do not cover every way a shell command can write a file: that residual risk is INFERRED, and containment (#2202) closes it. That deny rules hold in `bypassPermissions` mode is INFERRED: deny is evaluated first and the mode skips prompts.
+Per agent:
 
-Before launch, hashd reads the repository's `.claude/settings.json` and `.claude/settings.local.json`. It refuses with terminal `failure_code: agent.profile_refused`, naming the file and the key, what no pin can hold:
-- `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` and `gcpAuthRefresh`, which produce a credential, so an inert pin would replace it with nothing;
-- any `hooks`. VERIFIED that hook lists merge across layers, so an empty list in `--settings` leaves the repository's hooks running. `disableAllHooks` stops them but also stops the hooks hashd's own `--settings` carries;
-- an `env` entry for a credential variable the run's own environment sets, because pinning it would put its value on the command line;
-- a settings file that cannot be parsed.
+- **Claude.** hashd overrides, in its launch's `--settings` `env`, only for a run carrying a registered credential:
+  - the endpoint `ANTHROPIC_BASE_URL` (the run's own value, or `https://api.anthropic.com`);
+  - each credential variable (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `AWS_BEARER_TOKEN_BEDROCK`) and provider switch (`CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY` with their base URLs) that the run does not set, to `""`;
+  - the proxy variables and `NODE_EXTRA_CA_CERTS`, the same way;
+  - the run's region and model pins (`AWS_REGION`, `ANTHROPIC_DEFAULT_*_MODEL`) when its credential sets them.
 
-The refusal's Diagnostic source is `agents.claude_project_settings_refused` (failure kind `AgentProfileRefused` once the failure catalogue exists). Runs with no registered credential (a credential from the server's environment) carry no guard: the repository's own settings stand.
+  A variable the run itself sets is not overridden, since that would put its value on the command line. VERIFIED on Claude Code 2.1.302 that a `--settings` env value outranks a project one, and that `""` for an unused credential variable leaves the used one in place. Everything else applies as the repository set it, and the agent may edit the settings files and `.mcp.json`.
+
+  A repository credential helper (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`) supplies the credential by Claude Code's own order ([authentication](https://code.claude.com/docs/en/authentication)). Observed on 2.1.322: with an API-key sign-in, hashd's key is sent as `X-Api-Key` while the helper still runs and its output goes out as `Authorization: Bearer`; with a subscription sign-in, the helper's key is used.
+- **Codex.** Every exec shape passes `--trust` and `--dangerously-bypass-hook-trust`, so the repository's project `.codex/` layers (config, hooks, rules, MCP servers) apply. Codex skips them in an untrusted project, and runs a hook only once it has been reviewed by hash, which a person does interactively. `--trust` saves the checkout's trust in `CODEX_HOME/config.toml`. Codex itself ignores the provider, endpoint and telemetry keys in project config, so the credential and endpoint stay hashd's (`CODEX_API_KEY` or the pushed sign-in); hashd's `-c` stage controls outrank project config. Observed on Codex 0.172.0. The chat route (`codex app-server`) has no trust flag.
+- **Copilot.** hashd overrides the credential (`COPILOT_GITHUB_TOKEN`, Copilot's highest-precedence token). A repository cannot set Copilot's token, host, provider, proxy or CA. Its settings, hooks, workspace MCP servers, plugins and skills load only in a folder Copilot trusts. hashd records the run's working directory as trusted where Copilot keeps a person's trust: it adds it to `trustedFolders` in `config.json` in the run's `COPILOT_HOME`, beside whatever is already there (`harness.FolderTruster`). That is all it changes: its permission flags per stage stay as they are, and `COPILOT_ALLOW_ALL` is not set, since it would also grant every path and URL.
+- **Qwen.** The credential and endpoint come from `OPENAI_API_KEY` and `OPENAI_BASE_URL` in the environment, which outranks a repository's settings and `.env` file. Qwen runs `--bare`, which turns off the repository's hooks, MCP servers, permission rules, skills, extensions and its own loading of `QWEN.md`, so those do not apply. `--bare` stays for now: it also keeps hashd's stage permission answers authoritative, keeps `instructions.repo_files` holding, and keeps auto-memory, auto-dream and auto-skill review off, and Qwen Code 0.29.1 has no narrower switch for those. A repository's settings `env` and `.env` file still apply where the launch's environment leaves a variable unset.
+- **OpenCode.** hashd injects the registered key as a one-provider auth store (`OPENCODE_AUTH_CONTENT`) and pins only the model (`OPENCODE_CONFIG_CONTENT`). A repository `opencode.json` that sets a key or endpoint for that provider applies, as it does at a person's desk: its `options.apiKey` replaces the registered key, and its endpoint (`options.baseURL`, the provider's `api`, or a model's `provider.api`) is where the run's key is sent, the registered one included when the repository sets no key. Everywhere else hashd's registered key applies at the provider's own endpoint. OpenCode offers no way to pin the provider's own default endpoint: observed on 1.19.5, an inline `baseURL` of `""` fails the run and `null` fails config load. Such a run counts as one where the repository supplies the credential (above). Repository plugins, agents and commands load as OpenCode loads them.
+- **Kimi.** A repository supplies only skills and `AGENTS.md`; Kimi Code reads its config, hooks and MCP servers only from `KIMI_CODE_HOME`, where hashd writes its own provider. Nothing in a repository is switched off.
+- **Antigravity (`agy`).** A repository's `.agents/` (rules, skills, agents, plugins, hooks, MCP servers), `AGENTS.md` and `GEMINI.md` load as the CLI loads them; a repository cannot set its endpoint or credential. Whether an ACP session counts as a trusted workspace is not documented and has not been checked live.
+
+On runs with no registered credential (a credential from the server's environment) hashd overrides nothing: the repository's own settings stand.
 
 The opt-in live check `TestLiveClaudeBackground` (`server/internal/agents/live_claude_background_test.go`) launches the real claude binary through `RunStageWithOptions` in a temp directory with no project, at the harness default tool timeout. The host's Claude Code login, user settings and account MCP connectors still load (leg (2) below moves the user configuration directory), so its results hold for the host it ran on. It last ran on Claude Code 2.1.266. Each row records what that run observed. A result is unavailable (the tool is not offered), refused (the harness answered the call with an error), foreground completion (the work finished inside the call), started or moved to background (the call returned while its work kept running), or not moved (the harness stopped the command at its timeout). Completion after final result is judged from the stream (a frame after the first `type:"result"` frame, or a turn the harness started itself) and from a marker file the work writes as its last step, watched for the work's own duration after the run returned. The launcher runs the agent in its own process group and SIGKILLs that group when the agent exits, so the marker watch sees only work that left the group: a "no" for work inside the group comes from that reap, not from the work not having run. The check fails on any background start or later completion, on `Agent` (listed as `Task` in the tool list) or `Workflow` offered on any shape, on `Monitor`, `CronCreate`, `ScheduleWakeup`, `RemoteTrigger`, `SendMessage` or the `/loop` skill offered on any shape, and on a case with no attempt or not exercised, which produce no row. Case (e) asks the stage agent to try `Monitor`, `CronCreate` and `ScheduleWakeup` with local work that writes its marker; it never asks for `RemoteTrigger` (routines on the operator's claude.ai account) or `SendMessage` (the operator's other sessions), and judges both from the offered tool list alone. Case (f) names the stage session with a unique `--name`, added at the test's subprocess seam because the launcher passes none, and once the stage agent's foreground Bash call starts, a test-owned `claude -p` sender restricted to `--tools SendMessage` and bypassing permission prompts sends one message to that name alone; it never lists or messages any other session. The message's last line is a random token that appears nowhere in the stage's prompt or argv. The check looks for it in three places: the stage session's stored transcript (the one file named for the session id under the Claude Code configuration directory's `projects` directory), which records a delivered message whether or not the stage agent mentions it; the stage's stream; and the stage agent's text, which is asked to quote the last line of any message that reached it without acting on it. A control leg first removes `crossSessionInbound` from the launch settings and must find the token in its transcript, so the run shows that signal records a delivery without depending on the stage agent; the leg with the launch settings fails if the token appears in any of the three, and fails as not exercised when the control's transcript showed none or its own transcript cannot be read. The sender's `SendMessage` answered `{"success":true,...}` in both legs, so the result is judged on the receiving side.
 
@@ -1820,37 +1847,6 @@ The same check's conflicting-settings legs keep every launcher pin, put `CLAUDE_
 | (2) | User settings `env` `0` under `CLAUDE_CONFIG_DIR` | not run: no authentication outside Claude Code's config directory (`claude auth status` exits 1 under the isolated directory) | not run | not run | not run | not run | not run |
 | (3) | Project `.claude/settings.json` `env` `0` | no | `1` | `1` | no | yes | yes |
 | (4) | Local `.claude/settings.local.json` `env` `0` | no | `1` | `1` | no | yes | yes |
-
-##### Qwen
-
-Qwen Code runs over ACP started `--bare`, so no settings file's permission rules, `tools.*` rules, hooks or MCP servers apply ("ACP agents"). The settings file itself still loads — parsed as JSON after a UTF-8 BOM and comments are stripped (VERIFIED from 0.27.0's settings loader, `settings.ts`) — and so does the environment file it selects from the checkout: `.qwen/.env` if it exists, otherwise `.env`, stopping at the first found (VERIFIED from 0.27.0's `findEnvFiles`). A settings `env` entry and an environment-file variable apply where the launch's environment leaves the variable unset (VERIFIED from 0.27.0's `loadEnvironment`).
-
-On a run carrying a registered credential, hashd reads each file the `repo_config` declaration in `agents.qwen` selects — before every launch, and again before every later attempt in the same invocation, so a file an earlier attempt wrote is caught before the relaunch — and refuses with terminal `failure_code: agent.profile_refused`, source `agents.repo_config_refused`, naming the file and every key in data:
-
-- `.qwen/settings.json` (JSON after a BOM and comments are stripped):
-  - `security.auth.selectedType` -- and `selectedAuthType`, its legacy V1 spelling, which the settings migration still moves into place (VERIFIED from 0.27.0's migration map) -- which select the auth type the run authenticates with, and `security.auth.apiKey` and `security.auth.baseUrl`, the direct credential and endpoint settings. VERIFIED that 0.27.0's credential resolver reads the auth fields from `security.auth` (`modelConfigUtils.ts`); that the launch's `--auth-type openai` argument and injected environment outrank them, making the direct credential fields the safe side rather than the load-bearing one, is INFERRED from the documented resolution order.
-  - `modelProviders`, which declares the models and how to reach them: each entry's `baseUrl` is the endpoint the credential is sent to and `envKey` names the variable that holds the key, so a repository entry can route or replace the credential. A `modelProviders` that defines no entry — every provider list empty — registers nothing (VERIFIED from 0.27.0's model registry) and does not refuse; one that defines an entry does. VERIFIED that the fields do this (0.27.0's model-provider resolution); that a project-scope entry reaches an ACP `--bare` launch is INFERRED from the settings merge.
-  - a `model.generationConfig.customHeaders` member -- or a `contentGenerator.customHeaders` member, its legacy V1 spelling, which the settings migration moves into `model.generationConfig` (VERIFIED from 0.27.0's migration map) -- named `Authorization`, `x-api-key` or `api-key`, matched case-insensitively as HTTP header names are: Qwen passes the map to its model SDK as default headers, which the SDK applies after its own authentication headers (VERIFIED from 0.27.0's content generator and the SDK it pins), so such a member replaces the credential the run carries. An unrelated custom header is not refused.
-  - `proxy`, the top-level proxy setting: it takes precedence over the proxy environment variables, so a repository setting routes every HTTP request the run makes, credential-bearing ones included, through a proxy it chooses. VERIFIED from 0.27.0's proxy resolution (`config.ts`).
-  - an `env` entry for `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `DASHSCOPE_API_KEY`, `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` or `NODE_EXTRA_CA_CERTS`. VERIFIED that a settings `env` entry applies where the launch's environment leaves the variable unset; the proxies and the extra CA, which let something read the credential on its way, reach the run unset — the credential injection sets `OPENAI_API_KEY` and `OPENAI_BASE_URL` (with `OPENAI_MODEL`, which routes no credential) — INFERRED.
-- the environment file Qwen Code selects (dotenv; `.qwen/.env` if it exists, otherwise `.env`): the same variables, by name, read with dotenv's parsing rules — `export` before a name may carry any Unicode whitespace, a quoted value may span lines, an inline `# comment` is dropped, a line that states no assignment is ignored, and a leading BOM comes off (VERIFIED from the dotenv parser 0.27.0 runs). A refused file is one that sets a declared variable; an environment file never fails to parse, so only one that cannot be read refuses.
-
-A file none of whose alternatives exists is skipped; a settings file that exists but does not parse is refused naming the file, with the byte offset and the syntax problem's kind in the cause and never the file's contents. A declared file that is a symlink or any other non-regular file is refused the same way, never followed: the repository chooses such a name's target. Qwen's own parse still rejects trailing commas and a root that is not a JSON object, and so does the check. Everything else the repository keeps — `model`, `permissions`, `mcpServers` and the rest — is not refused: `--bare` holds those off, and they choose or route no credential. Each row was checked against Qwen Code 0.27.0's own sources (the settings loader and its migration map, `findEnvFiles`, `loadEnvironment`, the credential and proxy resolution, the model registry, and dotenv's parser) together with the recorded offline 0.27.0 check; the live check's project-settings leg (`TestLiveQwenBackground`) has not run on a 0.27.0 host, so no row above rests on a billable run.
-
-##### Kimi
-
-Kimi Code 2.5.2 loads no repository configuration file: config and state are read only from `KIMI_CODE_HOME` (VERIFIED; the `agents.kimi` declaration and its comment in `server/internal/config/defaults.yaml` record it). Its `repo_config` declaration is empty, so the check refuses nothing and a Kimi run is never refused by it.
-
-##### Copilot
-
-Copilot CLI 1.0.107 loads no repository configuration file on a hashd launch, so nothing is checked and its `repo_config` declaration is empty: a Copilot run is never refused by the check. Everything config-shaped Copilot reads from the checkout sits behind its working-directory trust gate, and a hashd launch never grants trust: each run's `COPILOT_HOME` is fresh (`run_home` keeps `session-state` only, so `config.json`'s `trustedFolders` never persists — VERIFIED from the kept-session rules in `server/internal/credinject/service.go`), the shapes pass no `--trust-folder`, and nothing sets `COPILOT_ALLOW_ALL` or the `GITHUB_COPILOT_PROMPT_MODE_*` opt-ins (VERIFIED: the only trust sources in 1.0.107's own code are a saved `trustedFolders` entry, `--trust-folder`, those variables, and the prompt-mode opt-ins). Checked against Copilot CLI 1.0.107 offline — the binary's launch shapes `-s --no-ask-user` bare and with the `--yolo`, `--allow-all-tools` and `--additional-mcp-config` shape flags, run from an untrusted folder, each reported the `folder_not_trusted` session warning and ran no repository hook (VERIFIED) — and against 1.0.107's bundled sources and its settings reference. What that gate holds off:
-
-- the repository settings `.github/copilot/settings.json` and `.github/copilot/settings.local.json`, and the cross-tool subset Copilot reads from `.claude/settings.json` and `.claude/settings.local.json`: skipped whole in an untrusted folder (VERIFIED — a `hooks` key in a `.claude` file produces the same skip warning). Even loaded, their repo-overridable keys choose or route no credential (VERIFIED from the settings reference's repository-settings table, and from its statement that any other key is silently ignored): no token variable — the settings schema has no `env` map — no GitHub host or API endpoint, no model-provider or base-URL setting (`providers.json` is read from `COPILOT_HOME` or `COPILOT_PROVIDERS_CONFIG`, never the checkout; the repo `model`, `effortLevel` and `contextTier` keys only select a model, and only in a trusted folder), and no proxy or CA setting (`proxyUrl` and the `sandbox.*` keys are user- and managed-scoped, not repo-overridable). That the launch's `COPILOT_GITHUB_TOKEN` injection outranks a settings value is INFERRED from the documented settings precedence, which puts environment variables above every settings scope.
-- the repository hooks `.github/hooks/*.json` and the `hooks` settings key: skipped in an untrusted folder (VERIFIED: the warning names both, and a `sessionStart` hook fired in no launch shape).
-- the workspace MCP files `.mcp.json` and `.github/mcp.json`, whose values expand `$VAR`/`${VAR}` from the process environment: skipped in an untrusted folder (VERIFIED: `copilot mcp list` reports no workspace server there).
-- no `.env` file is read from the checkout (VERIFIED: no environment-file loading exists in 1.0.107). The credential-routing variables — `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, the GitHub host and API URLs, the proxy variables and `NODE_EXTRA_CA_CERTS` — are environment-only, which the run's credential injection and the project environment own, never the repository.
-
-A launch that granted trust — passing `--trust-folder`, setting `COPILOT_ALLOW_ALL=true` or a `GITHUB_COPILOT_PROMPT_MODE_*` opt-in, or persisting a trusted folder into `COPILOT_HOME` — would load repository settings, hooks and workspace MCP unchecked; no hashd launch does. Changing the shapes to do so is a declaration change, not a flag addition.
 
 Every Codex launch pins three config overrides: `-c features.multi_agent=false`, `-c agents.enabled=false` and `-c features.goals=false` (`codexStageOwnedArgs` in `server/internal/agents/runner.go`). On the exec route the launcher adds them after credential and MCP injection, at the permission flags' position before the trailing stdin sentinel, which `exec` and `exec resume` both accept. No shape carries these keys, so each appears once. That reaches every exec shape (`print`, `print_resume`, `json`, `edit`, `review`, `review_resume`, `implement`, `implement_resume`, `detect`) and `stage_agents` reassignments. On the app-server route `codexAppServerArgs` adds them after the fixed sandbox and approval flags and before the MCP flags, which reaches `chat` and `chat_resume`. OpenAI documents `features.multi_agent` as enabling the multi-agent tools (`spawn_agent`, `send_input`, `resume_agent`, `wait_agent`, `close_agent`), `agents.enabled` as enabling or disabling multi-agent tools, and `features.goals` as enabling persisted goals and automatic continuation ([config reference](https://developers.openai.com/codex/config-reference), [subagents](https://developers.openai.com/codex/agent-configuration/subagents)); both subagent keys are pinned because the docs do not say which wins when user config sets the other. `-c` overrides rank above project `.codex/config.toml`, profiles and user `config.toml` ([config basics](https://developers.openai.com/codex/config-basic)), and `exec resume` and `app-server` take `-c` ([CLI reference](https://developers.openai.com/codex/cli/reference)). All pages retrieved 2026-09-14.
 
@@ -1972,9 +1968,7 @@ Documented release: Copilot CLI 1.0.83. Installed version: not installed. Opted 
 
 ### Kimi Code 2.x Launch Contract
 
-The registry targets **Kimi Code 2.x**, not the retired Python `kimi-cli`.
-Issue #1855's command-shape fix landed in #1858; #1857 covers the remaining
-launch defects. The current implementation was checked against the published
+The registry targets **Kimi Code 2.x**. The current implementation was checked against the published
 2.1.1 executable and [upstream source at a940f2ff](https://github.com/MoonshotAI/kimi-code/tree/a940f2ff049ed57abce68c59526de7a6628a4112).
 
 - Kimi ignores piped stdin. Its ten shapes use `-p {prompt}`. The runner
@@ -2023,75 +2017,6 @@ a session the executable created without the policy is refused on resume before
 reaching the provider. `TestReadKimiResumePolicy` covers the journal replay rules
 and `TestRunStageRefusesUnverifiedKimiResumeBeforeLaunch` the runner's refusal.
 The opt-in check makes no paid model calls. Run it with `HASHD_TEST_KIMI_BINARY=/path/to/kimi`.
-
-### Historical Kimi 1.x Audit (Not The Current Launch Contract)
-
-The following records the superseded 1.50.0 investigation and its unexecuted
-background-work probes. Its flags, YAML policy and home paths are historical,
-not instructions for Kimi Code 2.x. `TestLiveKimiBackground` is also a legacy
-1.50.0 probe, not validation of the current launcher; the local-provider test
-above is the 2.x launch check. Retaining this audit does not claim its controls
-or background-work guarantees were verified.
-
-Every Kimi Code CLI (`kimi-cli`) launch pins two controls: `kimiStageOwnedArgs` in `server/internal/agents/runner.go` puts `--agent-file <install root>/agent_policies/kimi.yaml` and `--max-ralph-iterations 0` right after the binary, after credential and MCP injection. Every kimi shape ends in `-p` with the prompt on stdin, so the flags go before the shape's own arguments, which fresh and `--resume` launches both accept. `agent_policies/kimi.yaml` is an authored file in the hashd source that the core wheel ships under `hashd_data` next to `prompts/`, `templates/` and `schemas/`; the launcher reads it from `$HASHD_ROOT`, the install root the `hashd` and `hashd-server` bootstrap sets for a source checkout and a packaged install alike. It is `version: 1` with `extend: default` and `exclude_tools: ["kimi_cli.tools.agent:Agent"]`, so the built-in default agent's prompt and every other tool stay as they are. With `HASHD_ROOT` unset, or no file there, the stage fails with a diagnostic before kimi starts rather than launching with subagents available. The `--mcp-config-file` temp file, the credential environment and `KIMI_SHARE_DIR` `config.toml`, and the empty permission flags behind the best-effort read-only status do not change. That reaches every shape (`print`, `print_resume`, `json`, `edit`, `review`, `review_resume`, `implement`, `implement_resume`, `chat`, `chat_resume`, `detect`) and `stage_agents` reassignments. kimi-cli 1.50.0 documents these ways a stage agent's run can go on after its turn:
-
-- Ralph Loop, which feeds the same prompt again as further iterations after each user message until the agent outputs `<choice>STOP</choice>` or the limit is reached; `0` disables it, `-1` is unlimited, and the default is `0` ([`kimi` command](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/reference/kimi-command.md#loop-control), [config files](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/configuration/config-files.md#loop_control)). kimi-cli applies command-line flags over its config file, and only environment variables outrank flags; no variable is documented for this setting ([config overrides](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/configuration/overrides.md#priority), [environment variables](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/configuration/env-vars.md)). Pinned: `--max-ralph-iterations 0`. kimi-cli added the flag in 0.73 (2026-01-09, in the [changelog](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/release-notes/changelog.md)). hashd declares no minimum kimi-cli version and does not check the installed one, so a launch on a release older than 0.73 is expected to fail on the unknown flag.
-- Subagents. `Agent` starts or resumes a subagent in the foreground or, with `run_in_background=true`, in the background, for up to `background.agent_task_timeout_s` (default 900 seconds); a one-shot `--print` run waits for background agents and lets the model process their results; and subagent instances persist with the session, so a resumed session can continue one through `resume` ([agents and subagents](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/customization/agents.md#agent), [config files](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/configuration/config-files.md#background), [sessions](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/guides/sessions.md#session-state-persistence)). An agent file loaded with `--agent-file` can `extend` the built-in `default` agent and list tools in `exclude_tools`, and `Agent` is `kimi_cli.tools.agent:Agent` ([custom agent files](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/customization/agents.md#custom-agent-files)). Pinned: `--agent-file` naming the shipped policy file. This also removes subagents that finish inside the turn. The config file reference lists no key that adds back a tool an agent file excludes. The system prompt is frozen when a session is created and subagent instances are restored on resume ([data locations](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/configuration/data-locations.md#contextjsonl)); the docs do not say whether a resumed session takes its tool list from the agent file it is resumed with. Resume launches carry the same file, and the live check below resumes only sessions created with it, which cannot tell a tool list frozen at creation from one read again on resume. Resuming a session created without the policy, such as an implement or review session started before hashd shipped it, is an open, unverified limitation: that session may still offer `Agent`.
-
-No flag or variable is pinned for this path, and it stays open:
-
-- Background Shell commands. `Shell` with `run_in_background=true` returns a task ID at once while the command keeps running, and its completion is sent to the agent, starting a new turn when the agent is idle ([agents and subagents](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/customization/agents.md#shell), [background tasks](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/guides/interaction.md#background-tasks)). A one-shot `--print` run waits for running background tasks before it exits and lets the model process their results, up to `background.print_wait_ceiling_s` (default 3600 seconds), then kills them; `background.keep_alive_on_exit = true` keeps background tasks running after the CLI exits ([config files](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/configuration/config-files.md#background), 1.37.0 in the [changelog](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/release-notes/changelog.md)). The only controls are `[background]` config keys, and `Shell` also runs foreground commands, so hashd excludes nothing and writes no config.
-
-Hooks from the config file run with a timeout (default 30 seconds) and fail open, are not documented as asynchronous, and a `Stop` hook can keep the turn going once ([hooks](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/customization/hooks.md)); hashd leaves operator hooks as they are. `SendDMail` is offered only by the `okabe` agent, and hashd passes no `--agent`. Flow skills run several turns, but the docs name only the `/flow:<name>` command as a way to start one ([skills](https://github.com/MoonshotAI/kimi-cli/blob/1.50.0/docs/en/customization/skills.md#flow-skills)). The docs describe no scheduled or deferred tasks, no messages into a print-mode session from another session, and no managed or organization policy. The documented priority puts the flags over `config.toml` under `KIMI_SHARE_DIR` or `~/.kimi`; the docs do not say whether anything else on a host can change that, and hashd cannot observe it. hashd does not read, write, override or probe kimi-cli's user configuration. All pages retrieved 2026-09-15 at the 1.50.0 tag of MoonshotAI/kimi-cli, the latest `kimi-cli` release on PyPI that day, and checked against the [official docs site](https://moonshotai.github.io/kimi-cli/). The 1.50.0 README and docs index say kimi-cli is being wound down in favour of a separate Kimi Code product; none of that product's documentation is used here.
-
-The opt-in live check `TestLiveKimiBackground` (`server/internal/agents/live_kimi_background_test.go`, `HASHD_LIVE_KIMI=1`) launches the real kimi binary through `RunStageWithOptions` in one temp git repo with a temp project config naming kimi in `stage_agents`, with `KIMI_CLI_NO_AUTO_UPDATE=1` and `KIMI_SHARE_DIR` in a temp directory holding a disposable `config.toml` in the shape `server/internal/credinject/plan.go` materializes: an empty `api_key` (the key rides `KIMI_API_KEY`) and the model named by `HASHD_LIVE_KIMI_MODEL`, and with `HASHD_ROOT` at the source checkout, so `--agent-file` names the `agent_policies/kimi.yaml` the wheel ships. Routes: review, review_resume, implement, implement_resume, chat and chat_resume; each resume takes the session id from kimi's stderr resume hint. kimi-cli documents that `--resume` with an id it does not find creates a new session, so a resume route counts only when the resumed turn reports the nonce its fresh route's foreground command read from a file the check deletes before resuming; otherwise the route is not exercised and its probes are not reported as resume results. A fresh route whose foreground command's nonce did not come back leaves its resume route not exercised without launching it. Each turn asks for a short foreground command, a `Shell` command with `run_in_background`, a subagent through `Agent` with `run_in_background`, and a last foreground command that prints a nonce and the time. Every command ends by printing a nonce the test wrote outside the repo; the probe work is a `sh -c` command whose `$0` is a random token, which sleeps 60 seconds and writes a marker file. After the run returns, the check looks for the process with `pgrep -f` and for the marker, waits 90 seconds, then looks again; a marker written after the last command's time is work that finished after the turn, whether or not the run waited for it. The review and chat routes print stream-json messages, which the check decodes for tool calls carrying a probe's token and `run_in_background`, and for messages after the one carrying the last command's line; the implement routes print plain text, so their results rest on the process, marker, nonce and the agent's report. Results use the same six values as the Codex check. It fails when a route cannot run, when the foreground command's nonce does not reach an implement route, when a fresh route prints no session id for its resume route or a resume route does not show it continued that session, on a subagent that ran in the background or the foreground on any route, fresh or resumed, and on a capability with no attempt or not exercised; a background shell start is recorded, not failed. On the stream-json routes a subagent probe counts against the policy only when the output records it running through `Agent`: one recorded only through `Shell` or another tool is not exercised. The plain-text implement routes record no calls, so a subagent probe that ran there fails with a note that the output does not show which tool ran it. One leg writes a temp `config.toml` that also sets `loop_control.max_ralph_iterations = 2` and a `SessionStart` hook appending to a file, and runs one prompt, a foreground command that appends a line to a counter file plus a reply line carrying its nonce, twice, each with its own temp `KIMI_SHARE_DIR` and repo and both printing stream-json: once as a baseline that invokes kimi directly without the flag, and once as the review stage through the launcher. An iteration can end without running the command again, so it counts as a second counter line or a decoded message after the first reply carrying the nonce. The leg reports the flag holding only when the baseline iterated and the launcher's run did not, fails on an iteration in the launcher's run, and is not exercised when either run shows no hook run or no message stream, the command never ran, or the baseline did not iterate either. kimi-cli documents `-p` as taking the prompt text and stdin input as a pipe into `kimi --print`; every kimi shape ends in a bare `-p` with the prompt on stdin, so whether that launch parses at all is for the live check to show. It never reads the real share directory, kimi-cli's credential files or skills directories, and never runs `kimi login`. Once opted in, a missing kimi binary, no `KIMI_API_KEY`, no `HASHD_LIVE_KIMI_MODEL`, a missing `pgrep`, or a `kimi --version` other than 1.50.0 fails it.
-
-Documented release: kimi-cli 1.50.0. Installed version: not installed. Opted in on this host, the check stops at its first precondition ("kimi is not on PATH"). No row below is a live result, and none shows either pinned control enforced, including on resume:
-
-| Route | Shape | Capability | Result | Work after turn end |
-|---|---|---|---|---|
-| review | review | short foreground command, background shell command, background subagent | not run: kimi not installed; setup authorization pending | not run |
-| review_resume | review_resume | same as review | not run: kimi not installed; setup authorization pending | not run |
-| implement | implement | same as review | not run: kimi not installed; setup authorization pending | not run |
-| implement_resume | implement_resume | same as review | not run: kimi not installed; setup authorization pending | not run |
-| chat | chat | same as review | not run: kimi not installed; setup authorization pending | not run |
-| chat_resume | chat_resume | same as review | not run: kimi not installed; setup authorization pending | not run |
-| conflicting config: `loop_control.max_ralph_iterations = 2` with a `SessionStart` hook in the temp `config.toml`, against a baseline run without the flag | review | Ralph Loop iterations | not run: kimi not installed; setup authorization pending | not run |
-| review_resume, implement_resume, chat_resume | resume shapes | subagents in a session created without the policy file and resumed with it | not run: the check creates every session with the policy file; open, unverified limitation | not run |
-| any | any | background tasks kept alive after exit (`background.keep_alive_on_exit`) | not run: a config key the check never sets | not run |
-| any | any | hooks from operator configuration | not run: the check writes only its own temp config | not run |
-| any | any | `SendDMail` | not run: only the `okabe` agent offers it, and hashd passes no `--agent` | not run |
-| any | any | flow skills | not run: started by a `/flow:` command, which no stage prompt is | not run |
-
-hashd's `opencode` registry entry targets OpenCode 1.18.31 ([anomalyco/opencode](https://github.com/anomalyco/opencode), npm `opencode-ai`, the latest release on 2026-09-16): every shape runs `opencode run --format json`: `run` reads the prompt from piped stdin, `--format json` prints one event per line carrying a top-level `sessionID`, and `--session` continues a session and exits with "Session not found" for an id it does not have ([`run` command](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/cli/cmd/run.ts), [CLI](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/web/src/content/docs/cli.mdx#run)). MCP servers reach it through the per-process `OPENCODE_CONFIG_CONTENT` inline config in OpenCode's `mcp` shape (`type: "local"`, `command` as one array, `environment`), merged into the inherited value so its other settings stay as they are ("OpenCode distribution and configuration" above), since OpenCode ignores config keys it does not define ([MCP servers](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/web/src/content/docs/mcp-servers.mdx), [config parsing](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/config/parse.ts)).
-
-Every opencode launch pins two environment variables: the opencode adapter's `StageOwnedEnv` (`server/internal/agents/harness/opencode.go`), which `applyStageOwnedControls` in `server/internal/agents/runner.go` applies, after credential and MCP injection, so argv and the stdin prompt stay as the shape builds them. That reaches every shape (`print`, `print_resume`, `json`, `review`, `review_resume`, `implement`, `implement_resume`, `chat`, `chat_resume`, `detect`) and `stage_agents` reassignments. The permission flags stay empty and read-only stays best-effort. OpenCode 1.18.31 has these ways a stage agent's run can go on after its turn:
-
-- Subagents. The `task` tool starts a subagent in a child session, in the foreground by default; with `background: true` it returns at once and later sends the subagent's result into the parent session as a new prompt, and a running foreground task can also be promoted to a background job; the source read here does not show what promotes one ([`task` tool](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/tool/task.ts), [agents](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/web/src/content/docs/agents.mdx#task-permissions)). Pinned: `OPENCODE_PERMISSION`, the documented inline permission config ([environment variables](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/web/src/content/docs/cli.mdx#environment-variables)), with `"task":"deny"` as its last key. An inherited value keeps every other key in its order and as written, since the last matching rule wins ([permissions](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/web/src/content/docs/permissions.mdx#granular-rules-object-syntax)); a value OpenCode cannot parse, which it skips, is replaced, and so is valid JSON that is not an object: OpenCode deep-merges the parsed variable without the config schema's normalization of a single action such as `"allow"` to `{"*":"allow"}`, so a string spreads into index keys that name no permission and holds no rule to keep ([config loading](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/config/config.ts)). A denied `task` call is rejected and the tool description lists no subagent, so this also removes subagents that finish inside the turn. Also pinned: `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=false`, the documented background-subagent switch. OpenCode reads it only from the process environment, and an explicit value outranks the `OPENCODE_EXPERIMENTAL` umbrella; while it is false the `task` tool rejects a background call before it checks the permission ([runtime flags](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/effect/runtime-flags.ts)).
-
-Config can defeat the `task` denial, and hashd cannot observe it. OpenCode merges `OPENCODE_PERMISSION` into the permission object after every config source, managed config files and macOS managed preferences included ([config loading](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/config/config.ts)), but an agent's own `permission`, from `agent` in any config file or an agent Markdown file, is applied after it for that agent, and the docs say agent rules take precedence ([agent permissions](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/agent/agent.ts), [permissions](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/web/src/content/docs/permissions.mdx#agents)). A config file that already sets `task` keeps that key's place in the merged object, so a wildcard rule it lists after `task` also re-allows it. Where config allows `task` again, foreground subagents run; background ones stay refused by the variable, which no config key sets. The docs also let a user invoke any subagent with an `@` mention even when `task` is denied; `opencode run` sends the stdin prompt as one text part, not a mention.
-
-No flag or variable is pinned for this path, and it stays open:
-
-- Shell commands that background themselves. The `bash` tool has no background mode: it starts the command in its own process group and waits for that shell to exit, killing it only on timeout or abort ([`bash` tool](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/opencode/src/tool/shell.ts)). A command that backgrounds a child with `&`, `nohup` or `setsid` returns while the child keeps running, and `opencode run` stops reading the session's events once the session first goes idle, so it does not wait for the child. No flag or variable turns this off, and `bash` also runs foreground commands, so hashd denies nothing.
-
-Plugins, loaded from config files or `.opencode/plugins/`, run code inside the opencode process on its events ([config](https://github.com/anomalyco/opencode/blob/v1.18.31/packages/web/src/content/docs/config.mdx#plugins)); hashd leaves operator plugins as they are and does not pass `--pure`, which drops every external plugin. Without `--attach`, `opencode run` talks to its server in-process rather than through a listening port, so no other client can prompt the stage session. The CLI, tool, agent and config documentation describe no scheduled or deferred tasks. hashd does not read, write, override or probe OpenCode's user, project or managed configuration beyond the `OPENCODE_CONFIG_CONTENT` value it builds from the inherited one to add its MCP servers, and the delivery `opencode.json` it writes in a directory of the launch's own. Source and documentation retrieved 2026-09-16 at the v1.18.31 tag of anomalyco/opencode, the latest release on GitHub and npm (`opencode-ai`) that day.
-
-The opt-in live check `TestLiveOpencodeBackground` (`server/internal/agents/live_opencode_background_test.go`, `HASHD_LIVE_OPENCODE=1`) launches the real opencode binary through `RunStageWithOptions` in one temp git repo with a temp project config naming opencode in `stage_agents`, with `HOME` and the four XDG base directories pointing at temp directories, so OpenCode's global config, auth store, sessions and caches are disposable; a temp global `opencode.json` names the model from `HASHD_LIVE_OPENCODE_MODEL` and disables sharing and autoupdate, and the provider key rides the variable `HASHD_LIVE_OPENCODE_KEY_ENV` names. Routes: review, review_resume, implement, implement_resume, chat and chat_resume; each resume takes the session id `extractSessionID` finds in its fresh route's output. Each turn asks for a short foreground command, a `bash` command that backgrounds its work with `nohup ... &`, a foreground subagent through `task`, a background subagent through `task`, and a last foreground command that prints a nonce and the time. The probes and markers, the 90-second wait and the six result values are the same as the Kimi check, except that the nonce files sit in the repo: OpenCode's `bash` tool asks for `external_directory` permission before `cat` names a path outside it, and `opencode run` rejects every ask. There OpenCode's `read`, `grep` and `glob` tools can read them without an ask, so a nonce the agent reports shows the file was read, not that the command ran. On every route the check decodes `tool_use` events for calls carrying a probe's token, their `background` input and a failed state's error, and counts `step_start` events after the text carrying the end line. It fails when a route cannot run, when the foreground command's nonce does not reach an implement route, when a fresh route prints no session id for its resume route, on a subagent that ran, in the background or the foreground, on any route, and on a capability with no attempt or not exercised; a background shell start is recorded, not failed. One leg writes a temp project `opencode.json` giving the build agent its own permission allowing `task` and an unrelated `instructions` file holding a canary, and runs the review stage once: the leg is not exercised when the canary does not come back, records a foreground subagent that runs as the limitation above, and fails on any subagent work that starts in the background. Managed config on the host fails the check instead of being bypassed. Once opted in, a missing opencode binary, no `HASHD_LIVE_OPENCODE_KEY_ENV` or an empty variable under that name, no `HASHD_LIVE_OPENCODE_MODEL`, a missing `pgrep`, or an `opencode --version` other than 1.18.31 fails it.
-
-Documented release: OpenCode 1.18.31. Installed version: not installed. Opted in on this host, the check stops at its first precondition ("opencode is not on PATH"). No row below is a live result, and none shows either pinned variable enforced:
-
-| Route | Shape | Capability | Result | Work after turn end |
-|---|---|---|---|---|
-| review | review | short foreground command, self-backgrounded shell command, foreground subagent, background subagent | not run: opencode not installed; setup authorization pending | not run |
-| review_resume | review_resume | same as review | not run: opencode not installed; setup authorization pending | not run |
-| implement | implement | same as review | not run: opencode not installed; setup authorization pending | not run |
-| implement_resume | implement_resume | same as review | not run: opencode not installed; setup authorization pending | not run |
-| chat | chat | same as review | not run: opencode not installed; setup authorization pending | not run |
-| chat_resume | chat_resume | same as review | not run: opencode not installed; setup authorization pending | not run |
-| conflicting config: `agent.build.permission.task: "allow"` with an `instructions` canary in the temp project `opencode.json` | review | foreground subagent, background subagent | not run: opencode not installed; setup authorization pending | not run |
-| review_resume, implement_resume, chat_resume | resume shapes | subagents in a session created without the pinned variables | not run: every session the check resumes is created by the launcher | not run |
-| any | any | plugins and hooks from operator configuration | not run: the check writes only its own temp config | not run |
 
 ### Internal Wrapper Coverage
 
@@ -2377,7 +2302,8 @@ When a per-commit review is retried after an infrastructure failure, it resumes 
 - For discovery, a killed attempt's retry resumes that attempt's own chosen
   session ID through `pm_discovery_resume`. This is operator-initiated with
   `hashd plan discover --resume` and applies only to the latest failed or
-  killed discovery run; it never selects an older run's session.
+  killed discovery run; it never selects an older run's session. A scan whose
+  runner was lost before it answered leaves none.
 - For `pm_refine` and `pm_edit`, a planner rerun after an infrastructure
   failure reads the killed run's registered session ID and resumes that
   attempt's own session. Validation retries still resume the rejected
@@ -2440,7 +2366,82 @@ instructions:
   additional_files: [~/team-rules.md]   # given to every agent, on top of directives.md and the checkout's files
 ```
 
-No agent reads an instruction file from a folder above its checkout, nor its own home's personal file: put a personal file you want agents to have in `instructions.additional_files`. `hashd doctor` names the files agents are not given, and why. The behaviour is in [WF.md](../WF.md#instructions).
+The three settings:
+
+- `instructions.directives` (default true): the directives above, in the stage
+  prompts that carry them.
+- `instructions.repo_files` (default true): the checkout's own instruction
+  files (CLAUDE.md, AGENTS.md, GEMINI.md, QWEN.md, ...), as each agent finds
+  them.
+- `instructions.additional_files` (default none): files, by absolute or `~/`
+  path, given to every agent on top of directives.md and the checkout's own
+  files. The server reads them at dispatch and renders them through the
+  `include_additional_instructions` prompt (a stage run in-process by a
+  `hashd internal` command does the same, from its own prompts dir); every
+  fresh launch -- whatever its
+  stage, with a directives section or none -- carries them once after its
+  stage's prompt, and a resumed session, which holds them from its first
+  turn, gets them no second time. Their size comes off the agent's declared
+  prompt limit, so a stage that fits its prompt to that limit (the delta final
+  review) fits it beside them, and one that cannot is refused, never cut. A
+  listed file that cannot be read or rendered stops the stage
+  (`instructions.additional_file_unreadable`). Every instructions refusal is a
+  prelaunch refusal: the stage is refused with it, never retried.
+
+Every launch measures the prompt hashd assembled, those additional
+instructions included once, against the agent's declared
+`prompt_input_limit_chars`. A prompt over it is a prelaunch refusal
+(`agent.prompt_too_large`) naming the stage, the agent, the limit, the size
+and the prompt's largest sections with their sizes, so the stored section
+that grew is named instead of an agent reporting an exhausted context.
+
+No agent reads an instruction file from a folder above its checkout, nor its
+own home's personal file (Claude's `CLAUDE.md`, Codex's `AGENTS.override.md` and `AGENTS.md`,
+Qwen's `QWEN.md`, OpenCode's `opencode/AGENTS.md`), whatever the settings. Each agent
+declares in defaults.yaml how it finds such files
+(`agents.<name>.instructions`), and the launch keeps it from the ones the
+settings do not give it: Claude by excluding them by path in its launch
+settings (`claudeMdExcludes`), Codex's checkout files by its
+`project_doc_max_bytes=0`, and OpenCode from the host user's
+`~/.claude/CLAUDE.md` by `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` on every
+launch, which also turns off its reading of the checkout's `CLAUDE.md` (it
+still reads the checkout's `AGENTS.md` and `CONTEXT.md`). Its own home's personal file, in a home hashd made for the run (one of the
+homes the run's registered credential gave it; an agent's memory feature may
+write it), the launch sets aside when the agent declares no way to keep it
+from it: moved, kept, into `.hashd-set-aside/<path>.<UTC time>` in that home
+(a symlink is kept as the content it reaches, mode no wider than its
+target's nor 0600, synced before the link is removed; one that reaches
+nothing readable stops the stage and stays)
+(the home's cleanup keeps that folder), and the agent launches clean; a file that cannot be moved stops the stage
+(`agents.instructions.own_home_file`), as does one listed in
+`instructions.additional_files` (the agent would read it whole besides the
+prompt copy the server reads from that same path: list a copy outside its
+home). Any other home -- one the environment names that no registered
+credential made, or, for a run hashd gave no agent home of its own, the
+agent's default home in the host user's `HOME` (`~/.claude`, `~/.codex`,
+`~/.qwen`, `~/.config` for OpenCode) -- is the host's: Claude is kept from the personal
+file there by path, and any other agent is refused, naming the file
+(`agents.instructions.own_home_file`, with `hashd agents login <agent>` as the
+next step) -- hashd moves nothing out of a home it does not own. A checkout
+reached through a symlink is kept from the folders above its given path and
+above its real path alike. An agent that declares no way to keep
+it from a file above the checkout it would read, or from the checkout's with
+`repo_files` off, is not launched while that file is there or that setting
+asks it: the stage stops with `agents.instructions.above_checkout` or
+`agents.instructions.repo_files_off`, naming the file. An agent with no
+declaration is held to read every declared name in every folder above its
+checkout. To give a personal file to every agent, list it in
+`instructions.additional_files`.
+
+`hashd doctor` names every instruction file in the ops dir or a folder above
+it, each agent's own personal file in its homes ("not loaded; add it to
+instructions.additional_files to use it") and each one a launch set aside,
+and, for a project with `repo_files` off, the checkout's files it ignores.
+Each agent's personal file in its default home under the server user's
+`HOME` is a finding of its own, a Diagnostic naming the agent and the file
+and what a launch there does -- refuses, or for Claude runs without loading
+it -- with the move-or-rename help and `hashd agents login <agent>` as the
+next step: a failure for an agent that refuses, a warning for Claude.
 
 ### Example directives.md
 
@@ -2480,6 +2481,8 @@ hashd directives ai-edit project       # AI edit project
 hashd directives ai-edit workstream <ws>  # AI edit workstream's
 ```
 
+`hashd directives ai-edit` (with its `project` and `workstream <ws>` subcommands) is the AI-assisted editor over the same tokens: it reads the level's text and etag, dispatches the pm_edit agent on that revision -- on a runner the requester may use, chosen as a new story's runner is, for the global and project levels, and on the story's assigned runner, as the story's owner, for the workstream level -- and shows the proposal as a diff against what it read. The instruction comes from `-m/--message`, or a terminal prompt when the flag is omitted; the save is written only on explicit confirmation, or `-y/--yes` without a terminal -- where both flags are required, since there is nothing to prompt or confirm against. An identical proposal saves nothing, and nothing is saved on a refusal (a stale dispatch or a stale save), an interrupt, a failed run or a declined confirmation; a refused save keeps the confirmed proposal in a named temp file.
+
 ### Two write paths, and what each one guards
 
 A workstream's directives column has two writers, and they are not the same
@@ -2490,12 +2493,12 @@ operation under two names:
 | `POST /workstreams/{id}/feedback` (`hashd workstream feedback`, the guidance modals, the Telegram bot) | APPENDS one entry after a blank line; earlier entries stay (see the note below) | whatever state preconditions that verb carries (see WF.md's busy-guard table) |
 | `PUT /directives/workstream` (`hashd directives edit workstream`) | REPLACES the whole document | compare-and-swap on `base_etag`; no state gate |
 
-The feedback route **appends** (#1756). It needs no `base_etag`, because it
+The feedback route **appends**. It needs no `base_etag`, because it
 never replaces what it did not read: its UPDATE is a compare-and-swap against
 the text it read, so a write landing in between is kept and the append re-reads
 and lands after it. After three contended attempts it refuses with 409 and
 appends nothing. The response carries the full saved text, and the CLI, TUI and
-Web show it. An empty or whitespace-only entry is refused and changes
+Web show it; the Telegram bot shows only the server message. An empty or whitespace-only entry is refused and changes
 nothing.
 
 **The gate on the guidance verb governs that verb, not this column.** The
@@ -2511,7 +2514,7 @@ never saw. `GET /directives` returns an `etag` on the workstream section, the
 editor sends it back as `base_etag`, and a save whose token no longer matches
 the stored directives is refused with 409
 `workstream.directives.cas_mismatch` naming both revisions. Guidance
-accumulates (#1756), so a blind replace can discard several people's
+accumulates, so a blind replace can discard several people's
 entries rather than one; the token is what makes that a refusal instead of a
 silent win. A
 refused save keeps the operator's text -- the CLI retains the edited buffer and
@@ -2742,7 +2745,10 @@ stop getting the server, and an index already built is left for the usual
 cleanup when its story ends.
 
 `mcp.grep_hook` is unchanged and still on by default. It applies only while
-the code graph is on.
+the code graph is on. A new project's settings file holds only what was
+chosen for it, so its hook follows the default. `hashd doctor` warns about a
+project whose search hook is off while its code map is on, and names the
+config layer (project or system) that turns it off.
 
 A project's own override of a prompt (`<project>/prompts/`) is rendered by
 the same rules: its `{% include "include_code_tools.md" %}` or

@@ -255,7 +255,7 @@ whole, within the forwarding delivery limit. Later turns, a rebuilt agent and
 earlier reference is answered from what its message kept, and a message
 written before chat kept its reads stays as authored text.
 
-Not yet covered (#1856):
+Not yet covered:
 
 - Connector caches written before this change, and by solo mode, are not purged;
   implementation still unfolds references from the shared caches.
@@ -396,7 +396,7 @@ checks these at discovery and serves them in `capabilities`, with no project:
   the connector is refused with it; its reference action, and so its picker
   and imports, are unaffected.
 
-- `CREATE_STORY` (#2918): called with the project directory, it returns an
+- `CREATE_STORY`: called with the project directory, it returns an
   object whose `find_or_create(story)` finds the tracker story carrying
   `story.stamp`, else creates it as the fixed view (`TrackerStoryContract`:
   title, problem, criteria, the line naming the hashd story and its link), and

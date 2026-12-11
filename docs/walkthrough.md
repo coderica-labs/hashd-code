@@ -345,7 +345,7 @@ commit.
 | `hashd project describe` | Show current project description |
 | `hashd project describe --suggest` | AI-generate a description suggestion |
 | `hashd project reqs [show]` | Show configured REQS artifact content through hashd-server |
-| `hashd project reqs set [--file F]` | Overwrite REQS from a file or stdin, atomically under the edit lock; active-story WIP sections are protected |
+| `hashd project reqs set [--file F]` | Overwrite REQS from a file or stdin, atomically under the edit lock; active-story WIP sections are protected; creates REQS.md when absent |
 | `hashd project reqs {lock,refresh,unlock}` | Hold / renew / release the REQS edit lock across a multi-step script (identity-keyed, 10-min lease) |
 | `hashd project spec [show]` | Show configured SPEC artifact content through hashd-server |
 | `hashd project spec set [--file F]` | Overwrite SPEC from a file or stdin, atomically under the edit lock |
