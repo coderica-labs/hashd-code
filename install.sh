@@ -1276,6 +1276,62 @@ remove_browser_setup_dir() {
     BROWSER_SETUP_DIR=
 }
 
+# extract_release_hashd <dest>: copy the release's hashd out of $WHEEL to
+# <dest> and make it executable, with the Python already resolved for the
+# install, or uv's. Returns non-zero on failure, with the cause on
+# stdout/stderr for the caller to report.
+extract_release_hashd() {
+    local python=("${PYTHON:-}")
+    [ -n "${PYTHON:-}" ] || python=("$UV_BIN" run --no-project --python 3.11 python)
+    "${python[@]}" - "$WHEEL" "hashd-$VERSION.data/data/bin/hashd" "$1" <<'PY' || return
+import shutil
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as wheel, wheel.open(sys.argv[2]) as source, open(sys.argv[3], 'wb') as target:
+    shutil.copyfileobj(source, target)
+PY
+    chmod 755 "$1"
+}
+
+# check_release_upgrade: before anything is replaced, ask the release about
+# to be installed whether it can upgrade this machine's databases in
+# $OPS_ROOT, through its own `hashd internal upgrade-check`, which only reads
+# them. The upgrade rule stays in the release: this script compares no
+# versions. On a refusal the release's Diagnostic is already on screen, as
+# the release rendered it, and the install stops with nothing replaced.
+# Whether this machine runs the server whose databases restart migrates is
+# also the release's answer (restart's hostsServer), as is a fresh machine.
+#
+# A release published before this check (v0.11.1 and earlier, reached with
+# --version) has no upgrade-check and installs as it always has. Deliberately
+# not detected from the check's failure: such a release runs its schema gate
+# before cobra sees the unknown word, so an ordinary pending upgrade fails
+# with the gate's refusal, not an unknown command. `help` passes every
+# release's gate, and only a release that has the command prints its usage
+# line ("hashd internal upgrade-check [flags]"). Only a help that answered
+# (exit 0) without that line identifies such a release: a help that did not
+# run (an unrunnable binary, a noexec temporary directory) proves nothing,
+# and stops the install like a failed extraction.
+check_release_upgrade() {
+    local hashd="$WORK_DIR/hashd" out status=0
+    if ! out="$(extract_release_hashd "$hashd" 2>&1)" ||
+        ! out="$("$hashd" help internal upgrade-check </dev/null 2>&1)"; then
+        die "Could not ask the release whether it can upgrade this machine" "install.upgrade_check" \
+            "The release's hashd, which checks whether it can upgrade the databases in $OPS_ROOT, could not be extracted to $hashd and run.\nCause: ${out//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+            "If $WORK_DIR is on a filesystem mounted noexec, point TMPDIR at a directory that allows running programs." \
+            "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+    fi
+    case "$out" in
+        *"internal upgrade-check"*) ;;
+        *) return 0 ;;
+    esac
+    HASHD_OPS_ROOT="$OPS_ROOT" "$hashd" internal upgrade-check </dev/null || status=$?
+    [ "$status" -ne 0 ] || return 0
+    printf '\nNothing was replaced: an installed hashd, its tools and its running server are as they were.\n' >&2
+    exit "$status"
+}
+
 # stage_browser_setup_hashd <tools dir>: stage what `hashd browser setup`
 # runs from: the release's hashd, extracted from $WHEEL (the installed hashd,
 # if any, is the previous release's and may lack the command), and this
@@ -1287,8 +1343,7 @@ remove_browser_setup_dir() {
 # stops: concurrent installers, of this release or another, each run their
 # own. Uses the Python already resolved for the install, or uv's.
 stage_browser_setup_hashd() {
-    local dest cause python=("${PYTHON:-}")
-    [ -n "${PYTHON:-}" ] || python=("$UV_BIN" run --no-project --python 3.11 python)
+    local dest cause
     if [ -z "$BROWSER_SETUP_DIR" ]; then
         cause="$(mktemp -d "$1/.browser-setup.$$.XXXXXX" 2>&1)" || DIE_STATUS="$BROWSER_MISSING_EXIT" die \
             "Could not stage hashd for browser setup" "install.browser_setup" \
@@ -1306,15 +1361,7 @@ stage_browser_setup_hashd() {
     fi
     dest="$BROWSER_SETUP_DIR/hashd"
     [ ! -x "$dest" ] || return 0
-    if cause="$("${python[@]}" - "$WHEEL" "hashd-$VERSION.data/data/bin/hashd" "$dest" 2>&1 <<'PY'
-import shutil
-import sys
-import zipfile
-
-with zipfile.ZipFile(sys.argv[1]) as wheel, wheel.open(sys.argv[2]) as source, open(sys.argv[3], 'wb') as target:
-    shutil.copyfileobj(source, target)
-PY
-)" && cause="$(chmod 755 "$dest" 2>&1)"; then
+    if cause="$(extract_release_hashd "$dest" 2>&1)"; then
         return 0
     fi
     remove_browser_setup_dir
@@ -1795,6 +1842,9 @@ ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/conf
 # scripts/install-tools.sh, which owns every vendored tool and its pin.
 # Nothing between here and there needs one.
 
+# --- Ask the release whether it can upgrade this machine ---
+check_release_upgrade
+
 # --- Install the browser runtime ---
 # Against the staged release, before the wheels and the other tools replace
 # the installed ones, so that a stop here leaves an installed hashd, its tools
@@ -1958,7 +2008,10 @@ step "Starting hashd services"
 #     (restart.hold_unavailable), --force was asked for without a terminal
 #     (restart.force_headless), or this upgrade replaces the Temporal store
 #     and open work it would lose must finish first
-#     (upgrade.M024_temporal_store_wipe). Not a convergence failure; re-running
+#     (upgrade.M024_temporal_store_wipe), or the databases are older than this
+#     release upgrades (db.migrate.below_minimum; check_release_upgrade stops a
+#     release that has upgrade-check before this point, so only one published
+#     before it reaches here). Not a convergence failure; re-running
 #     the identical command refuses again until that work is done. Print nothing more (the refusal is
 #     already on screen and names the command that finishes this install) and
 #     stop. Detected on the Diagnostic's source tag rather than its prose.
@@ -1980,7 +2033,7 @@ restart_status=${PIPESTATUS[0]}
 set -e
 if [ "$restart_status" -ne 0 ]; then
     if grep -Eq '^[[:space:]]*--> restart\.(migration_failed|release_unconfirmed)[[:space:]]*$' "$restart_log" ||
-        grep -q 'restart\.hold_unavailable\|restart\.force_headless\|upgrade\.M024_temporal_store_wipe' "$restart_log"; then
+        grep -q 'restart\.hold_unavailable\|restart\.force_headless\|upgrade\.M024_temporal_store_wipe\|db\.migrate\.below_minimum' "$restart_log"; then
         rm -f "$restart_log"
         exit 1
     fi

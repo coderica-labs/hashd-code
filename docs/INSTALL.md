@@ -52,6 +52,12 @@ or installed; the installer never installs the latest release in its place.
 Releases before v0.11.1 published no dependency constraints file, so they are
 installed without one, as their own installer installed them.
 
+Before it replaces anything, the installer asks the release whether it can
+upgrade this machine's databases. If they are older than that release can
+upgrade, it stops with nothing changed and prints the two commands to run in
+order: the installer with `--version` for the release in between, then the
+installer with `--version` for the release you wanted.
+
 > **Working on hashd itself?** This page is the user install. Building from
 > source is a contributor path that needs access to the hashd source repository;
 > its `DEVELOPMENT.md` covers the Go/Task/sqlc toolchain and `setup.sh`.

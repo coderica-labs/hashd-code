@@ -124,6 +124,12 @@ hashd project add /path/to/your/repo --no-interview
 hashd project add --clone https://github.com/user/repo --name myrepo
 hashd project add --clone https://gitlab.com/user/repo --name myrepo
 hashd project add --clone https://bitbucket.org/team/repo --name myrepo
+# A repository's web page address (its front page, or a branch, folder or file
+# page) is accepted on github.com, gitlab.com, bitbucket.org, gitea.com and
+# Azure DevOps: the command shows the git address it clones. On a remote
+# server, without --name, it names the project after the repository (a local
+# clone takes its name from the target folder).
+hashd project add --clone https://github.com/user/repo/tree/main/docs
 
 # Multi-repo/container onboarding controls
 hashd project add /path/to/platform --primary backend --active frontend

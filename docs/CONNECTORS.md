@@ -462,7 +462,8 @@ note, unless notes are switched off.
 
 **Types.** These are the note milestones: `requirements_approved`,
 `story_edited`, `clarification_answered`, `workstream_ready_to_merge`,
-`workstream_changes_requested`, `workstream_merged` and `workstream_pr_link`.
+`workstream_changes_requested`, `workstream_merged`, `workstream_pr_link` and
+`gate_age_crossed`.
 `workstream_changes_requested` is a note as well as an event, subscribed under
 `workstream_changes_requested`; it is in the default note kinds, and
 `outbound_notes.events` and `outbound_notes.enabled: false` govern its note
@@ -477,7 +478,20 @@ once per attachment per recorded request: a re-observation or replay delivers
 nothing new, while a new head or a different reviewer set delivers again. `workstream_plan` is a note
 only, never an event: the plan a workstream's breakdown wrote, its
 micro-commits as stored, posted when it is made and again only when a later
-breakdown, whole or partial, replaces it, marked replacing. The
+breakdown, whole or partial, replaces it, marked replacing.
+`gate_age_crossed` is a note only, never an event: it is triggered by each
+amber or red crossing the housekeeping sweep records for a story waiting at a
+hashd gate, and names the story, the gate, the level and the wait at the
+crossing in days and hours, ending with the story's Web page when
+`web.public_url` is a non-loopback address, else the story and project in
+plain text. It is posted only to linked items of connectors that can write and
+declare `CanCreateStory` (Jira, Linear, GitHub Issues, Azure Boards and
+ClickUp today), written with the story owner's account, and keyed by the gate
+occurrence and level, so amber and red are two notes and neither is posted
+twice. When hashd cannot read which connectors declare `CanCreateStory`, no
+gate-age note is posted. It is default-on and switchable through
+`outbound_notes.events` and `outbound_notes.enabled: false` like the other
+note kinds; Slack and Telegram alert settings do not affect it. The
 `workstream_ready_to_merge` note carries the final review as recorded: its
 verdict and the reviewer's summary. A note is never cut; one the tracker
 refuses is a failed note on the story, whole. Four more types are events
@@ -969,8 +983,9 @@ hashd posts a story note on a tracker **only with the connected account of the
 person the note speaks for**, in solo mode as in team mode. That is the
 signed-in user whose action caused it (an approval, an edit, an answer), or
 the linked story's owner for a workstream milestone (ready to merge, merged, PR
-link), whoever clicked; a note with no recorded author on a solo server is the
-installation person's own. Tracker story creation and connector events follow
+link), whoever clicked, and for a gate-age crossing, which is withheld and
+recorded for a story with no owner; any other note with no recorded author on a
+solo server is the installation person's own. Tracker story creation and connector events follow
 the same rule for the same destination, with no fallback account for an event.
 Commits, pushes and PRs are unchanged.
 

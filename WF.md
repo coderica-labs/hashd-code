@@ -3824,7 +3824,12 @@ raise inserts a new row.
 **Recipients.** In team mode a story alert goes to the story's owner only (no
 owner, no row), a conversation's to whoever reads it (its target's owner, or
 its creator for a project chat; no one recorded, no row), and a system alert
-to every active owner and admin. In solo mode all go to the solo user. A
+to every active owner and admin. A gate-age reminder goes to its story's
+owner while that user is `active` and can view the project; with no owner,
+or an owner who is not active or cannot view the project, it goes to every
+active owner and admin, since a stale gate with
+nobody to act on it is the case the reminder exists for. In solo mode all go
+to the solo user. A
 watch alert goes to the watch's owner within its project, subject to project
 visibility in team mode, and to the solo user in solo mode.
 
@@ -3844,6 +3849,7 @@ so one raised and cleared within that second is never shown.
 | `arc_decision` | `arc_proposal_awaiting_decision` | critical | a `story_changed` the Arc proposal's phase writer records (`arc_proposal_move`): every move of the proposal, a decision included |
 | `forge_merge` | `story_changed` the archive records closing the story `closed_by_person` on a person's merge on the forge (`forge_merge_closure`); once per merge, since the transition lands once; action `hashd show <story>` | normal | nothing; it expires |
 | `review` | `state_changed` into `awaiting_human_review` | critical | `state_changed` out of it |
+| `gate_age:<gate>` (`gate_age:<gate>:STORY-x`, one per story and gate) | a recorded gate-age crossing whose reminder is due, written by the housekeeping sweep until its write succeeds (Gate age), raised only while its occurrence is open, titled by the event (story, gate, level and wait); action `hashd approve <story>` for `draft`, `hashd answer show <story>` for `question`, `hashd show <story>` for the other gates; no automation condition. Each crossing replaces the key's row: red ends amber's row as cleared and inserts a new row, never merging into it | critical | the first housekeeping sweep after the item leaves the gate (its occurrence closed, or its story deleted) or re-enters it as a fresh occurrence, whose own crossings then raise anew; and red's raise, replacing amber |
 | `engine:degraded` (system) | `engine_degraded` | critical | `engine_recovered` |
 
 Each row names its title and message from the event and the command to act,
@@ -3938,8 +3944,36 @@ transaction as the status write: `fsm.TransitionStory`,
 that can enter or leave a covered stage (a story created straight into
 `draft` by a clone or a split, the PR link from `create_pr`, the
 post-completion reject's FIX append, the PR-reopen restoration, the merge
-reconcile that forces `merged`, and `hashd workstream remove`). No event type
-is added.
+reconcile that forces `merged`, and `hashd workstream remove`).
+
+Each per-project housekeeping sweep records the aging crossings of the
+project's open occurrences against the `gate_aging` thresholds, read on every
+sweep so a changed setting applies on the next one. An open occurrence whose
+age has reached a level not yet recorded on it gets that level's time on its
+row (`amber_crossed_at_ns`, `red_crossed_at_ns`) and one story-linked
+`gate_age_crossed` timeline event naming the story, gate, level and wait, its
+data carrying `gate`, `level`, `wait_seconds` and `occurrence_id`, in one
+write, published after commit, whether or not alerts can be written. The
+sweep then writes the reminder of each recorded crossing later than the
+occurrence's `reminder_written_at_ns`, oldest first, and moves that mark only
+once the alert write succeeds, so a reminder lost to a restart or a failed
+write is written by a later sweep, and escalation to red writes an unwritten
+amber reminder first. The alert write leaves a receipt for the crossing
+(`gate_age_reminder_receipts`, system database) in its own transaction,
+dropped once the occurrence's mark moves, so a retry of a crossing already
+written writes nothing again, and a dismissed reminder stays dismissed even
+once alert pruning removed it. Each
+level is recorded at most once per occurrence. An occurrence first seen past
+red records only red, and never amber afterwards, even if changed thresholds
+later read its age amber.
+Before it records crossings, the sweep clears each active `gate_age:<gate>`
+reminder of the project whose story and gate has no open occurrence, or whose
+open occurrence has written no reminder of its own (the item left and
+re-entered the gate, so the reminder is the left occurrence's). No closing writer publishes a frame the alert could
+clear on, so a left gate's reminder ends within one sweep interval, and no
+crossing is recorded for a gate the item has left. Both steps work from one
+read of the open occurrences; the sweep reads only those and the active
+reminders, never the events table or closed occurrences.
 
 | gate | starts | ends |
 |---|---|---|

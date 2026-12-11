@@ -55,14 +55,9 @@ declaration cache or credential policy is introduced.
 
 ## Team License
 
-Team-license state reporting is behind one compiled-in switch:
-`license.TeamLicenseReporting` (`server/internal/license/standing.go`), off in
-this build. It is a build fact, not a setting: no config key, environment
-variable or command-line flag changes it, and no client can. Tests reach the
-switched-on behaviour through the `Server.LicenseReporting` seam
-(`server/internal/api/server.go`), the same shape as `Server.LicenseKeys`.
-
-Turning the switch on enables these things, and only those. A team server's
+Team-license state applies to every team-mode server
+(`server/internal/license/standing.go`, `server/internal/api/license.go`);
+solo mode reports no license state and refuses nothing. A team server's
 license reports (`GET /license`, and the `license` field of `GET /status`)
 carry `license_state` (`ok`, `expiring`, `grace`, `lapsed`), `license_grace`
 (the day the 14-day period ends) and `license_notice` (one server-composed
@@ -72,18 +67,14 @@ re-verified stored license and the recorded start, so a newly installed
 license takes effect at once. A license that includes team mode, expired
 or not, anchors the period at its own expiry: an expired one counts its 14
 days of grace from that expiry, never from the recorded start. The recorded
-start applies only when no installed license includes team mode. And that
-start is recorded once, at the first
-start of a switched-on build on a team server with no counting license, as
-`license_grace_start` beside `license.jwt` in the ops root, never overwritten;
-a failed write fails startup. The switch also gates the team-mode setting:
-with it on, a `deployment_mode` write to `team` is refused (403, source
-`license.team_mode`, with the install command) unless the installed license
-verifies, includes `team` and is not lapsed by its own dates. Solo mode
-reports no license state in any build, and with the switch off nothing is
-reported, recorded or refused: today's behaviour.
+start applies only when no installed license includes team mode. That start is
+recorded once, at the first start of a team server with no counting license,
+as `license_grace_start` beside `license.jwt` in the ops root, never
+overwritten; a failed write fails startup. Turning team mode on is never
+refused for lack of a license: the server reads its mode at startup, so the
+first start in team mode records the start its 14 days count from.
 
-With the switch on, a team server whose `license_state` is `lapsed` refuses
+A team server whose `license_state` is `lapsed` refuses
 three actions, each with a 403 Diagnostic (source `license.lapsed`) giving
 the reason and the `hashd license install` command: starting a new run
 (`POST /workstreams/{id}/run`, including an accepted lane story's start, and
@@ -4799,6 +4790,39 @@ Surfaces tone the level through the `aging_level` domain of `tone.json`:
 `amber` is `warning`, `red` is `danger`, and `none` has no entry, so it keeps
 the unknown treatment.
 
+The per-project housekeeping sweep records each crossing
+(`Server.recordGateAgeCrossings`): for each open occurrence whose age has
+reached a level not yet recorded on it (`gateage.Crossing`), one write marks
+the level on the row (`amber_crossed_at_ns`, `red_crossed_at_ns`, a CAS that
+records nothing for an occurrence closed or marked since the read) and records
+a story-linked `gate_age_crossed` timeline event, published after commit;
+recording never waits on alert delivery. The sweep, not the bus frame, then
+writes the reminder of each recorded crossing later than the occurrence's
+`reminder_written_at_ns`, oldest first (`Server.deliverGateAgeReminder`), and
+moves that mark only after the alert write succeeds, so a restart or failed
+write leaves it due for the next sweep. The alert write inserts a receipt
+(`gate_age_reminder_receipts`, keyed by project, occurrence and crossing) in
+the system database's own transaction and raises nothing when one exists;
+the sweep drops it after the mark moves. A retry across the gap between the
+two databases' commits therefore writes nothing again, and alert pruning
+cannot remove the receipt. Once per occurrence and level; an
+occurrence first seen past red records only red.
+It reads the thresholds once per sweep and only open occurrences
+(`ListOpenGateOccurrencesForCrossings`), never the events table.
+
+After every occurrence's crossing and reminder, the sweep posts each crossing it recorded as a `gate_age_crossed` story
+note (`Server.documentGateAgeCrossing`, through `documentStoryForOwner` and
+`DocumentStoryMilestone`): triggered by each amber or red crossing the sweep
+records, posted only to linked items of connectors that can write and declare
+`CanCreateStory` (`canTakeGateAgeNote`; when the capabilities cannot be read,
+nothing is posted, unlike the other kinds' attempt-all fallback), written with
+the story owner's account (withheld and recorded for a story with none), and keyed by gate occurrence and level
+(`gate-age-<occurrence>-<level>`), so the workflow ID refuses a repeat. It is
+default-on and switchable through `outbound_notes`, and does not read anyone's
+Slack or Telegram alert settings. Its failure never counts as a sweep error,
+and a dispatch lost between the crossing's commit and the dispatch is logged
+and not retried, like every other milestone note.
+
 ## Story identity
 
 A story's identity is its project-scoped, immutable `stories.number`; its textual ID is a label. The story's current type supplies the displayed prefix through `storytype.IDPrefix` / `storytype.FormatID` (`server/internal/storytype/storytype.go`), so `STORY-0004` and `BUG-0004` in one project name the same story when its number is 4. The contract:
@@ -5641,8 +5665,10 @@ inherits, never the store key or a forge credential. Like any runner it keeps
 its journal, agent homes, clones and checkouts under its own root, its
 `HASHD_OPS_ROOT`: `<ops>-runner`, beside the server's ops dir and never in it
 (`runnerlayout.LocalRunnerRoot`), so no checkout's ancestor lies inside the
-closed ops dir. It starts inside the server's own fence, so the server's ops dir
-stays closed to it and to every stage it runs, whose fences nest inside. The
+closed ops dir. It starts unfenced and carries the server's own fence
+(`Fence.WrapRunner`), so the server's ops dir stays closed to every command it
+starts through a fence, beside that command's own; the runner process and what
+it starts without a fence are not kept out of it. The
 server shares that root's agent-homes store for its own agents. The M029
 upgrade first moves an ops root that is, or is inside, a project checkout to
 `~/.hashd` (only hashd's own entries; the checkout keeps its files), so no
@@ -8413,6 +8439,23 @@ describes the primary repo first (its summary frames the others), fans the rest
 out in parallel, reduces them into the project description via a synthesis pass,
 then analyzes tech. Per-step failures become warnings and never abort the run.
 
+Each step reports its own progress as it runs, on the server or on a runner,
+under its own describe ID with `parent_describe_id` set to the run's, so a
+reader correlates them without parsing step IDs: `pm_describe_started` (target,
+repository for a per-repo step, the agent the stage launches and its effective
+`stages.pm_describe.timeout`) as each attempt's agent starts, when that timeout
+starts counting (`agents.RunStageOptions.OnAttemptStart`; a retried attempt
+reports another, and a runner forwards it as a progress entry), a
+`pm_describe_file_read` for each file its agent
+reads, as its harness's adapter reports them from its stdout
+(`agents.RunStageOptions.OnFileRead`, `harness.FileReadWatcher`; a harness
+with no such reader reports none, and a runner forwards each as a progress
+entry of its agent stage call), and
+`pm_describe_completed` on every exit, ok or carrying the same error text the
+step's aggregate warning records. A single-target describe emits the same
+`pm_describe_file_read` under its own describe ID. They are published on the bus
+and recorded once the project DB exists; at add time they are publish-only.
+
 ```mermaid
 flowchart TD
     add["hashd project add --suggest"] -->|POST /projects/describe| wf["PMDescribeProjectWorkflow<br/>pmdescribeproject:{project}"]
@@ -8425,6 +8468,7 @@ flowchart TD
     synth --> tech["analyze tech"]
     tech --> done["emit pm_describe_project_completed<br/>(repo descriptions + project description + tech + warnings)"]
     done -->|SSE| add
+    primary & r1 & r2 & rN & synth & tech -.->|"per step: pm_describe_started /<br/>pm_describe_file_read / pm_describe_completed"| add
 ```
 
 Single-repo projects skip the map-reduce: one `description` pass plus tech. The
@@ -8850,9 +8894,9 @@ waits: for a person, for the forge, or for its turn to merge.
 | `DispatchRecoveryAnswer` | workstream | yes -- `runtime_status` probe |
 | `DispatchDocs` | project | **no** |
 | `DispatchDiscovery` (fresh or resume) | project | yes -- `/plan/status` reports the active `discovery:{project}` singleton in `in_progress`. The scan runs on one runner chosen for the requester before dispatch (`chooseStoryRunner`), as for detect and describe, carried in `DiscoveryInput.RunnerID`. Both agent legs run on that runner: each scan launch, plain or resumed, is a story-less agent stage call (`pm_discovery`), and each tech-tree launch -- resumed on the scan's session, its cold fallback, every redraft -- is one too (`tech_tree`, runner from `DiscoveryTechTreeInput.RunnerID`). A runner lost mid-scan fails the run naming the runner, with no resume session; one lost during the tree keeps the saved suggestions and completes with a `tech_tree_notice` naming the runner |
-| `DispatchDetect` | project | **no** -- progress rides `detect_started` / `detect_file_read` / `detect_completed` keyed by detect ID. A registered repository's detection (`repo edit --suggest`, `project interview --suggest`) runs on one runner chosen for the requester before any start is recorded (`chooseStoryRunner`), as a story-less agent stage call (`ForwardAgentStage`) on the requester's clone at the default branch, attempted once, and is finalized as failed naming the runner when that attempt ends without a completion; the add-project wizard's detection runs on the server and records any terminal failure, once its retries are spent, as a failed `detect_completed` carrying its Diagnostic |
+| `DispatchDetect` | project | **no** -- progress rides `detect_started` (naming its agent, at each attempt's agent start, as `pm_describe_started`, with `ends_in_seconds`, the time left until the activity's deadline, which a waiting command's wait outlasts since a timed-out attempt is retried within it) / `detect_file_read` / `detect_completed` keyed by detect ID. A registered repository's detection (`repo edit --suggest`, `project interview --suggest`) runs on one runner chosen for the requester before any start is recorded (`chooseStoryRunner`), as a story-less agent stage call (`ForwardAgentStage`) on the requester's clone at the default branch, attempted once, and is finalized as failed naming the runner when that attempt ends without a completion; the add-project wizard's detection runs on the server and records any terminal failure, once its retries are spent, as a failed `detect_completed` carrying its Diagnostic |
 | `DispatchPMDescribe` | project | partial -- launches on one runner chosen for the requester before dispatch (`chooseStoryRunner`), as a story-less agent stage call, attempted once; a multi-repository project's step reads the view there of every registered repository whose status is not `ignore` |
-| `DispatchPMDescribeProject` | project | **no** -- a registered repository's describe (`repo_name`) launches each step on one runner chosen for the requester before dispatch; the add-project wizard (`root_path`) launches on the server |
+| `DispatchPMDescribeProject` | project | **no** -- progress rides each step's `pm_describe_started` (naming its agent and `stages.pm_describe.timeout`) / `pm_describe_file_read` / `pm_describe_completed` (ok, or the error its warning records), keyed by the step's describe ID with `parent_describe_id` the run's, then the aggregate `pm_describe_project_completed`. A registered repository's describe (`repo_name`) launches each step on one runner chosen for the requester before dispatch, which forwards each file read as a progress entry; the add-project wizard (`root_path`) launches on the server |
 | `DispatchDirectivesEdit` | project | in-flight reported by the `directives_edit_started`/`directives_edit_completed` pair (`POST /directives/{level}/ai-edit`); the singleton is per level -- `directivesedit:{project}:{level}`, `directivesedit:{project}:workstream:{ws}` -- and the proposal persists nothing until the operator confirms the save. A global or project edit launches on one runner chosen for the requester before dispatch (`chooseStoryRunner`), as a story-less agent stage call (`pm_edit`), attempted once, and its terminal failure names the runner. A workstream edit launches the same call on the story's assigned runner as the story's owner, refused at dispatch as the owner's other work there is (`refuseWhileRunnerOffline`, then `admitPlacementDestination`); the call holds only while the story stays on that runner, checked when it starts and again when its final answer is in (`runnerAgentStage.Recheck`), so a story moved mid-draft fails the edit naming the runner. The server launches no agent for a directives edit |
 | `DispatchHumanCommit` | workstream | partial -- the commit action reads "already running" from a `humancommit:` probe; the workstream reads reserved |
 | `DispatchStoryNotes` | story | **no** -- the story's stage does not move; each delivery writes a `story_note` timeline row when it starts and when it lands, and unconfirmed notes an `operation_result` failure |

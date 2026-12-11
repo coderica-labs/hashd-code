@@ -555,8 +555,12 @@ not carry, for example a development-key license on a release build. An
 install replaces the stored license only after every check passes, so a
 refused file leaves the previous license byte-for-byte unchanged.
 
-Nothing is gated on the license yet: the deployment mode and every other
-behaviour stay the same with or without one.
+A team-mode server with no license that includes team mode runs for 14
+days from its first start in team mode; `hashd status` and
+`hashd license status` show the date the period ends. Once it ends, the
+server starts no new runs and adds or invites no users until a license is
+installed; work already running finishes and everything stays readable.
+Solo mode needs no license.
 
 ## Production baseline
 
@@ -602,6 +606,15 @@ runner storage, directory/file creation under the actual stage fence, and
 every installed agent at or above its `minimum_version` in
 `server/internal/config/defaults.yaml` (an agent whose version output names
 no release is not judged).
+Each check has a level: warning when hashd can work without it, error when it
+cannot. Every check listed here is error. A level changes nothing about
+placement or eligibility; `hashd doctor` shows a failed check at its level, a
+warning as a warning and an error as an error, each with its Diagnostic.
+`hashd runner list` prints every failed check under its runner, and
+`hashd runner show` lists every check, a failed one at its level; the Web
+Fleet page and the TUI Fleet screen show every failed check under its runner,
+a stale report labelled as the last one. Each gives the failed check's name, level and Diagnostic,
+whose help is the fix.
 New commits take both author and committer from the assignment: the project's
 `git_name`/`git_email` in Solo, and the story owner's account on a Team server.
 The same report carries agent-tool facts: one per agent in the runner's own

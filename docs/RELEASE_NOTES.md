@@ -4,6 +4,32 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.11.3 - 2026-12-11
+
+v0.11.3 makes a team server act on its license, lets stories on Linux use what is created in the home directory after hashd started, tells you the commands when an upgrade needs a release in between, and shows how long work has waited at a human gate. This release changes the database schema: upgrade from v0.11.2, and the first start migrates the database. A server on v0.11.0 or v0.11.1 installs v0.11.2 first.
+
+### What's Changed
+
+- **A team server acts on its license.** In team mode, `hashd status`, `hashd license status`, the Web and the TUI show the license state and, when there is something to do, one sentence with the date and the install command. A license that includes team mode reads `expiring` from 30 days before its expiry and keeps everything working for 14 days after it. A team server with no such license runs for 14 days from its first start in team mode; an existing team server counts them from its first start on this release. After that, starting a new run and adding or inviting people are refused until a license is installed with `hashd license install <file>`; work already running finishes and everything stays readable. Installing a license takes effect at once, with no restart. Turning team mode on is never refused for lack of a license. Solo mode is not affected (#4204).
+
+- **On Linux, stories can use what appears in your home directory after hashd started.** A file or folder created or replaced directly in the directory that holds hashd's own folder, such as a `~/.gitconfig` rewritten by `git config --global` or a new `~/.npm`, is usable by the next stage with no `hashd restart`. This fixes the known issue of v0.11.0 to v0.11.2. A command that cannot be started is refused instead of being run outside the fence (#4200).
+
+- **An upgrade that needs a release in between says so before it changes anything.** The installer asks the release it is about to install whether that release can upgrade this machine's databases. When it cannot, it stops with the installed hashd, its tools and its running server as they were, and prints the two commands to run in order: the installer with `--version` for the release in between, then for the release you wanted. `hashd restart`, `hashd status` and the other commands behind the schema check print the same commands (#4196).
+
+- **Work waiting at a human gate shows its age and reminds the person who acts.** Web and TUI detail views show `waiting <age>` for a story or workstream at a gate (#4192). The dashboards tint items that have waited past the amber and red thresholds and offer an aging filter, oldest first (#4190). The housekeeping sweep records each crossing once on the story's timeline and reminds the person who acts (#4189), and posts a note on the story's linked tracker items (#4201).
+
+- **Adding a project.** `hashd project add --clone` takes the address a person copies from the forge's web page, shows the git address it clones, and names the project after the repository (#4199). `hashd project add --suggest` shows each agent task's progress, limit and failure while it waits, and says once when no agent is signed in (#4197).
+
+- **A runner's deficiencies are shown wherever the runner is shown,** its browser included. Each setup check carries a level: an error when hashd cannot work without it, a warning when it can (#4198).
+
+### Known issues
+
+- **A stage cannot create a new file or folder directly in your home directory.** It can use every entry that exists when its command starts. Create what a tool needs first (for npm, `mkdir -p ~/.npm`); no restart is needed.
+- **An AI conflict resolve that is stopped part-way can leave its cherry-pick in the story's worktree,** and later attempts then stop with `Checkout Not Admitted: a cherry-pick is in progress in the worktree`. In the worktree the message names, run `git cherry-pick --abort`, then run the resolve again.
+- **`hashd restart` can fail once with `database is locked` on a machine with a slow disk,** worded as a failed upgrade. Nothing is lost: run `hashd restart` again.
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.2...v0.11.3
+
 ## v0.11.2 - 2026-12-11
 
 v0.11.2 makes a first install on a stock Linux machine work from the installer alone (a Git check, the browser and what it needs from the system, a chosen release with `--version`), makes `hashd project add` say what it is doing and what it found, treats a repository's own agent settings the same way for every agent, adds company sign-in through Microsoft Entra and personal Slack alerts, and adds reports by team and by person. This release changes the database schema: upgrade from v0.11.0 or v0.11.1, and the first start migrates the database.
