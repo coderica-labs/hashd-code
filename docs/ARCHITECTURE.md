@@ -14,6 +14,24 @@ use the same code path.
 UI clients, including the TUI and Telegram bot, do not directly mutate entity
 state. They dispatch through server endpoints and react to published events.
 
+Two clients run inside the server and carry out operator verbs with no REST
+request of their own: the assistant's acting tools on `/mcp` (`mcpReads.Approve`,
+`Reject`, `Answer`, `Merge`, `server/internal/api/mcp.go`) and the Approve,
+Reject, Answer and Merge controls on a story alert's Slack direct message
+(`HandleSlackInteraction`, `server/internal/api/slack_actions.go`). Each takes
+the route's ownership decision first (`scoped`, then `changeContext`) and then
+calls the route's own function -- approve: `approveStory`; reject:
+`rejectWorkstream`; answer: `answerStory` or `answerWorkstream`; merge:
+`mergePreflight`, then `mergeWorkstreamRoute` -- as the person it acts for, so
+every guard, refusal and event attribution is the route's. Slack runs the
+tools' own sequences (`mcpReads.approve`, `reject`, `answer`, `merge`) without
+the tool mark (`withToolCall`), so its refusals read as the route gives them to
+the CLI and Web. Reject and answer take their text from a Slack form the click
+opens; its submission runs the sequence. The person is the hashd user linked to the clicking Slack account,
+attached with `WithIdentity` as the auth middleware attaches a credential's
+user, and the controls a message carries are the `available_actions` rows
+`GET /stories/{ref}/show` served its recipient when it was sent.
+
 The TUI SPEC viewer follows server-resolved file references using the document's
 `head_sha` with the existing file-at-ref endpoint. Its Markdown library matches
 rendered href encoding and navigates heading anchors; it never resolves repository
@@ -96,6 +114,30 @@ already running (startup resume, a run parked at a restart hold, slot-queued
 work its runner releases, a final-review rerun, an answer that resumes its
 run), administrator sign-in and `PUT /license`. A team license installed
 with `PUT /license` lifts every refusal on the next request.
+
+The seat limit applies to every team-mode server with an installed license
+whose token verifies against this build's keys, whatever its dates: the
+limit is that license's `seats` claim. With no license installed, or one
+that does not verify, there is no seat limit; the standing above decides
+what such a server may do. Every user whose status is not `removed` holds a
+seat -- the owner, admins, members and invited users who have not joined
+yet (`pending`) -- so an invitation takes its seat when it is sent, and
+removing a person (`hashd admin user remove`) frees their seat at once. When
+the people holding seats number at least the license's seats, two actions
+are refused with a Diagnostic (source `license.seats`) naming the seat count
+and the people holding them, and giving `hashd admin user remove <email>`
+and the `hashd license install` command: adding a user after the owner
+(`hashd admin user add`, exit code 2) and inviting an email that is not on
+the server (`POST /network/join-links`, kind `invite`, a 403). Both ask one
+check, `license.SeatsRefusal` (`server/internal/license/standing.go`), and
+count the seat holders (`CountSeatHolders`) in the same database write that
+inserts the new user, so two adds at once cannot both take the last seat; a
+refused add or invite writes nothing. The owner is never refused, and
+re-inviting an email already on the server issues a new setup key as
+before, so the Network read keeps offering the `invite` row when every seat
+is taken. Nothing else checks seats: a license with fewer seats than people
+locks nobody out and disables nobody; only new adds and invites are refused
+until enough people are removed.
 
 ## Forges
 
@@ -947,6 +989,8 @@ put the operator's name on work nothing established was theirs. The commit
 message repeats the split. A path that has changed since its last save is
 refused, not committed.
 
+The commit's result, its still-running note and its failure next steps name the work by the story's id (`hashd show <story>`), and by the workstream's own id only when it has no story.
+
 What the commit does NOT do: it marks no planned micro-commit done
 (`microcommit_id` is NULL in the chain row), releases no pause, resumes
 nothing, pushes nothing, and inherits no review. That last one is created here
@@ -1092,7 +1136,17 @@ retries from the rebase's input tip (the WIP commit, or the original tip),
 without restoring an exact stop. Recovery refs preserve the original committed
 and uncommitted work. Any ending but a landing runs undo
 (`mergeflow.UndoStoryRebase`) on a disconnected context, which restores the
-pre-rebase tip with the work uncommitted. The stage's substage is its newest `stage_changed`
+pre-rebase tip with the work uncommitted. An ending proven not to have reached
+the rebase body returns the story without an undo, as one held at its first
+boundary does: the first rebase step ran a single occurrence, and its runner
+reported its failure with its workspace preparation incomplete
+(`diagnosticcodec.Metadata.WorkspaceIncomplete`), its server-side preparation
+failed before any reservation, or its offer was closed unstarted
+(`wholeStageReachKey`). A step resumed past a stopped occurrence its runner
+settled proves nothing, as that occurrence may have run the body, and is
+undone. Its record
+keeps the step's Diagnostic whole and offers retrying the rebase and moving the
+story to another runner (`failure.StoryRunnerSet`). The stage's substage is its newest `stage_changed`
 row (`fsm.RebaseConflictWaiting`), which the guard and runtime status read
 (`fsm.RebaseActivity`: working is running, waiting is blocked). The workflow
 accepts a landing by atomically moving `base_sha`, taking the existing return
@@ -2179,7 +2233,7 @@ No visibility changes alter repository credentials or forge permissions.
 
 ## User removal
 
-`DELETE /users/{email}` (`server/internal/api/users.go`) removes a user; `hashd admin user remove` is its CLI client. It is authorized by `serverAdministrator` (`server/internal/api/admin_guard.go`), the same check restart holds and central configuration use: any caller in solo mode, an owner or admin in team mode. The email is trimmed and matched exactly; an unknown email is a 404 with the nearest registered email as a did-you-mean. The server owner cannot be removed, and removing a user who is already removed succeeds as a no-op (`already_removed`).
+`DELETE /users/{email}` (`server/internal/api/users.go`) removes a user; `hashd admin user remove` is its CLI client. It is authorized by `serverAdministrator` (`server/internal/api/admin_guard.go`), the same check restart holds and central configuration use: any caller in solo mode, an owner or admin in team mode. The email is trimmed and matched exactly; an unknown email is a 404 with the nearest registered email as a did-you-mean. The server owner cannot be removed, and removing a user who is already removed succeeds as a no-op (`already_removed`). `GET /users` lists every user to any signed-in caller; for a server administrator, by the same `serverAdministrator` decision, each row also carries its `email` and a `remove_user` offer in `available_actions`, absent on the owner and on a removed user. The Web's Settings > Users section reads it and shows Remove only where a row carries that offer.
 
 Removal is a soft delete. The users row is kept with its id, email and display name and its status set to `removed`, so ids are never reused and every record of the person's work stays attributed to them: stories and other attributed project rows keep their `user_id`; workstream reads derive it from their story. One transaction on the system DB marks the user removed first, which takes SQLite's write lock before the browser connections are read, and then deletes their auth tokens, Telegram tokens included, their forge tokens, their agent credentials with those credentials' usage-limit marks, and their connector accounts, and revokes their sign-ins through the credential core's owner revocation (`ssocred.Core.Revoke`, on the removal's transaction): their sealed token cache, every credential binding and every account record, leaving the revoked-cache marker. The revocation contacts no provider; hashd forgets the grants, it does not revoke them at Entra. It runs whether or not the core was built, since it writes only through the transaction. Marking the user also clears their password hash, setup key and Telegram binding. Their browser connections are revoked (`revoked = 1`) through the browser store's revocation query and kept, so captures keep their connection and a revoked pairing token cannot be redeemed again. Pairing inserts a connection only when its owner is not removed, checked in the insert statement itself, so a pairing that races removal either lands before it and is revoked with the rest, or lands after it and inserts nothing. Any failed write rolls the whole removal back. Every delete matches `user_id` exactly, so rows with no owner (`user_id` NULL) are untouched.
 
@@ -5241,8 +5295,8 @@ count, and every approved replan oldest first in `hashd show`'s words
 lists, compared with them on the re-read after a terminal confirmation, and
 the full form then confirms by the same convention, re-reading after a
 terminal confirmation to hold the workstream it confirmed: `-y` proceeds,
-a terminal asks (default no), and without either it sends nothing and refuses
-(`replan.confirmation`) naming the exact `-y` command
+a terminal asks with no default (Enter alone asks again), and without either
+it sends nothing and refuses (`replan.confirmation`) naming the exact `-y` command
 (`failure.WorkstreamReplanConfirmed`, or its `--feedback` form with the
 feedback as typed), which keeps an explicit `--server`. Without
 `replan_convergence` the full form sends without asking. The request body
@@ -5705,9 +5759,14 @@ the assignment's input, which can be megabytes. An attempt the server closed
 (`superseded` or `closed_unknown`) with no start receipt on either side and no
 retained exclusion never ran here: it is dropped, with any cleanup record it
 holds, and is not read again. An attempt that did start and whose holder ended
-before recording a cleanup is settled only by a reboot proof
-(`rebooted_and_excluded`); on the same boot it stays reported, because a
-process death alone does not prove its workspace is free.
+before recording a cleanup is settled by a reboot proof
+(`rebooted_and_excluded`), or on the same boot by a restart proof
+(`restarted_and_killed`): a later process of the same runner, on the same ops
+root, kills the attempt owner's systemd user scope units, whose identity the
+attempt's custody recorded at start, finds its exclusions free, and reports
+it. A process death alone does not prove its workspace is free, so an attempt
+whose launches ran without scopes, or whose custody lacks platform identity,
+still waits for its stage deadline or a reboot proof. A whole stage its own process stopped without a result because of a connection or session loss, or because the runner is shutting down, has its joined cleanup marked `ConnectionLost` and is reported while still open on the same boot; any other result-less ending (an artifact-size, publish or binding failure) is not reported.
 
 ### Running a registered runner
 
@@ -5996,10 +6055,18 @@ refusal whole and confirm it by sending the same move with `confirm_discard`,
 and then re-read the story. Whether the story is at a stage boundary is decided
 only by the move, which refuses `placement.stage_open` whole. A stage is open
 on the old runner while that runner's listing holds an attempt of the
-workstream; settlement is history and never refuses a move. Exception: when
-moving from an offline, unfenced runner accepts its own ordinary run when
-its open commands match that exact placement and execution, or when that
-execution has acknowledged a boundary between stages. The move
+workstream; settlement is history and never refuses a move. While the story's
+current runner has not yet reported an earlier started attempt, the move is
+refused with a Diagnostic that names that runner, says it reports the attempt
+on its next check-in once it is running, and names no command. Exception: a
+move from an offline, unfenced runner is held by neither an attempt that
+runner's listing holds without a result nor its missing report, before or
+after the stage's deadline: the placement change raises the epoch past the
+attempt, so the runner's listing stops holding it and a result it sends is
+refused as fenced. Such a move accepts its own ordinary run when
+its open commands match that exact placement and execution, when that
+execution has acknowledged a boundary between stages, or when it holds no
+open command. The move
 checks the published branch as it does for connected moves and asks for
 confirmation before discarding known unpublished work. It ends the exact run
 under its command cancellation fence, closes its command cursors in the
@@ -6445,10 +6512,13 @@ named in a Diagnostic.
 Linux reboot proof reads `/etc/machine-id`, `/proc/sys/kernel/random/boot_id`,
 the journal directory's device/inode and `/proc/self/stat` process start ticks.
 The same authenticated runner must retain the exact machine and journal
-filesystem identities while the boot ID changes. All recorded lock identities
-must still match and their exclusions must be free. Unsupported or unreadable
-platform identity, copied state, same-boot death, missing custody or unresolved
-cleanup refuses settlement with a Diagnostic. No PID scan, containment policy,
+filesystem identities, and either the boot ID changes (`rebooted_and_excluded`)
+or, on the same boot, a later runner process kills the attempt's systemd user
+scope units its custody recorded at start (`restarted_and_killed`). All
+recorded lock identities must still match and their exclusions must be free.
+Unsupported or unreadable platform identity, copied state, a same-boot death
+whose launches ran without scopes, a failed scope kill, missing custody or
+unresolved cleanup refuses settlement with a Diagnostic. No PID scan, containment policy,
 new deadline or stage retry is introduced.
 
 Every project command -- build, test, fast check, merge-gate and post-rebase
@@ -7276,6 +7346,8 @@ stage refusal followed by a port fault) retain the first Diagnostic and append
 the others to its optional `related` list. The shared CLI renderer expands that
 list; `hashd show --details` displays it. Native TUI/Web rendering of related
 failures is deferred; their REST contracts retain the list.
+
+On a terminal the CLI colours diagnostic labels, the `-->` source line and the `|` gutter by tone (server/internal/tone); with NO_COLOR set, or when output is not a terminal, it prints plain text.
 
 `internal/temporal/diagnosticcodec` owns the versioned ApplicationError details
 codec. Whole-stage preparation/completion and runner coordination encode there;
@@ -8900,7 +8972,9 @@ waits: for a person, for the forge, or for its turn to merge.
 | `DispatchDirectivesEdit` | project | in-flight reported by the `directives_edit_started`/`directives_edit_completed` pair (`POST /directives/{level}/ai-edit`); the singleton is per level -- `directivesedit:{project}:{level}`, `directivesedit:{project}:workstream:{ws}` -- and the proposal persists nothing until the operator confirms the save. A global or project edit launches on one runner chosen for the requester before dispatch (`chooseStoryRunner`), as a story-less agent stage call (`pm_edit`), attempted once, and its terminal failure names the runner. A workstream edit launches the same call on the story's assigned runner as the story's owner, refused at dispatch as the owner's other work there is (`refuseWhileRunnerOffline`, then `admitPlacementDestination`); the call holds only while the story stays on that runner, checked when it starts and again when its final answer is in (`runnerAgentStage.Recheck`), so a story moved mid-draft fails the edit naming the runner. The server launches no agent for a directives edit |
 | `DispatchHumanCommit` | workstream | partial -- the commit action reads "already running" from a `humancommit:` probe; the workstream reads reserved |
 | `DispatchStoryNotes` | story | **no** -- the story's stage does not move; each delivery writes a `story_note` timeline row when it starts and when it lands, and unconfirmed notes an `operation_result` failure |
+| `DispatchLandingEvidence` | project | **no** -- the change has already merged and nothing moves; `stageLandingRecords.Landed` marks a landing's first record due (`landing_evidence_due`) and fixes its unsigned statements (`landing_evidence_statement`, `Server.fixLandingEvidence`) in its transaction, then dispatches one `evidence:{project}:{landing_event_id}` run off the landing call, keyed by its `merge_landed` row; only a due landing is dispatched, a start while the landing's run is open is refused as already started and a closed run refuses none, so one recorded before the upgrade is never dispatched, and `DispatchDueLandingEvidence` dispatches at server start every landing a shutdown, a crash or a run whose write and failure record both failed left due. The run signs the fixed statements, reading no live state, and keeps them in `landing_evidence` (`Server.WriteLandingEvidence`, retried under the infra-only policy); an export refusal is recorded in the landing's transaction, and a write that fails after its retries or a failed dispatch is recorded, once per landing and under the same retry policy, as a `landing_evidence_failed` row on the story with its Diagnostic |
 | `DispatchConnectorEvents` | story | **no** -- the story's stage does not move; one `connectorevent:{project}:{number}:{kind}:{occurrence}` run per committed milestone delivers it once to each attached connector that subscribed to its type (`publishConnectorEvents`, after the milestone's notes), and every delivery that did not succeed is recorded as an `operation_result` failure on the story (`RecordConnectorEventFailures`) |
+| `DispatchSlackChannelPost` | story | **no** -- the story's stage does not move; one `slackchannel:{project}:{number}:{kind}:{occurrence}` run per committed milestone whose kind the project selected posts its one line once to the project's stored `slack.channel` (`publishSlackChannelPost`, decided in `DocumentStoryMilestone` whatever the story's attachments, and only while the server holds a Slack connection), and a post that did not succeed is recorded as a failed `slack_channel_post` `operation_result` on the story carrying Slack's code (`RecordSlackChannelPostFailure`) |
 | `DispatchStoredReferenceCheck` | workstream | **no**, deliberately -- the check is advisory and the run it belongs to already reads `running`, so it sets no `runtime_status` and withholds no verb. One `refcheck:{project}:{run_id}` run per run, started beside `RunnerBeginRun` without holding it up, and reading nothing for a run whose check is already recorded (below); its finished result is the workstream's `stored_references_reported` notice, and a check that fails, is cancelled or cannot be started records every reference it would have checked as could not be checked, with the reason |
 | `DispatchTrackerLink` | story | yes -- a run with no ref first finds the tracker story tagged for the story, else creates it (`FindOrCreateTrackerStory`, the owner's account, no fallback); the story's `link_tracker_story` row and its `connector_links.trackers` link and create state are withheld while `tracker-link:{project}:{number}` is open (`runningTrackerLinkRefusal`, runningSplitRefusal's bounded probe, run last and only when link would otherwise be offered); the outcome is a `tracker_link` operation_result on the story, a failure standing as a current error, and either one emits `story_changed` |
 | `DispatchCriterionReturn` | story | yes -- a draft's `descope-ac` marks the story with the preparation (`criterion_return: {preparing: ...}`, its execution ID) before it starts `criterionreturn:{project}:{number}`, which queues in the `pm` section kind `criterion_return`; the story read serves the mark as `criterion_return_preparing`, `update_criteria` is withheld, every criteria change refused and every forward move (approval included, through `storyContentQuestionsRefusal`) refused while it stands, and a repeated descope of the same criterion answers with the open workflow instead of starting a second agent. A start that fails leaves the mark; once no run is open past the start window (`arcDecisionStartWindow`) the detail read serves `runtime: interrupted`, the `update_criteria` row is offered with a note, and descoping the same criterion or another starts afresh with a new execution (`startCriterionReturn`), reading REQS as it stands so prose an interrupted attempt already returned is not returned twice (`criterionReturnInterrupted`). The run's memo names its execution (`temporal.CriterionReturnExecutionMemo`): a start that collides with an open run answers as started only when that run is the same preparation, is refused with the mark's start window released only when the run is confirmed to be another preparation's (`criterionReturnCollided`), and a run that cannot be read answers 503 with the mark unchanged. Its `pm_criterion_return` stage runs the planner on the story's assigned runner, admitted at dispatch (`planningPlacement`, before the mark is written) and checked again when its section begins (`PlanningRunnerOffline`, a failed outcome naming the runner); the planner's agent call reports its own `stage_changed` (`pm_edit`). The outcome is a `criterion_return` operation_result on the story naming its execution, recorded once, in the same write as a failed preparation's mark removal -- a failure standing as a current error -- and with `story_changed`; the finishing write (`Server.ApplyCriterionReturn`, or `Server.BeginCriterionReturn` for a landed release) writes any returned prose directly to REQS through `reqs.ReconcileSplitScope`, descopes the criterion, records `ReturnRecorded` or `ReturnNoText` and removes the mark, and a leg whose result was lost after that write is recorded as its success. `hashd story descope-ac` waits for the outcome, reading the story on each matching `operation_result` frame and on its poll interval, and reports a failure from the story's event history, the `criterion_return` operation_result naming the execution its dispatch returned (`flow_execution_id`); the leg rechecks `canChange` as the requester before the planner runs. |
@@ -9396,6 +9470,7 @@ generated file, and it still counts for the success sweep
 | Landing: `succeeded` carrying the landing's facts (`operation_landed`) | from the landing's acceptance, at the state the story returned to; where the rebase recorded a stop after that acceptance -- its reply lost, or a cancel -- the undo that finishes the landing records it again (`workflows.StoryRebaseRestateLanding`), declaring no second code change, so the landing stands over that stop | notice, stating the full base commit it landed onto, whether it was pushed, whether its carried uncommitted work was restored, every generated file that kept the base's copy, and the base-moved continuations before it | a newer `story_rebase` row other than a publication's confirmation; a newer declared code change (classed `invalidated_by: code_change`), never its own, recorded with it |
 | Returned refused, failed or unresolved rebase: `failed`, with its refusal's own source where it has one | from the stop, recorded again by the return once the rebase is undone, so it stands at the state the story returned to | error, stating why it stopped, that the story is back at that state with its branch and uncommitted work as they were before the rebase, and `hashd rebase <story> -y` unless its own help names that; every help line, explanation, output tail and Diagnostic it recorded is kept | a newer `story_rebase` row; a newer `succeeded` row of any operation |
 | Returned refused landing: `failed` | from the landing step's refusal, recorded again by the return | as the returned rebase | as the returned rebase |
+| Returned unreached rebase: `failed`, with the first rebase step's own source | from a first rebase step proven not to have reached the rebase body -- its runner's workspace preparation reported incomplete, its server-side preparation failed, or its offer closed unstarted -- recorded by the return, which runs no undo, in its own transaction from the failure the workflow carries to it, reading no earlier row back | as the returned rebase, the step's Diagnostic kept whole, offering `hashd rebase <story> -y` and moving the story to another runner (`hashd story runner set <story> <runner>`) | as the returned rebase |
 | Returned push refused for a reason other than the base moving: `failed` | from the push's refusal, recorded again by the return | as the returned rebase | as the returned rebase |
 | Returned interruption: `failed`, "rebase was interrupted before completing" | from the workflow's ending, recorded again by the return | as the returned rebase, the interruption its explanation | as the returned rebase |
 | Returned cancel: `cancelled` (`operation_cancelled`), "rebase was cancelled before completing" | from the person's cancel -- `hashd cancel <story>`, TUI `x`, Web "cancel rebase", one while the rebase waits on a conflict included, or a close that ends the rebase first -- at `rebasing` while the rebase is undone, then recorded again by the return, so it stands at the state the story returned to; a continuation rebase's cancel leaves the unlanded stop in its place | notice, stating that the rebase was cancelled, that the story is back at that state with its branch and uncommitted work as they were before the rebase, and `hashd rebase <story> -y` | a newer `story_rebase` row; never another operation's success, which sweeps faults only |
@@ -9407,7 +9482,7 @@ generated file, and it still counts for the success sweep
 | Continuing: `continuing` (`operation_continuing`) | from a base-moved refusal of the landing's push, the 10th in a row at most, while hashd continues with a fresh rebase from the kept revision | notice | a newer `story_rebase` row, such as the continuation's landing, its stop or the publication's confirmation; a newer declared code change (classed `invalidated_by: code_change`), such as the continuation's own publication |
 | Limit stop: `failed`, `rebase.push.base_moved_limit` | from the 11th base-moved refusal in a row, once the story has returned, with nothing continuing it | error | a newer `story_rebase` row, such as the "publication was confirmed" row once another operation's publication fulfills the series; a newer `succeeded` row of any operation |
 | Unstarted stop: `failed`, `rebase.push.base_moved_unstarted` | from a continuation recorded and never confirmed started | error | as the limit stop |
-| Unlanded stop: `failed`, `rebase.base_moved_unlanded` | from a continuation rebase that left rebasing without landing -- undone, cancelled or refused -- recorded by the leave in place of the rebase's own returned stop, whose reason it names, so it alone stands at the state the story returned to | error | as the limit stop |
+| Unlanded stop: `failed`, `rebase.base_moved_unlanded` | from a continuation rebase that left rebasing without landing -- undone, cancelled or refused -- recorded by the leave in place of the rebase's own returned stop, whose reason it names, so it alone stands at the state the story returned to; a continuation whose first step never reached the rebase body carries that step's stop whole as a related failure, and its move to another runner as a next step | error | as the limit stop |
 | Publication confirmed: `succeeded`, "The resolved branch's publication was confirmed", marked `publication_confirmed` | never: it is not an outcome of its own. It is recorded when another operation's publication -- a push, or parity that pushed nothing -- fulfills the series' refusals | neither; it still counts as a success for the sweep | not applicable. It replaces no landing, of its series or another; any other older `story_rebase` row it replaces as a newer row does, which is how a continuing notice retires when the publication declared no code change |
 
 The confirmation (`mergeflow.CompleteLandingPublication`) carries no landing

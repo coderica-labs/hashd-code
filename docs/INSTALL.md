@@ -54,9 +54,17 @@ installed without one, as their own installer installed them.
 
 Before it replaces anything, the installer asks the release whether it can
 upgrade this machine's databases. If they are older than that release can
-upgrade, it stops with nothing changed and prints the two commands to run in
-order: the installer with `--version` for the release in between, then the
-installer with `--version` for the release you wanted.
+upgrade, it asks each older release in turn, lists the releases in between it
+will install in order, and asks once before upgrading through them. Pass
+`--yes` to answer for an unattended run; without a terminal and without
+`--yes`, it stops with nothing changed and prints the one command, with `--yes`
+and `--version`, that runs the whole upgrade.
+A multi-step upgrade takes one backup, before its first step, and the later
+steps skip their own, so a later step that fails is not rolled back
+automatically: recover by hand from that backup while it still exists, and the
+failure report names it ([Backing Up hashd](BACKUP.md)); when retention has
+removed it, the report says no pre-upgrade archive remains. A release in between that cannot skip
+its backup takes its own, and the list says so.
 
 > **Working on hashd itself?** This page is the user install. Building from
 > source is a contributor path that needs access to the hashd source repository;
@@ -130,7 +138,7 @@ The installer fetches pinned prebuilt forge CLIs for GitHub, GitLab,
 Bitbucket, and Gitea. A workstream's forge operations (opening, watching and
 merging its PR) never use a CLI's own login: they act as the workstream's
 owner, with the credential that owner stored for the host. Store yours before
-the first PR:
+the first PR (a fresh install ends by naming this command; an upgrade does not):
 
 ```bash
 hashd forge login --host github.com   # or your GitLab, Bitbucket or Gitea host
@@ -351,7 +359,8 @@ restriction.
 
 The installer starts the browser with its sandbox on, as hashd runs it. When
 the browser is installed but cannot start, the installer names one of three
-reasons, with the failing command's own output:
+reasons and what to do, without the browser's own launch output (`hashd doctor`
+shows it):
 
 | Reason | What to do |
 |---|---|
@@ -359,8 +368,11 @@ reasons, with the failing command's own output:
 | Sandbox refused by the system: the host does not allow the sandbox's user namespace for a program with no AppArmor profile (Ubuntu 23.10 and later; the browser prints `No usable sandbox`). | Run the `hashd browser setup` command the installer shows. It installs a profile for hashd's browser only. Where AppArmor does not restrict user namespaces, setup cannot change the refusal and is not offered: the installer stops, saying the sandbox was refused, and `hashd doctor` says the same. |
 | hashd running as root: the browser's sandbox does not start for root. | Run hashd as an ordinary user: install it as that user. `hashd browser setup` cannot fix this, and hashd never turns the sandbox off. |
 
+A start that fails for any other reason shows the browser's error once.
+
 For the first two, when `sudo` is available, the installer asks on the
-terminal whether to run the command now (`-y` or `--yes` answers yes). On yes
+terminal whether to run the command now, `[Y/n]`: Enter or yes runs it, any
+other answer declines (`-y` or `--yes` answers yes). On yes
 it runs exactly the command it showed, once, then installs the browser again
 and carries on. Otherwise it stops with exit status 75. A stop comes before
 anything is replaced: an installed hashd, its tools and its running server are
@@ -369,6 +381,12 @@ installed, which the installer keeps in the tools directory only while it
 runs: a run that stops or is declined removes it, and a later run removes
 any a killed run left. To run it after a stop, re-run the installer with
 `--yes`, or answer yes when it asks.
+
+Each runner's setup check reports its own browser, as the runner's user, with
+the same reasons and remedies as `hashd doctor`, each remedy naming the
+runner's machine. It is a warning, shown by `hashd doctor`,
+`hashd runner list`, `hashd runner show` and the Web and TUI Fleet pages: see
+[Runner setup observations](REMOTE.md#runner-setup-observations).
 
 ### Verify Setup
 

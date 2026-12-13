@@ -259,6 +259,7 @@ server is ready (WF.md "Restart holds").
 - If hashd-server itself cannot be stopped, the command releases the hold it
   put in force and exits non-zero: the server is still running, and nothing is
   coming to release a hold left behind.
+- If the old hashd-server is still exiting when the command stops it, the command waits up to 30 seconds for it to finish, printing `waiting up to 30 seconds for shutdown`. If it has not finished by then, the command stops before opening any database and says the old server had not finished stopping; run `hashd restart` again.
 - `--reclaim-port` authorizes killing an unrecognized process that still holds
   the hashd-server port as the server starts. Without a terminal, that kill is
   refused unless this flag is given; `--yes` does not authorize it. It applies

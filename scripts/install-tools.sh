@@ -1041,7 +1041,9 @@ const timer = setTimeout(() => { console.error('Browser installation smoke timed
         if (await page.getByRole('button').textContent() !== 'Ready') throw new Error('Browser interaction failed');
         if (!(await page.screenshot()).length) throw new Error('Empty screenshot');
     } finally { await browser.close(); }
-})().then(() => clearTimeout(timer)).catch(error => { console.error(error); process.exit(1); });
+// The error's message once: Playwright's message already holds its launch
+// log, which console.error(error) would print again with this check's stack.
+})().then(() => clearTimeout(timer)).catch(error => { console.error(error && error.message ? error.message : String(error)); process.exit(1); });
 BROWSER_SMOKE
 )
 
@@ -1248,17 +1250,21 @@ browser_root_failure() {
     browser_failure="the browser cannot start: hashd is running as root, and the browser's sandbox does not start for root; run hashd as an ordinary user"
 }
 
-# browser_smoke <root> runs the sandbox-on smoke (verify_playwright_runtime),
-# printing its output. On failure it keeps that output in browser_output and
-# names the kind of start failure, if any (browser_smoke_failure).
+# browser_smoke <root> [quiet] runs the sandbox-on smoke
+# (verify_playwright_runtime), printing its output. On failure it keeps that
+# output in browser_output, for the record, and names the kind of start
+# failure, if any (browser_smoke_failure). A named kind is reported by its
+# reason and next step, so the browser's own output is printed only when no
+# kind is named, and not at all with quiet, whose caller goes on to name it
+# or to try a fresh download.
 browser_smoke() {
     if browser_output="$(verify_playwright_runtime "$1" 2>&1)"; then
         printf '%s\n' "$browser_output"
         browser_output=
         return 0
     fi
-    printf '%s\n' "$browser_output" >&2
     browser_smoke_failure
+    [ -n "$browser_kind" ] || [ "${2:-}" = quiet ] || printf '%s\n' "$browser_output" >&2
     return 1
 }
 
@@ -1352,6 +1358,14 @@ finish_playwright_install() {
     if [ "$status" -eq 0 ]; then
         write_browser_install_status succeeded "" "$browser_setup_command"
     else
+        # The installed runtime tried first failed to start for no named
+        # reason, and its replacement failed too: its error is shown and
+        # recorded now, kept from the moment it was hidden.
+        if [ -n "$reused_failure" ] && [ -z "$browser_kind" ]; then
+            echo "The installed browser runtime, tried first, did not start:" >&2
+            printf '%s\n' "$reused_failure" >&2
+            browser_output="${browser_output:+$browser_output$'\n'}$reused_failure"
+        fi
         write_browser_install_status failed "$browser_failure" "$browser_setup_command" "$browser_kind" "$browser_output"
     fi
 }
@@ -1367,7 +1381,7 @@ install_playwright() (
     # or function unwinds locals before the trap runs. The subshell keeps them
     # from reaching the caller. browser_failure names the step running now, so whichever step
     # fails, the recorded reason is that step's.
-    tmp= link= browser_setup_command= browser_kind= browser_output=
+    tmp= link= browser_setup_command= browser_kind= browser_output= reused_failure=
     browser_failure="could not create a browser staging directory in $TOOLS_DIR"
     trap 'finish_playwright_install $?' EXIT
     case "$OS/$RAW_ARCH" in
@@ -1405,13 +1419,18 @@ install_playwright() (
         [ "$(sha256_file "$runtime/identity")" = "$identity" ]; then
         # browser_smoke and check_browser_libraries check each of their own
         # steps, so the `if` and `||` cost them no errexit.
-        if browser_smoke "$runtime"; then
+        if browser_smoke "$runtime" quiet; then
             reused=1
-        elif [ -z "$browser_kind" ] && [ "$OS" = linux ]; then
-            # A start failing for no named reason may be a library removed
-            # since the install, which a fresh download would lack too.
-            browser_failure="the browser's shared libraries could not be checked"
-            check_browser_libraries "$runtime" || :
+        elif [ -z "$browser_kind" ]; then
+            # Kept, not shown: a fresh download replaces this runtime, and
+            # the error is reported only if that replacement fails too.
+            reused_failure="$browser_output"
+            if [ "$OS" = linux ]; then
+                # A start failing for no named reason may be a library removed
+                # since the install, which a fresh download would lack too.
+                browser_failure="the browser's shared libraries could not be checked"
+                check_browser_libraries "$runtime" || :
+            fi
         fi
         # This release's runtime refused to start for a named reason: a fresh
         # download of the same runtime would meet the same refusal.

@@ -507,6 +507,10 @@ Tokens are never taken as arguments or flags. `hashd connector slack status` sho
 
 **Alert messages:** once your account is linked, each new alert addressed to you is sent once as a direct message from the bot -- the alert as the Notifications page shows it, with a link to its record in the Web UI. Those links need a `web.public_url` the operator set to an address people can reach (see [Public Web URL](docs/ARCHITECTURE.md#public-web-url)); while it is unset or points at a loopback address, the message arrives without the link. When the alert ends, the bot edits that message to add one line in the Notifications page's words: `Cleared.`, `Dismissed by <who> (<surface>).` or `Expired.` Send the bot `notifications off` to stop these messages, `notifications on` to start them again for the alerts that show from then on, or `notifications` to see whether they are on; linking again also turns them on. From hashd, `hashd connector slack notifications on|off` does the same, `hashd connector slack status` shows the setting under your link, and the Slack card under Settings > Profile in the Web has an alert messages switch.
 
+**Acting from a message:** an alert about a story carries an Approve, Reject, Answer or Merge button for each of those actions the story offers you when the message is sent, and nothing else. A button acts as your linked hashd account, exactly as if you had run the command yourself: the same permissions, checks and history. Reject and Answer each open a short form: Reject asks for your reason, which becomes the rejection's feedback as `hashd reject -f` gives it, and Answer shows the pending questions and takes your answer. Merge asks you to confirm in Slack first, and confirming there is the confirmation `hashd merge --confirm` gives. When the action goes through, the message gains a line saying who did what from Slack and its buttons go; when hashd refuses it, the message shows hashd's refusal in full, in hashd's own words, and keeps its buttons, with nothing changed. A click from a Slack account not linked to hashd changes nothing and gets the how-to-link reply, shown only to that person.
+
+**Project channel:** `hashd connector slack channel <channel>` (or the project part of Settings > Slack in the Web) posts the current project's story and workstream milestones to one channel. Every kind is posted by default; `--events <kind>[,<kind>...]` (or the checkboxes) narrows it, and `hashd connector slack channel --clear` stops posting. Add the bot to the channel first (`/invite @<bot name>` in the channel, or channel details > Integrations > Add apps): setting the channel posts a confirmation line there, and a channel Slack refuses is not set. When Slack will not take a `#name`, give the channel ID shown in the channel's details. Posts link to the story in the Web only once `web.public_url` is set to an address people can reach; `hashd connector slack status` says when they carry no link.
+
 ### Supporting Commands
 
 | Command | Description |
@@ -520,6 +524,7 @@ Tokens are never taken as arguments or flags. `hashd connector slack status` sho
 | `hashd lineage <target> [--details[=N]]` | Trace code lineage (file, SHA, or STORY/BUG ID); `--details` expands every review of a SHA or story with its stored record whole, `--details=N` only review N |
 | `hashd lineage export <sha\|STORY-xxxx\|BUG-xxxx> --format slsa\|in-toto [--details[=N]]` | Export attestation JSON for a tracked commit or story; with in-toto, `--details` expands every review with its stored record whole, `--details=N` only review N (numbered across a story's attestations) |
 | `hashd lineage verify` | Validate commit hash chain integrity and report coverage separately; only the chain decides the exit status |
+| `hashd lineage key` | Print the server's evidence signing public key as PEM |
 | `hashd reject [id] -f "..."` | Reject with additive human guidance (context-aware) |
 | `hashd review findings ID [--include-forge]` | Export editable Markdown without rejecting |
 | `hashd reject ID --no-local-findings --no-forge-findings -f "Guidance"` | Omit both sources and assign guidance alone |
@@ -542,7 +547,7 @@ Tokens are never taken as arguments or flags. `hashd connector slack status` sho
 | `hashd story add-commit <story> "instruction"` | Add AI-generated micro-commit to plan |
 | `hashd story edit-commit <story> <id>` | Edit a micro-commit's title/description |
 | `hashd workstream feedback <ws> "text"` | Append guidance to the workstream's standing directives and print the saved text |
-| `hashd workstream remove <ws>` | Remove orphaned workstream |
+| `hashd workstream remove <ws>` | Remove orphaned workstream; a terminal asks first, `-y` skips the question |
 | `hashd story retry STORY-xxx` | Retry failed planning run |
 | `hashd docs [workstream]` | Dispatch an update to the configured SPEC artifact |
 
@@ -563,7 +568,7 @@ workstream answers; monitor story answers with `hashd flow status <story>`.
 | `hashd project use [name] [--clear]` | Set/show/clear current project context |
 | `hashd project show [name]` | Show a project's configuration (defaults to the current project) |
 | `hashd project interview` | Reconfigure project (build/test commands, merge mode, autonomy) |
-| `hashd project remove <name> -y` | Remove a project without confirmation prompt |
+| `hashd project remove <name> -y` | Remove a project; a terminal asks first, `-y` skips the question |
 | `hashd project config list` | List effective project config, highlighting project overrides in TTY output |
 | `hashd project config diff` | Show project overrides against inherited system/default config |
 | `hashd project config show <key>` | Show effective value, source, override stack, and schema description |

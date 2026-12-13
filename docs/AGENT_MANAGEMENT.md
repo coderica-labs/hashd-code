@@ -59,7 +59,9 @@ refusal, which shows each such command's whole output under `Output:`, and is
 never sent back to the agent. Both refusals name each missing program once
 (a command's leading program that `command -v` cannot find in that same
 `bash -lc` shell), with every repository, key and command that needs it. With `--no-dry-run`, or for a
-repository the server took in, nothing is tried.
+repository the server took in, nothing is tried. The check asks only whether a command can be started
+here: one still running at its 10-second limit, or one that exits with any status, is accepted with no
+warning.
 
 ## Switching Agents
 
@@ -513,6 +515,10 @@ Team-server runs on an owned workstream **refuse to dispatch** when the owner ha
 
 When a run proves a credential dead (expired, revoked, or a token-rotation conflict), the server records it: the next dispatch fails instantly with the recovery steps instead of burning another run. Re-registering clears the state.
 
+A kept sign-in whose refresh the server found refused shows as `refused`, with its `hashd agents login <agent>` command for its sign-in mode (`--push` or `--proxy`; manual signs in by push and sets manual again), in `hashd agents`, Web and TUI; it reads its stored state again once a renewal or a new sign-in clears the refusal.
+
+A stage stopped because the server refused your stored sign-in reports the server's "Sign <agent> in again" refusal, on a runner as on the server: it names the agent and the `hashd agents login <agent>` command for its sign-in mode (`--push`, `--proxy`, or `--push` followed by `hashd agents mode <agent> manual`).
+
 ### Your own subscription
 
 Claude and Codex sign in with your subscription. There are three ways to keep that sign-in:
@@ -542,7 +548,7 @@ Where a browser likely cannot reach the agent's localhost sign-in callback -- an
 
 #### Which sign-in runs use
 
-Each agent with a sign-in the server can keep (claude, codex) has a sign-in mode, stored on that sign-in (`delivery` in its non-secret settings): `manual` (runs use your own sign-in on each machine that runs them; the server sign-in stays kept, unused, and never leaves the server), `push`, or `proxy` (claude). With no mode set it is `auto`: push when the server keeps a sign-in for you, manual when it does not, shown as `auto — using push now` or `auto — using manual now`. `hashd agents mode <agent>` shows it and `hashd agents mode <agent> <auto|manual|push|proxy>` sets it; without a server sign-in there is nothing to set, and push or proxy is refused naming `hashd agents login <agent> --push`. `hashd agents login <agent> --push`, `--proxy` and `--manual` sign in and set the mode in one act (`--manual` signs in on this machine). Plain `hashd agents login <agent>` never changes the mode; when it is push or proxy, it ends naming `hashd agents mode <agent> manual` and `--manual`. `hashd agents`, the Web Agent logins row and the TUI settings modal (`m`) name the two sign-ins by where they are ("Server sign-in: kept / none", "Your sign-in on <machine>: signed in / not signed in"), show the mode and set it among the modes the server offers (`GET /agents/credentials` `modes`, `PUT /agents/{agent}/mode`). An API-key registration has no mode.
+Each agent with a sign-in the server can keep (claude, codex) has a sign-in mode, stored on that sign-in (`delivery` in its non-secret settings): `manual` (runs use your own sign-in on each machine that runs them; the server sign-in stays kept, unused, and never leaves the server), `push`, or `proxy` (claude). With no mode set it is `auto`: push when the server keeps a sign-in for you, manual when it does not, shown as `auto — using push now` or `auto — using manual now`. `hashd agents mode <agent>` shows it and `hashd agents mode <agent> <auto|manual|push|proxy>` sets it; without a server sign-in there is nothing to set, and push or proxy is refused naming `hashd agents login <agent> --push`. `hashd agents login <agent> --push`, `--proxy` and `--manual` sign in and set the mode in one act (`--manual` signs in on this machine). Plain `hashd agents login <agent>` never changes the mode; when it is push or proxy, it ends naming `hashd agents mode <agent> manual` and `--manual`. `hashd agents`, the Web Agent logins row and the TUI settings modal (`m`) name the two sign-ins by where they are ("Server sign-in: kept / none", "Your sign-in on <machine>: signed in / not signed in"; a refused kept sign-in shows as needing a new sign-in, with that command), show the mode and set it among the modes the server offers (`GET /agents/credentials` `modes`, `PUT /agents/{agent}/mode`). An API-key registration has no mode.
 
 #### Signing out
 
@@ -1343,7 +1349,9 @@ unprivileged user namespace Chromium's sandbox needs, and the bundled
 `chrome-headless-shell` exits at once with `No usable sandbox!`. Browser
 validation cannot run until the host allows it. On Linux, `hashd doctor` starts
 the bundled headless shell with its sandbox on and reports this on the
-Playwright CLI row.
+Playwright CLI row. Each runner's setup check, its `browser` warning, reports
+its own browser with the same reasons and remedies, shown by `hashd doctor`,
+`hashd runner list`, `hashd runner show` and the Web and TUI Fleet pages.
 
 `hashd browser setup` installs the AppArmor profile that allows user
 namespaces for your hashd browser's headless shell only: see

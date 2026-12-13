@@ -1,7 +1,7 @@
 #!/bin/bash
 # hashd installer
 # Usage: curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
-#        ... | bash -s -- [--replace-install] [--without-browser] [--without-service] [--version <tag>]
+#        ... | bash -s -- [--replace-install] [--without-browser] [--without-service] [--yes] [--version <tag>]
 # Intended for packaged wheel installs/upgrades.
 # This script should be safe to re-run; install, migration, and restart work
 # are expected to be idempotent.
@@ -523,7 +523,8 @@ hashd_install_preserved_outcome() {
 hashd_install_packaged_outcome() {
     local status=$?
     rm -rf "$WORK_DIR"
-    hashd_install_preserved_outcome "$status"
+    hashd_install_preserved_outcome "$status" || status=$?
+    upgrade_step_outcome "$status"
 }
 
 REPO="codr1/hashd-code"
@@ -721,6 +722,8 @@ install_via_uv() {
         --with "$NOTION_WHEEL" \
         --with "$TUI_WHEEL" \
         "$WHEEL"
+    # The installed hashd is now this release's (upgrade_step_outcome).
+    UPGRADE_REPLACING=replaced
     # uv tool installs land in ~/.local/bin by default; make sure it's wired up.
     "$UV_BIN" tool update-shell >/dev/null 2>&1 || true
     export PATH="$HOME/.local/bin:$PATH"
@@ -732,23 +735,28 @@ install_via_uv() {
 # dependency versions are the release's tested ones; a release that predates
 # the file is installed without one, as its own installer installed it.
 install_via_pipx() {
-    local constraints=()
+    local constraints=() wheel
     [ -z "$CONSTRAINTS" ] || constraints=(-c "$CONSTRAINTS")
     HASHD_BIN="${PIPX_BIN_DIR:-$HOME/.local/bin}/hashd"
     step "Installing hashd via pipx"
-    pipx install --force --pip-args "--find-links $WORK_DIR${CONSTRAINTS:+ --constraint $CONSTRAINTS}" "$WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$CLIENT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$BOT_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$FIGMA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$GITHUB_CONNECTOR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$JIRA_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$CONFLUENCE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$AZURE_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$CLICKUP_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$LINEAR_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$NOTION_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
-    pipx runpip hashd install --upgrade "${constraints[@]}" "$TUI_WHEEL" 2>&1 | grep -v "^$" | grep -v '[✨🌟⚠️]'
+    pipx_filtered install --force --pip-args "--find-links $WORK_DIR${CONSTRAINTS:+ --constraint $CONSTRAINTS}" "$WHEEL" || return
+    # The installed hashd is now this release's (upgrade_step_outcome).
+    UPGRADE_REPLACING=replaced
+    for wheel in "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL"; do
+        pipx_filtered runpip hashd install --upgrade "${constraints[@]}" "$wheel" || return
+    done
     pipx ensurepath 2>/dev/null || true
+}
+
+# pipx_filtered <pipx args...>: run pipx with its blank and emoji lines
+# filtered out of its output, and return pipx's own exit status. The filter
+# never decides the outcome: with no pipefail, a plain `pipx ... | grep` would
+# report the filter's status and hide a failed pipx.
+pipx_filtered() {
+    local status
+    pipx "$@" 2>&1 | { grep -v "^$" | grep -v '[✨🌟⚠️]' || true; }
+    status=${PIPESTATUS[0]}
+    return "$status"
 }
 
 # git_install_hint: the OS-correct commands, one per line, that install git
@@ -1108,7 +1116,10 @@ hashd_install_service() {
     fi
     output="$("$1" service install </dev/null 2>&1)" && status=0 || status=$?
     if [ "$status" = 0 ]; then
-        printf '%s\n' "$output"
+        # Every caller restarts hashd next, under the service: the command's
+        # own line on how to start it there (`hashd restart` or `hashd start`)
+        # would tell the person to do what the installer is about to do.
+        printf '%s\n' "$output" | grep -v -e '^A hashd-server is running now; run `hashd restart`' -e '^Run `hashd start` to start it' || :
         return 0
     fi
     if printf '%s\n' "$output" | grep -Eq '^[[:space:]]*--> start\.remote_target[[:space:]]*$'; then
@@ -1184,7 +1195,7 @@ hashd_launcher() {
 }
 
 # fetch_install_tools <base url>: fetch the selected release's install-tools.sh
-# into $WORK_DIR, once per run. A failure that keeps it from running is kept in
+# into $WORK_DIR, once per release install_release installs. A failure that keeps it from running is kept in
 # BROWSER_INSTALL_FAILURE, recorded for doctor unless the browser was skipped,
 # and stops the install.
 fetch_install_tools() {
@@ -1276,14 +1287,14 @@ remove_browser_setup_dir() {
     BROWSER_SETUP_DIR=
 }
 
-# extract_release_hashd <dest>: copy the release's hashd out of $WHEEL to
-# <dest> and make it executable, with the Python already resolved for the
-# install, or uv's. Returns non-zero on failure, with the cause on
-# stdout/stderr for the caller to report.
+# extract_release_hashd <wheel> <version> <dest>: copy the hashd of release
+# <version> out of its core <wheel> to <dest> and make it executable, with the
+# Python already resolved for the install, or uv's. Returns non-zero on
+# failure, with the cause on stdout/stderr for the caller to report.
 extract_release_hashd() {
     local python=("${PYTHON:-}")
     [ -n "${PYTHON:-}" ] || python=("$UV_BIN" run --no-project --python 3.11 python)
-    "${python[@]}" - "$WHEEL" "hashd-$VERSION.data/data/bin/hashd" "$1" <<'PY' || return
+    "${python[@]}" - "$1" "hashd-$2.data/data/bin/hashd" "$3" <<'PY' || return
 import shutil
 import sys
 import zipfile
@@ -1291,15 +1302,29 @@ import zipfile
 with zipfile.ZipFile(sys.argv[1]) as wheel, wheel.open(sys.argv[2]) as source, open(sys.argv[3], 'wb') as target:
     shutil.copyfileobj(source, target)
 PY
-    chmod 755 "$1"
+    chmod 755 "$3"
 }
 
-# check_release_upgrade: before anything is replaced, ask the release about
-# to be installed whether it can upgrade this machine's databases in
-# $OPS_ROOT, through its own `hashd internal upgrade-check`, which only reads
-# them. The upgrade rule stays in the release: this script compares no
-# versions. On a refusal the release's Diagnostic is already on screen, as
-# the release rendered it, and the install stops with nothing replaced.
+# release_probe_failed <hashd> <cause>: stop the install, with nothing
+# replaced, because the release's hashd at <hashd> could not be extracted or
+# run to answer what the installer asked it (check_release_upgrade, and
+# plan_upgrade's `help restart`). <cause> is what the attempt printed.
+release_probe_failed() {
+    die "Could not ask the release whether it can upgrade this machine" "install.upgrade_check" \
+        "The release's hashd, which checks whether it can upgrade the databases in $OPS_ROOT, could not be extracted to $1 and run.\nCause: ${2//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+        "If $WORK_DIR is on a filesystem mounted noexec, point TMPDIR at a directory that allows running programs." \
+        "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+}
+
+# check_release_upgrade <wheel> <version> [<stdout file> <stderr file>]:
+# before anything is replaced, ask release <version>, from its core <wheel>,
+# whether it can upgrade this machine's databases in $OPS_ROOT, through its own
+# `hashd internal upgrade-check`, which only reads them. The upgrade rule stays
+# in the release: this script compares no versions. On a refusal the release's
+# Diagnostic is already on screen, as the release rendered it, and the
+# release's exit status is returned to the caller, with nothing replaced. Given
+# the two files, the check writes its stdout and stderr there instead, for
+# plan_upgrade to read; they are written only when the check runs.
 # Whether this machine runs the server whose databases restart migrates is
 # also the release's answer (restart's hostsServer), as is a fresh machine.
 #
@@ -1315,21 +1340,20 @@ PY
 # and stops the install like a failed extraction.
 check_release_upgrade() {
     local hashd="$WORK_DIR/hashd" out status=0
-    if ! out="$(extract_release_hashd "$hashd" 2>&1)" ||
+    if ! out="$(extract_release_hashd "$1" "$2" "$hashd" 2>&1)" ||
         ! out="$("$hashd" help internal upgrade-check </dev/null 2>&1)"; then
-        die "Could not ask the release whether it can upgrade this machine" "install.upgrade_check" \
-            "The release's hashd, which checks whether it can upgrade the databases in $OPS_ROOT, could not be extracted to $hashd and run.\nCause: ${out//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
-            "If $WORK_DIR is on a filesystem mounted noexec, point TMPDIR at a directory that allows running programs." \
-            "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+        release_probe_failed "$hashd" "$out"
     fi
     case "$out" in
         *"internal upgrade-check"*) ;;
         *) return 0 ;;
     esac
-    HASHD_OPS_ROOT="$OPS_ROOT" "$hashd" internal upgrade-check </dev/null || status=$?
-    [ "$status" -ne 0 ] || return 0
-    printf '\nNothing was replaced: an installed hashd, its tools and its running server are as they were.\n' >&2
-    exit "$status"
+    if [ -n "${3:-}" ]; then
+        HASHD_OPS_ROOT="$OPS_ROOT" "$hashd" internal upgrade-check </dev/null >"$3" 2>"$4" || status=$?
+    else
+        HASHD_OPS_ROOT="$OPS_ROOT" "$hashd" internal upgrade-check </dev/null || status=$?
+    fi
+    return "$status"
 }
 
 # stage_browser_setup_hashd <tools dir>: stage what `hashd browser setup`
@@ -1361,7 +1385,7 @@ stage_browser_setup_hashd() {
     fi
     dest="$BROWSER_SETUP_DIR/hashd"
     [ ! -x "$dest" ] || return 0
-    if cause="$(extract_release_hashd "$dest" 2>&1)"; then
+    if cause="$(extract_release_hashd "$WHEEL" "$VERSION" "$dest" 2>&1)"; then
         return 0
     fi
     remove_browser_setup_dir
@@ -1385,7 +1409,7 @@ stage_browser_setup_hashd() {
 # setup could fix shows this attempt's command; the browser step ends here
 # either way, and with it the staged setup hashd and record that command names.
 browser_start_check() {
-    local result="$BROWSER_INSTALL_RESULT" kind reason output tools setup command answer="" status=0 help
+    local result="$BROWSER_INSTALL_RESULT" kind reason tools setup command answer="" status=0 help
     [ -f "$result" ] || return 0
     if [ "$(browser_install_status "$result" outcome)" = succeeded ]; then
         remove_browser_setup_dir
@@ -1396,13 +1420,13 @@ browser_start_check() {
     # The stop's own words say the browser cannot start; the reason says why.
     reason="$(browser_install_status "$result" reason)"
     reason="${reason#the browser cannot start: }"
-    # Recorded with backslashes doubled and newlines as \n: die's %b decodes it.
-    output="$(browser_install_status "$result" output)"
+    # Every kind here is named: the reason and its next step say it, and the
+    # browser's own output stays in the record for `hashd doctor`.
     if [ "$kind" = root ]; then
         help=("Run hashd as an ordinary user: re-run this installer as that user${REQUESTED_TAG:+ ($INSTALL_RERUN)}, not as root." \
             "hashd never turns the browser's sandbox off, and \`hashd browser setup\` cannot change this.")
     elif [ "$kind" = sandbox_refused ]; then
-        help=("Find out why this system refuses the sandbox from the output above, allow it, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}." \
+        help=("Find out why this system refuses the browser's sandbox (Chromium reports \"No usable sandbox\"), allow it, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}." \
             "AppArmor does not restrict user namespaces here, so \`hashd browser setup\` cannot change this, and hashd never turns the sandbox off.")
     else
         tools="$(hashd_install_path "${HASHD_TOOLS_DIR:-$HOME/.hashd/tools/bin}")"
@@ -1416,12 +1440,17 @@ browser_start_check() {
             if [ "${ASSUME_YES:-0}" = 1 ]; then
                 answer=yes
             elif { : </dev/tty; } 2>/dev/null; then
-                printf '\nThe browser cannot start: %s\nThe installer can fix this by running:\n  %s\nRun it now? [y/N] ' "$reason" "$command" >/dev/tty
-                IFS= read -r answer </dev/tty || answer=""
+                printf '\nThe browser cannot start: %s\nThe installer can fix this by running:\n  %s\nRun it now? [Y/n] ' "$reason" "$command" >/dev/tty
+                # Enter runs it; a read that ends without an answer declines.
+                if IFS= read -r answer </dev/tty; then
+                    [ -n "$answer" ] || answer=yes
+                else
+                    answer=no
+                fi
             fi
         fi
-        case "$answer" in
-            y|Y|yes|Yes|YES)
+        case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
+            y|yes)
                 BROWSER_SETUP_RAN=1
                 step "Running: $command"
                 if sudo HASHD_TOOLS_DIR="$tools" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_SETUP_DIR/record" "$setup" browser setup; then
@@ -1445,7 +1474,7 @@ browser_start_check() {
     fi
     remove_browser_setup_dir
     DIE_STATUS="$BROWSER_MISSING_EXIT" die "hashd's browser cannot start" "install.browser_start" \
-        "Reason: ${reason//\\/\\\\}\n\nOutput of the failing command:\n$output\n\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+        "Reason: ${reason//\\/\\\\}\n\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
         "${help[@]}"
 }
 
@@ -1546,6 +1575,232 @@ browser_runtime_outcome() {
     return "$BROWSER_MISSING_EXIT"
 }
 
+# core_wheel_name <version>: the file name of release <version>'s core wheel
+# for this platform. The core wheel is a pure-Python carrier for per-platform
+# Go binaries: python tag py3-none, platform tag set explicitly by the release
+# build (HASHD_WHEEL_PLAT). macOS ships an arm64 wheel (Apple Silicon; the Go
+# binaries are single-arch). Names are constructed from the version + platform
+# so downloads use direct CDN URLs (no GitHub API).
+core_wheel_name() {
+    local ABI_TAG="py3-none" wheel_platform="${PLATFORM}_${MACHINE}"
+    [ "$PLATFORM" != "macosx" ] || wheel_platform="macosx_11_0_arm64"
+    printf 'hashd-%s-%s-%s.whl\n' "$1" "$ABI_TAG" "$wheel_platform"
+}
+
+# download_release_asset <tag> <asset> <source> <cause>: download <asset> of
+# release <tag> into $WORK_DIR from its direct release-asset CDN URL -- no
+# api.github.com, so immune to the unauthenticated 60/hr limit that fresh boxes
+# (no `gh` yet) used to hit -- unless this run already downloaded it:
+# plan_upgrade fetches a release's core wheel before install_release fetches the
+# rest. A failed download stops the install with the Diagnostic <source>, whose
+# explanation ends with <cause>, so a run never holds a partial asset.
+#
+# An interactive terminal gets a per-wheel progress bar -- the hashd wheel is
+# ~170MB and otherwise downloads in total silence (looks hung). A non-TTY run
+# (CI / piped logs) stays quiet but still surfaces curl's error (-sS). --retry
+# absorbs a transient CDN blip on any single wheel; without it one failed fetch
+# aborts the whole install. No --max-time: the hashd wheel is large and must not
+# be cut off mid-download.
+download_release_asset() {
+    local tag="$1" asset="$2" progress=(-sS)
+    [ ! -f "$WORK_DIR/$asset" ] || return 0
+    [ ! -t 2 ] || progress=(--progress-bar)
+    printf '  %s\n' "$asset"
+    if ! curl -fL --connect-timeout 20 --retry 3 --retry-delay 2 \
+            "${progress[@]}" -o "$WORK_DIR/$asset" "https://github.com/$REPO/releases/download/$tag/$asset"; then
+        die "Could not download $asset" \
+            "$3" \
+            "Failed to download $asset from the $tag release.\nThis is a direct CDN download (no GitHub API), so it usually means no network access$4." \
+            "Check the release assets: https://github.com/$REPO/releases/tag/$tag" \
+            "Then re-run: $INSTALL_RERUN"
+    fi
+}
+
+# plan_upgrade <tag>: before anything is replaced, work out the releases this
+# machine must install before release <tag>. Ask <tag>, through
+# check_release_upgrade on its core wheel, whether it can upgrade the
+# databases. While a release refuses them as older than its floor, ask the floor
+# release it names, from that release's own core wheel, and so on back, until a
+# release accepts the databases or predates upgrade-check. Sets UPGRADE_STEPS
+# to the floor releases, oldest first: empty when <tag> can upgrade this
+# machine itself, a fresh one or one paired to a remote server.
+#
+# A below-floor refusal is recognized by its Diagnostic's source line
+# (db.migrate.below_minimum), as the restart classification in install_release
+# reads its refusals, and the floor release is the tag the refusal prints alone
+# on stdout, never anything read from its prose. The script compares no
+# versions: each release states its own floor. Any other refusal, and a
+# below-floor refusal that does not name one release this way (or names one
+# already planned), is shown as the release wrote it and stops the install with
+# nothing replaced, as install_release's own check does.
+#
+# A release that refuses is a later step of the upgrade, whose restart skips
+# its backup (the upgrade takes one, at the first step). Whether it can is that
+# release's answer: its `help restart`, from the hashd just extracted for its
+# check, lists --skip-backup. Sets UPGRADE_NO_SKIP_BACKUP to the space-padded
+# tags whose help does not; a help that did not run stops the install as the
+# upgrade-check probe does.
+plan_upgrade() {
+    local tag="$1" wheel floor status help out="$WORK_DIR/upgrade-check.out" err="$WORK_DIR/upgrade-check.err"
+    UPGRADE_STEPS=()
+    UPGRADE_NO_SKIP_BACKUP=" "
+    while :; do
+        step "Asking hashd $tag whether it can upgrade this machine"
+        wheel="$(core_wheel_name "${tag#v}")"
+        download_release_asset "$tag" "$wheel" install.wheel_download \
+            ", or no wheel was published for this platform ($PLATFORM/$MACHINE)"
+        status=0
+        check_release_upgrade "$WORK_DIR/$wheel" "${tag#v}" "$out" "$err" || status=$?
+        [ "$status" -ne 0 ] || return 0
+        floor="$(cat "$out")"
+        if ! grep -Eq '^[[:space:]]*--> db\.migrate\.below_minimum[[:space:]]*$' "$err" ||
+            ! [[ "$floor" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+            floor=""
+        fi
+        case " $1 ${UPGRADE_STEPS[*]} " in *" $floor "*) floor="" ;; esac
+        if [ -z "$floor" ]; then
+            cat "$out"
+            cat "$err" >&2
+            printf '\nNothing was replaced: an installed hashd, its tools and its running server are as they were.\n' >&2
+            exit "$status"
+        fi
+        help="$("$WORK_DIR/hashd" help restart </dev/null 2>&1)" || release_probe_failed "$WORK_DIR/hashd" "$help"
+        case "$help" in
+            *--skip-backup*) ;;
+            *) UPGRADE_NO_SKIP_BACKUP+="$tag " ;;
+        esac
+        UPGRADE_STEPS=("$floor" ${UPGRADE_STEPS[@]+"${UPGRADE_STEPS[@]}"})
+        tag="$floor"
+    done
+}
+
+# confirm_upgrade_chain <wanted tag>: before anything is replaced, show every
+# release a multi-step upgrade installs (UPGRADE_STEPS, then <wanted tag>) and
+# what it backs up, naming each later step that cannot skip its backup
+# (UPGRADE_NO_SKIP_BACKUP), and ask once. --yes (ASSUME_YES) answers yes; otherwise the
+# question is asked on the terminal (/dev/tty: `curl | bash` keeps stdin
+# busy). Without a terminal, or on any answer but yes, it stops with nothing
+# replaced, naming the one command that runs the whole upgrade unattended.
+# Sets UPGRADE_RERUN to that command: the installer with --yes and always
+# --version <wanted tag>, so a release published meanwhile cannot change what
+# it installs, and this run's --without-browser and --without-service, which
+# apply to every step. --yes never authorizes --replace-install.
+confirm_upgrade_chain() {
+    local wanted="$1" tag n=0 plan answer="" flags=""
+    [ "${WITHOUT_BROWSER:-0}" != 1 ] || flags+=" --without-browser"
+    [ "${WITHOUT_SERVICE:-0}" != 1 ] || flags+=" --without-service"
+    # INSTALL_RERUN ends in "-s -- --version <tag>" only when a release was
+    # requested, as browser_start_check's rerun_yes relies on.
+    UPGRADE_RERUN="$INSTALL_RERUN --yes$flags"
+    [ -n "$REQUESTED_TAG" ] || UPGRADE_RERUN="$INSTALL_RERUN -s -- --yes --version $wanted$flags"
+    plan="This machine's databases are older than hashd $wanted upgrades. The installer upgrades them through the releases in between, installing these in order:"
+    for tag in "${UPGRADE_STEPS[@]}" "$wanted"; do
+        n=$((n + 1))
+        plan+=$'\n'"  $n. hashd $tag"
+    done
+    plan+=$'\n'"One backup is taken, before the first step; the later steps skip theirs. A later step that fails is not rolled back automatically and needs manual recovery from that backup (docs/BACKUP.md)."
+    for tag in $UPGRADE_NO_SKIP_BACKUP; do
+        plan+=$'\n'"hashd $tag has no way to skip its backup: its step takes its own archive, as a single install of it does."
+    done
+    if [ "${ASSUME_YES:-0}" = 1 ]; then
+        answer=yes
+        step "Upgrading through the releases in between (--yes)"
+        printf '%s\n' "$plan"
+    elif { : </dev/tty; } 2>/dev/null; then
+        printf '\n%s\nUpgrade through them now? [y/N] ' "$plan" >/dev/tty
+        IFS= read -r answer </dev/tty || answer=""
+    fi
+    case "$answer" in
+        y|Y|yes|Yes|YES) return 0 ;;
+    esac
+    die "Upgrade this machine through the releases in between" "install.upgrade_chain" \
+        "$plan\n\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+        "To install them in order, without further questions, run: $UPGRADE_RERUN"
+}
+
+# upgrade_step_outcome <status>: after the report of a step that stopped a
+# multi-step upgrade, say where the upgrade stopped and the one command that
+# continues it. That command checks the databases again, so it plans only the
+# releases still needed. A step that stopped before its package install
+# (UPGRADE_REPLACING empty) leaves the machine on the last release whose
+# upgrade finished, or the one it had before. One that stopped during the
+# package install, before the core wheel was installed (installing), may have
+# left the installed files unchanged or partly replaced. One that stopped after
+# (replaced) leaves it as the step's own report above says, as a single
+# --version install of that release does; when that step skipped its backup
+# (UPGRADE_SKIPS_BACKUP), recovery is manual, from the archive step 1 created
+# (UPGRADE_BACKUP) if it is still on disk; otherwise it says none remains.
+# Prints nothing for a single-release
+# install, a successful step, or once the last step is done. Returns <status>.
+upgrade_step_outcome() {
+    local status="$1" finished
+    [ "$status" -ne 0 ] && [ -n "${UPGRADE_STEP:-}" ] && [ "${UPGRADE_TOTAL:-1}" -gt 1 ] || return "$status"
+    finished="the hashd it had before this upgrade (no step finished)"
+    [ -z "${UPGRADE_ORIGINAL:-}" ] || finished="hashd $UPGRADE_ORIGINAL, the release it had before this upgrade (no step finished)"
+    [ -z "${UPGRADE_FINISHED:-}" ] || finished="hashd $UPGRADE_FINISHED, the last release whose upgrade finished"
+    {
+        printf '\nThe upgrade stopped at step %s of %s, hashd %s; nothing more was installed.\n' "$UPGRADE_STEP" "$UPGRADE_TOTAL" "$UPGRADE_STEP_TAG"
+        if [ "${UPGRADE_REPLACING:-}" = replaced ]; then
+            printf 'Before this step the machine was on %s.\n' "$finished"
+            printf "hashd %s's files were already installed when the step stopped: this machine is as the step's report above describes, as a single --version %s install leaves it.\n" "$UPGRADE_STEP_TAG" "$UPGRADE_STEP_TAG"
+            if [ -n "${UPGRADE_SKIPS_BACKUP:-}" ]; then
+                # Retention (upgrade.backup.keep) may have removed step 1's
+                # archive since; name it only while it is still on disk.
+                if [ -n "${UPGRADE_BACKUP:-}" ] && [ -f "$UPGRADE_BACKUP" ]; then
+                    printf "This step skipped its own backup, so it was not rolled back: recovery is manual (docs/BACKUP.md), from this upgrade's one backup, %s, taken at step 1.\n" "$UPGRADE_BACKUP"
+                else
+                    printf 'This step skipped its own backup, so it was not rolled back: recovery is manual (docs/BACKUP.md). No pre-upgrade backup archive remains on disk under %s.\n' "$OPS_ROOT/backups"
+                fi
+            fi
+        elif [ "${UPGRADE_REPLACING:-}" = installing ]; then
+            printf 'Before this step the machine was on %s.\n' "$finished"
+            printf 'The package installation of hashd %s failed: the installed hashd files may be unchanged or partly replaced.\n' "$UPGRADE_STEP_TAG"
+            # The step never reached its restart, so it took no backup of its
+            # own, whatever it planned: step 1's archive is the one there is,
+            # named while it is still on disk.
+            if [ -n "${UPGRADE_BACKUP:-}" ] && [ -f "$UPGRADE_BACKUP" ]; then
+                printf "This upgrade's one backup, %s, taken at step 1, is on disk for a manual recovery (docs/BACKUP.md).\n" "$UPGRADE_BACKUP"
+            elif [ -n "${UPGRADE_BACKUP:-}" ]; then
+                printf "This upgrade's one backup, %s, taken at step 1, is no longer on disk: no pre-upgrade backup archive remains under %s.\n" "$UPGRADE_BACKUP" "$OPS_ROOT/backups"
+            fi
+        else
+            printf 'The step stopped before it replaced hashd: this machine is on %s.\n' "$finished"
+        fi
+        printf 'Correct the reported error, then continue the upgrade: %s\n' "$UPGRADE_RERUN"
+    } >&2
+    return "$status"
+}
+
+# install_restart <log> <skip backup>: run install_release's restart of
+# $HASHD_BIN, streamed and kept in <log>, and return its exit status. With
+# <skip backup> set (a later step of a multi-step upgrade) the restart skips
+# its archive with --skip-backup. A restart that refuses that flag
+# (restart.skip_backup, read from its source line as install_release reads its
+# other refusals) has nothing to back up and has stopped nothing yet: run the
+# same restart again without the flag, which then creates no archive either.
+install_restart() {
+    local args=(restart --in-place-upgrade --reclaim-port) status
+    [ -z "$2" ] || args+=(--skip-backup)
+    HASHD_PREVIOUS_LOCATION="$PREVIOUS_LOCATION" \
+    HASHD_PREVIOUS_BUILD_ID="${PREVIOUS_LOCATION:+$PREVIOUS_LOCATION/build-identity}" \
+        "$HASHD_BIN" "${args[@]}" </dev/null 2>&1 | tee "$1"
+    status=${PIPESTATUS[0]}
+    if [ "$status" -ne 0 ] && [ -n "$2" ] &&
+        grep -Eq '^[[:space:]]*--> restart\.skip_backup[[:space:]]*$' "$1"; then
+        install_restart "$1" ""
+        return
+    fi
+    return "$status"
+}
+
+# upgrade_archives: the upgrade archives under $OPS_ROOT/backups, one per line.
+upgrade_archives() {
+    local archive
+    for archive in "$OPS_ROOT"/backups/hashd-backup-*.tar.gz; do
+        [ ! -e "$archive" ] || printf '%s\n' "$archive"
+    done
+}
+
 # setup.sh and installer tests source definitions without running installation.
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ "${BASH_SOURCE[0]}" != "$0" ]; then
     return 0
@@ -1557,13 +1812,15 @@ ASSUME_YES=0
 WITHOUT_BROWSER=0
 WITHOUT_SERVICE=0
 REQUESTED_TAG=""
-INSTALL_USAGE="Usage: install.sh [--replace-install] [--without-browser] [--without-service] [--version <tag>]"
+INSTALL_USAGE="Usage: install.sh [--replace-install] [--without-browser] [--without-service] [--yes] [--version <tag>]"
 while [ $# -gt 0 ]; do
     case "$1" in
         --replace-install) REPLACE_INSTALL=1 ;;
         --without-browser) WITHOUT_BROWSER=1 ;;
         --without-service) WITHOUT_SERVICE=1 ;;
-        # Answers yes to running `hashd browser setup`; never authorizes replacement.
+        # Answers yes to running `hashd browser setup` and to upgrading through
+        # the releases in between (confirm_upgrade_chain); never authorizes
+        # replacement (--replace-install).
         -y|--yes) ASSUME_YES=1 ;;
         --version)
             # The tag as published (v0.12.0); a missing "v" is not added.
@@ -1744,310 +2001,390 @@ fi
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-# --- Resolve wheel names (downloaded via direct release-asset CDN URLs) ---
-# The core wheel is a pure-Python carrier for per-platform Go binaries:
-# python tag py3-none, platform tag set explicitly by the release build
-# (HASHD_WHEEL_PLAT). macOS ships an arm64 wheel (Apple Silicon; the Go
-# binaries are single-arch). Names are constructed from the version +
-# platform so downloads use direct CDN URLs (no GitHub API).
-ABI_TAG="py3-none"
-VERSION="${RELEASE_TAG#v}"
-if [ "$PLATFORM" = "macosx" ]; then
-    WHEEL_PLATFORM="macosx_11_0_arm64"
-else
-    WHEEL_PLATFORM="${PLATFORM}_${MACHINE}"
-fi
+# install_release <tag>: install one release over this machine, from its
+# wheels through the restart that migrates and starts it: derive the wheel
+# names, download them into $WORK_DIR, ask the release whether it can upgrade
+# this machine, install the browser runtime, preserve the previous build,
+# replace the wheels, install the external tools from <tag>, configure the
+# owner and the service, and restart. Sets RELEASE_TAG, VERSION, WHEEL and the
+# other per-release globals the helpers above read. A refusal or failure exits
+# the installer, as each step always has. The once-per-run steps (the doctor
+# report, the forge notes, the shell-reload advice and the browser outcome)
+# stay after the call.
+install_release() {
+    RELEASE_TAG="$1"
+    # Non-empty for a later step of a multi-step upgrade, whose restart skips
+    # its backup: the upgrade's one backup is the first step's archive.
+    local skip_backup="${2:-}"
+    # How far this release got in replacing the installed hashd, for
+    # upgrade_step_outcome's report: "", installing, replaced.
+    UPGRADE_REPLACING=""
+    # Each release installs with its own install-tools.sh and vendor locks, not
+    # those an earlier step of a multi-step upgrade fetched into $WORK_DIR.
+    rm -rf "$WORK_DIR/scripts" "$WORK_DIR/vendor"
+    # --- Resolve wheel names (downloaded via direct release-asset CDN URLs) ---
+    VERSION="${RELEASE_TAG#v}"
+    WHEEL="$(core_wheel_name "$VERSION")"
+    BOT_WHEEL="hashd_bot_telegram-${VERSION}-py3-none-any.whl"
+    FIGMA_WHEEL="hashd_connector_figma-${VERSION}-py3-none-any.whl"
+    GITHUB_CONNECTOR_WHEEL="hashd_connector_github-${VERSION}-py3-none-any.whl"
+    JIRA_WHEEL="hashd_connector_jira-${VERSION}-py3-none-any.whl"
+    CONFLUENCE_WHEEL="hashd_connector_confluence-${VERSION}-py3-none-any.whl"
+    AZURE_WHEEL="hashd_connector_azure_devops-${VERSION}-py3-none-any.whl"
+    CLICKUP_WHEEL="hashd_connector_clickup-${VERSION}-py3-none-any.whl"
+    LINEAR_WHEEL="hashd_connector_linear-${VERSION}-py3-none-any.whl"
+    NOTION_WHEEL="hashd_connector_notion-${VERSION}-py3-none-any.whl"
+    TUI_WHEEL="hashd_tui-${VERSION}-py3-none-any.whl"
+    CLIENT_WHEEL="hashd_client-${VERSION}-py3-none-any.whl"
+    # The release's lock-resolved dependency versions, published from v0.11.1 on.
+    # When the release publishes them, both install paths apply them (uv
+    # --constraints, pip --constraint) so a fresh install never substitutes a newer
+    # dependency release the candidate was not tested with. An older release has
+    # no constraints file: CONSTRAINTS stays empty, the file is not downloaded and
+    # the release installs as its own installer installed it.
+    CONSTRAINTS=""
+    if release_publishes_constraints "$VERSION"; then
+        CONSTRAINTS="hashd-constraints-${VERSION}.txt"
+    fi
 
-WHEEL="hashd-${VERSION}-${ABI_TAG}-${WHEEL_PLATFORM}.whl"
-BOT_WHEEL="hashd_bot_telegram-${VERSION}-py3-none-any.whl"
-FIGMA_WHEEL="hashd_connector_figma-${VERSION}-py3-none-any.whl"
-GITHUB_CONNECTOR_WHEEL="hashd_connector_github-${VERSION}-py3-none-any.whl"
-JIRA_WHEEL="hashd_connector_jira-${VERSION}-py3-none-any.whl"
-CONFLUENCE_WHEEL="hashd_connector_confluence-${VERSION}-py3-none-any.whl"
-AZURE_WHEEL="hashd_connector_azure_devops-${VERSION}-py3-none-any.whl"
-CLICKUP_WHEEL="hashd_connector_clickup-${VERSION}-py3-none-any.whl"
-LINEAR_WHEEL="hashd_connector_linear-${VERSION}-py3-none-any.whl"
-NOTION_WHEEL="hashd_connector_notion-${VERSION}-py3-none-any.whl"
-TUI_WHEEL="hashd_tui-${VERSION}-py3-none-any.whl"
-CLIENT_WHEEL="hashd_client-${VERSION}-py3-none-any.whl"
-# The release's lock-resolved dependency versions, published from v0.11.1 on.
-# When the release publishes them, both install paths apply them (uv
-# --constraints, pip --constraint) so a fresh install never substitutes a newer
-# dependency release the candidate was not tested with. An older release has
-# no constraints file: CONSTRAINTS stays empty, the file is not downloaded and
-# the release installs as its own installer installed it.
-CONSTRAINTS=""
-if release_publishes_constraints "$VERSION"; then
-    CONSTRAINTS="hashd-constraints-${VERSION}.txt"
-fi
+    # Download via direct release-asset CDN URLs (download_release_asset); the
+    # core wheel is already here from plan_upgrade.
+    step "Downloading wheels"
+    # The constraints file, when the release publishes one, rides the same loop,
+    # CDN base and retry policy as the wheels. Only its failure diagnostic is
+    # distinct, so the report names the asset that actually failed to download. It
+    # is in the loop only for a release that has it, so its failure is a network one.
+    for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL" ${CONSTRAINTS:+"$CONSTRAINTS"}; do
+        _download_source="install.wheel_download"
+        _download_cause=", or no wheel was published for this platform ($PLATFORM/$MACHINE)"
+        case "$_wheel" in
+            "$CONSTRAINTS")
+                _download_source="install.constraints_download"
+                _download_cause=""
+                ;;
+        esac
+        download_release_asset "$RELEASE_TAG" "$_wheel" "$_download_source" "$_download_cause"
+    done
 
-# Download via direct release-asset CDN URLs -- no api.github.com, so immune to
-# the unauthenticated 60/hr limit that fresh boxes (no `gh` yet) used to hit.
-#
-# An interactive terminal gets a per-wheel progress bar -- the hashd wheel is
-# ~170MB and otherwise downloads in total silence (looks hung). A non-TTY run
-# (CI / piped logs) stays quiet but still surfaces curl's error (-sS). --retry
-# absorbs a transient CDN blip on any single wheel; without it one failed fetch
-# aborts the whole install. No --max-time: the hashd wheel is large and must not
-# be cut off mid-download.
-step "Downloading wheels"
-if [ -t 2 ]; then
-    _curl_dl=(--progress-bar)
-else
-    _curl_dl=(-sS)
-fi
-DL_BASE="https://github.com/$REPO/releases/download/$RELEASE_TAG"
-# The constraints file, when the release publishes one, rides the same loop,
-# CDN base and retry policy as the wheels. Only its failure diagnostic is
-# distinct, so the report names the asset that actually failed to download. It
-# is in the loop only for a release that has it, so its failure is a network one.
-for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL" ${CONSTRAINTS:+"$CONSTRAINTS"}; do
-    printf '  %s\n' "$_wheel"
-    _download_source="install.wheel_download"
-    _download_cause=", or no wheel was published for this platform ($PLATFORM/$MACHINE)"
-    case "$_wheel" in
-        "$CONSTRAINTS")
-            _download_source="install.constraints_download"
-            _download_cause=""
-            ;;
+    # Resolve to absolute paths for the install step (the loop verified each download).
+    WHEEL="$WORK_DIR/$WHEEL"
+    BOT_WHEEL="$WORK_DIR/$BOT_WHEEL"
+    FIGMA_WHEEL="$WORK_DIR/$FIGMA_WHEEL"
+    GITHUB_CONNECTOR_WHEEL="$WORK_DIR/$GITHUB_CONNECTOR_WHEEL"
+    JIRA_WHEEL="$WORK_DIR/$JIRA_WHEEL"
+    CONFLUENCE_WHEEL="$WORK_DIR/$CONFLUENCE_WHEEL"
+    AZURE_WHEEL="$WORK_DIR/$AZURE_WHEEL"
+    CLICKUP_WHEEL="$WORK_DIR/$CLICKUP_WHEEL"
+    LINEAR_WHEEL="$WORK_DIR/$LINEAR_WHEEL"
+    NOTION_WHEEL="$WORK_DIR/$NOTION_WHEEL"
+    TUI_WHEEL="$WORK_DIR/$TUI_WHEEL"
+    CLIENT_WHEEL="$WORK_DIR/$CLIENT_WHEEL"
+    CONSTRAINTS="${CONSTRAINTS:+$WORK_DIR/$CONSTRAINTS}"
+
+    ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/confluence/azure/clickup/linear/notion connectors + TUI"
+
+    # Forge CLIs (gh, glab, bkt, tea) are installed further down by
+    # scripts/install-tools.sh, which owns every vendored tool and its pin.
+    # Nothing between here and there needs one.
+
+    # --- Ask the release whether it can upgrade this machine ---
+    upgrade_check_status=0
+    check_release_upgrade "$WHEEL" "$VERSION" || upgrade_check_status=$?
+    if [ "$upgrade_check_status" -ne 0 ]; then
+        printf '\nNothing was replaced: an installed hashd, its tools and its running server are as they were.\n' >&2
+        exit "$upgrade_check_status"
+    fi
+
+    # --- Install the browser runtime ---
+    # Against the staged release, before the wheels and the other tools replace
+    # the installed ones, so that a stop here leaves an installed hashd, its tools
+    # and its running server as they were. Use the selected release's installer
+    # and npm lock, not moving main. Browser binaries remain install-time upstream
+    # downloads, never wheel payloads.
+    TOOLS_BASE_URL="https://raw.githubusercontent.com/$REPO/$RELEASE_TAG"
+    TOOLS_OS="$PLATFORM"
+    if [ "$TOOLS_OS" = "macosx" ]; then
+        TOOLS_OS="darwin"
+    fi
+    TOOLS_ARCH="$MACHINE"
+    case "$TOOLS_ARCH" in
+        x86_64) TOOLS_ARCH="amd64" ;;
+        aarch64) TOOLS_ARCH="arm64" ;;
     esac
-    if ! curl -fL --connect-timeout 20 --retry 3 --retry-delay 2 \
-            "${_curl_dl[@]}" -o "$WORK_DIR/$_wheel" "$DL_BASE/$_wheel"; then
-        die "Could not download $_wheel" \
-            "$_download_source" \
-            "Failed to download $_wheel from the $RELEASE_TAG release.\nThis is a direct CDN download (no GitHub API), so it usually means no network access$_download_cause." \
-            "Check the release assets: https://github.com/$REPO/releases/tag/$RELEASE_TAG" \
+    install_browser "$TOOLS_BASE_URL" "$TOOLS_OS" "$TOOLS_ARCH"
+
+    # --- Install hashd wheels ---
+    # Snapshot the actual prior installation before either wheel replacement or
+    # external-tool refresh. Only restart receives this handoff; normal startup
+    # continues to resolve the replacement installation. A --skip-backup
+    # restart (skip_backup) never selects a recovery build, so it preserves none.
+    previous_launcher="$(hashd_launcher)"
+    PREVIOUS_LOCATION="$([ -n "$skip_backup" ] || hashd_install_preserve "$previous_launcher")"
+    trap hashd_install_packaged_outcome EXIT
+    # install_via_* sets it to "replaced" once the core wheel is installed.
+    UPGRADE_REPLACING=installing
+    # Either pipx (healthy existing toolchain) or uv (provides Python 3.11+ and the
+    # install mechanism on a bare box). Both land entry points in ~/.local/bin.
+    if [ "$INSTALL_VIA" = "uv" ]; then
+        install_via_uv
+    else
+        install_via_pipx
+    fi
+
+    mkdir -p "$OPS_ROOT"/{projects,workstreams,worktrees,runs,locks,cache,secrets,config}
+    if [ "$INSTALL_VIA" = "pipx" ]; then
+        promote_pipx_binary hashd || true
+        promote_pipx_binary wf || true
+        promote_pipx_binary ha || true
+        promote_pipx_binary hashd-server || true
+    fi
+    if [ ! -x "$HASHD_BIN" ]; then
+        # uv tool install puts entry points directly in ~/.local/bin; pipx puts
+        # them there via the promote step above. Resolve whatever is on PATH.
+        if command -v hashd &>/dev/null; then
+            HASHD_BIN="$(command -v hashd)"
+        fi
+    fi
+    if [ ! -x "$HASHD_BIN" ]; then
+        die "Installed hashd not found on PATH" \
+            "install.hashd_missing" \
+            "hashd installed but the hashd entry point is not at $HASHD_BIN and not on PATH.\nInstall method: $INSTALL_VIA." \
+            "Open a new shell or run: export PATH=\"\$HOME/.local/bin:\$PATH\"" \
             "Then re-run: $INSTALL_RERUN"
     fi
-done
+    bin_dir="$(dirname "$HASHD_BIN")"
+    hashd_install_record "$HASHD_BIN" "$OPS_ROOT"
+    ln -sf hashd "$bin_dir/wf"
+    ln -sf hashd "$bin_dir/ha"
 
-# Resolve to absolute paths for the install step (the loop verified each download).
-WHEEL="$WORK_DIR/$WHEEL"
-BOT_WHEEL="$WORK_DIR/$BOT_WHEEL"
-FIGMA_WHEEL="$WORK_DIR/$FIGMA_WHEEL"
-GITHUB_CONNECTOR_WHEEL="$WORK_DIR/$GITHUB_CONNECTOR_WHEEL"
-JIRA_WHEEL="$WORK_DIR/$JIRA_WHEEL"
-CONFLUENCE_WHEEL="$WORK_DIR/$CONFLUENCE_WHEEL"
-AZURE_WHEEL="$WORK_DIR/$AZURE_WHEEL"
-CLICKUP_WHEEL="$WORK_DIR/$CLICKUP_WHEEL"
-LINEAR_WHEEL="$WORK_DIR/$LINEAR_WHEEL"
-NOTION_WHEEL="$WORK_DIR/$NOTION_WHEEL"
-TUI_WHEEL="$WORK_DIR/$TUI_WHEEL"
-CLIENT_WHEEL="$WORK_DIR/$CLIENT_WHEEL"
-CONSTRAINTS="${CONSTRAINTS:+$WORK_DIR/$CONSTRAINTS}"
+    # uv/pipx wire the entry-points dir onto PATH for bash, but not reliably for
+    # zsh -- so hashd/wf land in ~/.local/bin yet read as command-not-found in a
+    # fresh macOS (zsh) terminal. Persist it into the zsh rc too.
+    ensure_dir_on_path "$bin_dir" "# hashd bin dir (managed by hashd install scripts)"
 
-ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/confluence/azure/clickup/linear/notion connectors + TUI"
+    install_completions
 
-# Forge CLIs (gh, glab, bkt, tea) are installed further down by
-# scripts/install-tools.sh, which owns every vendored tool and its pin.
-# Nothing between here and there needs one.
+    # --- Install external tools (gitleaks, git-delta, ...) ---
+    # Use the selected release's installer, not moving main. The browser runtime
+    # was installed before the wheels.
+    step "Installing external tools (gitleaks, git-delta, ripgrep, forge CLIs)"
+    # Wire the bundled-tools dir onto PATH before the install runs, so the freshly
+    # dropped gitleaks/delta binaries resolve as bare commands everywhere (the
+    # user's shell and any subprocess), not just via hashd's tools-dir-aware code.
+    ensure_tools_dir_on_path
+    install_external_tools "$TOOLS_BASE_URL" "$TOOLS_OS" "$TOOLS_ARCH"
 
-# --- Ask the release whether it can upgrade this machine ---
-check_release_upgrade
+    # Existing databases stay untouched until restart has passed its read-only
+    # prechecks and stopped the old server. Fresh owner bootstrap creates its DB.
 
-# --- Install the browser runtime ---
-# Against the staged release, before the wheels and the other tools replace
-# the installed ones, so that a stop here leaves an installed hashd, its tools
-# and its running server as they were. Use the selected release's installer
-# and npm lock, not moving main. Browser binaries remain install-time upstream
-# downloads, never wheel payloads.
-TOOLS_BASE_URL="https://raw.githubusercontent.com/$REPO/$RELEASE_TAG"
-TOOLS_OS="$PLATFORM"
-if [ "$TOOLS_OS" = "macosx" ]; then
-    TOOLS_OS="darwin"
-fi
-TOOLS_ARCH="$MACHINE"
-case "$TOOLS_ARCH" in
-    x86_64) TOOLS_ARCH="amd64" ;;
-    aarch64) TOOLS_ARCH="arm64" ;;
-esac
-install_browser "$TOOLS_BASE_URL" "$TOOLS_OS" "$TOOLS_ARCH"
-
-# --- Install hashd wheels ---
-# Snapshot the actual prior installation before either wheel replacement or
-# external-tool refresh. Only restart receives this handoff; normal startup
-# continues to resolve the replacement installation.
-previous_launcher="$(hashd_launcher)"
-PREVIOUS_LOCATION="$(hashd_install_preserve "$previous_launcher")"
-trap hashd_install_packaged_outcome EXIT
-# Either pipx (healthy existing toolchain) or uv (provides Python 3.11+ and the
-# install mechanism on a bare box). Both land entry points in ~/.local/bin.
-if [ "$INSTALL_VIA" = "uv" ]; then
-    install_via_uv
-else
-    install_via_pipx
-fi
-
-mkdir -p "$OPS_ROOT"/{projects,workstreams,worktrees,runs,locks,cache,secrets,config}
-if [ "$INSTALL_VIA" = "pipx" ]; then
-    promote_pipx_binary hashd || true
-    promote_pipx_binary wf || true
-    promote_pipx_binary ha || true
-    promote_pipx_binary hashd-server || true
-fi
-if [ ! -x "$HASHD_BIN" ]; then
-    # uv tool install puts entry points directly in ~/.local/bin; pipx puts
-    # them there via the promote step above. Resolve whatever is on PATH.
-    if command -v hashd &>/dev/null; then
-        HASHD_BIN="$(command -v hashd)"
-    fi
-fi
-if [ ! -x "$HASHD_BIN" ]; then
-    die "Installed hashd not found on PATH" \
-        "install.hashd_missing" \
-        "hashd installed but the hashd entry point is not at $HASHD_BIN and not on PATH.\nInstall method: $INSTALL_VIA." \
-        "Open a new shell or run: export PATH=\"\$HOME/.local/bin:\$PATH\"" \
-        "Then re-run: $INSTALL_RERUN"
-fi
-bin_dir="$(dirname "$HASHD_BIN")"
-hashd_install_record "$HASHD_BIN" "$OPS_ROOT"
-ln -sf hashd "$bin_dir/wf"
-ln -sf hashd "$bin_dir/ha"
-
-# uv/pipx wire the entry-points dir onto PATH for bash, but not reliably for
-# zsh -- so hashd/wf land in ~/.local/bin yet read as command-not-found in a
-# fresh macOS (zsh) terminal. Persist it into the zsh rc too.
-ensure_dir_on_path "$bin_dir" "# hashd bin dir (managed by hashd install scripts)"
-
-install_completions
-
-# --- Install external tools (gitleaks, git-delta, ...) ---
-# Use the selected release's installer, not moving main. The browser runtime
-# was installed before the wheels.
-step "Installing external tools (gitleaks, git-delta, ripgrep, forge CLIs)"
-# Wire the bundled-tools dir onto PATH before the install runs, so the freshly
-# dropped gitleaks/delta binaries resolve as bare commands everywhere (the
-# user's shell and any subprocess), not just via hashd's tools-dir-aware code.
-ensure_tools_dir_on_path
-install_external_tools "$TOOLS_BASE_URL" "$TOOLS_OS" "$TOOLS_ARCH"
-
-# Existing databases stay untouched until restart has passed its read-only
-# prechecks and stopped the old server. Fresh owner bootstrap creates its DB.
-
-step "Configuring owner identity"
-# hashd-server fails closed when no user is configured, so the first user -- the
-# active, keyless owner (the solo default identity) -- is created before the
-# server starts. This installer is non-interactive (curl | bash), so the owner is
-# derived from git config, falling back to $USER@host. Idempotent: skip if any
-# user already exists.
-#
-# A machine paired to a REMOTE server has no local server to own: its ops dir
-# is inert, the owner would be created in a database nothing reads, and a
-# failure here would abort an install that is otherwise complete. Skip it and
-# say why.
-if remote_server_paired; then
-    ok "Paired to a remote server ($HASHD_SERVER_URL) -- no local owner needed"
-elif [ -f "$OPS_ROOT/hashd.db" ]; then
-    ok "Existing server database -- restart checks and migrates it after stopping the old server"
-else
-    OWNER_NAME="$(git config --global user.name 2>/dev/null || true)"
-    OWNER_EMAIL="$(git config --global user.email 2>/dev/null || true)"
-    [ -n "$OWNER_EMAIL" ] || OWNER_EMAIL="${USER:-hashd}@$(hostname -s 2>/dev/null || echo localhost)"
-    [ -n "$OWNER_NAME" ] || OWNER_NAME="${USER:-hashd}"
-    OWNER_ERR=""
-    if [ -n "$OWNER_NAME" ]; then
-        OWNER_ERR="$("$HASHD_BIN" admin user add "$OWNER_EMAIL" --name "$OWNER_NAME" 2>&1)" || OWNER_ADD_FAILED=1
+    step "Configuring owner identity"
+    # hashd-server fails closed when no user is configured, so the first user -- the
+    # active, keyless owner (the solo default identity) -- is created before the
+    # server starts. This installer is non-interactive (curl | bash), so the owner is
+    # derived from git config, falling back to $USER@host. Idempotent: skip if any
+    # user already exists.
+    #
+    # A machine paired to a REMOTE server has no local server to own: its ops dir
+    # is inert, the owner would be created in a database nothing reads, and a
+    # failure here would abort an install that is otherwise complete. Skip it and
+    # say why.
+    if remote_server_paired; then
+        ok "Paired to a remote server ($HASHD_SERVER_URL) -- no local owner needed"
+    elif [ -f "$OPS_ROOT/hashd.db" ]; then
+        EXISTING_SERVER_DB=1
+        ok "Existing server database -- restart checks and migrates it after stopping the old server"
     else
-        OWNER_ERR="$("$HASHD_BIN" admin user add "$OWNER_EMAIL" 2>&1)" || OWNER_ADD_FAILED=1
+        OWNER_NAME="$(git config --global user.name 2>/dev/null || true)"
+        OWNER_EMAIL="$(git config --global user.email 2>/dev/null || true)"
+        [ -n "$OWNER_EMAIL" ] || OWNER_EMAIL="${USER:-hashd}@$(hostname -s 2>/dev/null || echo localhost)"
+        [ -n "$OWNER_NAME" ] || OWNER_NAME="${USER:-hashd}"
+        OWNER_ERR=""
+        if [ -n "$OWNER_NAME" ]; then
+            OWNER_ERR="$("$HASHD_BIN" admin user add "$OWNER_EMAIL" --name "$OWNER_NAME" 2>&1)" || OWNER_ADD_FAILED=1
+        else
+            OWNER_ERR="$("$HASHD_BIN" admin user add "$OWNER_EMAIL" 2>&1)" || OWNER_ADD_FAILED=1
+        fi
+        if [ -n "${OWNER_ADD_FAILED:-}" ]; then
+            # Hard-fail: hashd-server fails closed without an owner, so a swallowed
+            # failure here just surfaces later as a dead server. Better to abort the
+            # install loudly with the exact recovery command.
+            die "could not provision the hashd owner" \
+                "install.owner" \
+                "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_ERR}" \
+                "Create it manually, then re-run the installer: $HASHD_BIN admin user add $OWNER_EMAIL" \
+                ${REQUESTED_TAG:+"Then re-run: $INSTALL_RERUN"}
+        fi
+        ok "Owner: $OWNER_EMAIL"
     fi
-    if [ -n "${OWNER_ADD_FAILED:-}" ]; then
-        # Hard-fail: hashd-server fails closed without an owner, so a swallowed
-        # failure here just surfaces later as a dead server. Better to abort the
-        # install loudly with the exact recovery command.
-        die "could not provision the hashd owner" \
-            "install.owner" \
-            "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_ERR}" \
-            "Create it manually, then re-run the installer: $HASHD_BIN admin user add $OWNER_EMAIL" \
-            ${REQUESTED_TAG:+"Then re-run: $INSTALL_RERUN"}
-    fi
-    ok "Owner: $OWNER_EMAIL"
-fi
 
-step "Starting hashd services"
-# `hashd restart` brings up Prefect + worker and registers the INSTALL-OWNED
-# infrastructure, including the housekeeping cron, on this first pass -- it
-# waits for Prefect's deployment API to accept writes before reporting success,
-# so a fresh install no longer needs a warm second restart to land housekeeping.
-# On convergence failure we retry once with output, and `set -e`
-# makes a second failure abort the install with the restart diagnostic. A failed
-# restart means the install-owned infrastructure did not converge -- that is a
-# genuinely broken install, so we stop here rather than print a misleading
-# success.
-#
-# Two explicit controls, and deliberately neither --yes nor --force:
-#   --in-place-upgrade  says this restart stands in for the installer's steps.
-#                       A packaged install never trips the manual-upgrade gate,
-#                       but this flag is also what tells a refusal that it
-#                       leaves an INCOMPLETE UPGRADE -- by this line the new
-#                       binaries are in place -- so the
-#                       refusal names the command that finishes it.
-#   --reclaim-port      authorizes killing an unrecognized process that still
-#                       holds the hashd-server port as the server starts. The
-#                       installer runs headless, where the start path refuses
-#                       rather than kills without it.
-# Without --force the restart puts a restart hold in force and WAITS, with no
-# limit of its own, until running work reaches a stopping point: an unattended
-# install interrupts nothing. The wait prints progress the whole time, so the
-# output is streamed rather than captured -- a captured wait would look like a
-# frozen install for as long as a merge or an agent stage takes.
-#
-# Pending upgrade work is backed up online under the same lifecycle lock and
-# restart hold. Start and completed-archive reports precede shutdown; snapshot
-# verification, compression and durable publication finish before services stop.
-# The archive restores databases/checkpoint/markers only: keep this installation's
-# keys, configuration, project files and retained previous build for recovery.
-#
-# The first attempt's output is also kept so terminal failures can be
-# distinguished from convergence failures, which are worth a retry:
-#   - a migration failure (restart.migration_failed): stop this invocation.
-#     Repeating a migration immediately can undo recovery; its classification
-#     does not depend on whether any services are available.
-#   - startup or workflow release remains unresolved
-#     (restart.release_unconfirmed): preserve the retained build and stop.
-#   - a refusal: the restart hold could not be put in force
-#     (restart.hold_unavailable), --force was asked for without a terminal
-#     (restart.force_headless), or this upgrade replaces the Temporal store
-#     and open work it would lose must finish first
-#     (upgrade.M024_temporal_store_wipe), or the databases are older than this
-#     release upgrades (db.migrate.below_minimum; check_release_upgrade stops a
-#     release that has upgrade-check before this point, so only one published
-#     before it reaches here). Not a convergence failure; re-running
-#     the identical command refuses again until that work is done. Print nothing more (the refusal is
-#     already on screen and names the command that finishes this install) and
-#     stop. Detected on the Diagnostic's source tag rather than its prose.
-#   - anything else. Retry once with output, exactly as before.
-#
-# A long wait is neither: the command has not exited, so there is nothing to
-# retry. Both attempts read stdin from /dev/null so the restart is headless on
-# either invocation style.
-#
-# The server is registered as its user service first, so this restart runs it
-# under the service; a refusal stops the install here, before the restart.
-hashd_install_service "$HASHD_BIN"
-restart_log="$(mktemp)"
-set +e
-HASHD_PREVIOUS_LOCATION="$PREVIOUS_LOCATION" \
-HASHD_PREVIOUS_BUILD_ID="${PREVIOUS_LOCATION:+$PREVIOUS_LOCATION/build-identity}" \
-    "$HASHD_BIN" restart --in-place-upgrade --reclaim-port </dev/null 2>&1 | tee "$restart_log"
-restart_status=${PIPESTATUS[0]}
-set -e
-if [ "$restart_status" -ne 0 ]; then
-    if grep -Eq '^[[:space:]]*--> restart\.(migration_failed|release_unconfirmed)[[:space:]]*$' "$restart_log" ||
-        grep -q 'restart\.hold_unavailable\|restart\.force_headless\|upgrade\.M024_temporal_store_wipe\|db\.migrate\.below_minimum' "$restart_log"; then
-        rm -f "$restart_log"
-        exit 1
+    step "Starting hashd services"
+    # `hashd restart` brings up Prefect + worker and registers the INSTALL-OWNED
+    # infrastructure, including the housekeeping cron, on this first pass -- it
+    # waits for Prefect's deployment API to accept writes before reporting success,
+    # so a fresh install no longer needs a warm second restart to land housekeeping.
+    # On convergence failure we retry once with output, and `set -e`
+    # makes a second failure abort the install with the restart diagnostic. A failed
+    # restart means the install-owned infrastructure did not converge -- that is a
+    # genuinely broken install, so we stop here rather than print a misleading
+    # success.
+    #
+    # Two explicit controls, and deliberately neither --yes nor --force:
+    #   --in-place-upgrade  says this restart stands in for the installer's steps.
+    #                       A packaged install never trips the manual-upgrade gate,
+    #                       but this flag is also what tells a refusal that it
+    #                       leaves an INCOMPLETE UPGRADE -- by this line the new
+    #                       binaries are in place -- so the
+    #                       refusal names the command that finishes it.
+    #   --reclaim-port      authorizes killing an unrecognized process that still
+    #                       holds the hashd-server port as the server starts. The
+    #                       installer runs headless, where the start path refuses
+    #                       rather than kills without it.
+    # Without --force the restart puts a restart hold in force and WAITS, with no
+    # limit of its own, until running work reaches a stopping point: an unattended
+    # install interrupts nothing. The wait prints progress the whole time, so the
+    # output is streamed rather than captured -- a captured wait would look like a
+    # frozen install for as long as a merge or an agent stage takes.
+    #
+    # Pending upgrade work is backed up online under the same lifecycle lock and
+    # restart hold. Start and completed-archive reports precede shutdown; snapshot
+    # verification, compression and durable publication finish before services stop.
+    # The archive restores databases/checkpoint/markers only: keep this installation's
+    # keys, configuration, project files and retained previous build for recovery.
+    #
+    # The first attempt's output is also kept so terminal failures can be
+    # distinguished from convergence failures, which are worth a retry:
+    #   - a migration failure (restart.migration_failed): stop this invocation.
+    #     Repeating a migration immediately can undo recovery; its classification
+    #     does not depend on whether any services are available.
+    #   - startup or workflow release remains unresolved
+    #     (restart.release_unconfirmed): preserve the retained build and stop.
+    #   - a refusal: the restart hold could not be put in force
+    #     (restart.hold_unavailable), --force was asked for without a terminal
+    #     (restart.force_headless), or this upgrade replaces the Temporal store
+    #     and open work it would lose must finish first
+    #     (upgrade.M024_temporal_store_wipe), or the databases are older than this
+    #     release upgrades (db.migrate.below_minimum; check_release_upgrade stops a
+    #     release that has upgrade-check before this point, so only one published
+    #     before it reaches here). Not a convergence failure; re-running
+    #     the identical command refuses again until that work is done. Print nothing more (the refusal is
+    #     already on screen and names the command that finishes this install) and
+    #     stop. Detected on the Diagnostic's source tag rather than its prose.
+    #   - anything else. Retry once with output, exactly as before.
+    #
+    # A long wait is neither: the command has not exited, so there is nothing to
+    # retry. Both attempts read stdin from /dev/null so the restart is headless on
+    # either invocation style.
+    #
+    # The server is registered as its user service first, so this restart runs it
+    # under the service; a refusal stops the install here, before the restart.
+    hashd_install_service "$HASHD_BIN"
+    #
+    # A later step of a multi-step upgrade (skip_backup) restarts with
+    # --skip-backup, and again without it when the release refuses the flag
+    # (install_restart). Its retry does the same: a first attempt that migrated
+    # before it failed leaves nothing to back up.
+    restart_log="$(mktemp)"
+    set +e
+    install_restart "$restart_log" "$skip_backup"
+    restart_status=$?
+    set -e
+    if [ "$restart_status" -ne 0 ]; then
+        if grep -Eq '^[[:space:]]*--> restart\.(migration_failed|release_unconfirmed)[[:space:]]*$' "$restart_log" ||
+            grep -q 'restart\.hold_unavailable\|restart\.force_headless\|upgrade\.M024_temporal_store_wipe\|db\.migrate\.below_minimum' "$restart_log"; then
+            rm -f "$restart_log"
+            exit 1
+        fi
+        printf '%s   first restart did not converge; retrying with output...%s\n' "$C_DIM" "$C_RESET"
+        if [ -n "$skip_backup" ]; then
+            install_restart "$restart_log" "$skip_backup" || { restart_status=$?; rm -f "$restart_log"; exit "$restart_status"; }
+        else
+            rm -f "$restart_log"
+            HASHD_PREVIOUS_LOCATION="$PREVIOUS_LOCATION" \
+            HASHD_PREVIOUS_BUILD_ID="${PREVIOUS_LOCATION:+$PREVIOUS_LOCATION/build-identity}" \
+                "$HASHD_BIN" restart --in-place-upgrade --reclaim-port </dev/null
+        fi
     fi
-    printf '%s   first restart did not converge; retrying with output...%s\n' "$C_DIM" "$C_RESET"
     rm -f "$restart_log"
-    HASHD_PREVIOUS_LOCATION="$PREVIOUS_LOCATION" \
-    HASHD_PREVIOUS_BUILD_ID="${PREVIOUS_LOCATION:+$PREVIOUS_LOCATION/build-identity}" \
-        "$HASHD_BIN" restart --in-place-upgrade --reclaim-port </dev/null
-fi
-rm -f "$restart_log"
-ok "hashd installed"
-ok "Services started"
+    ok "hashd installed"
+    ok "Services started"
 
-printf '\n%s+ Installed hashd %s%s\n\n' "${C_GREEN}${C_BOLD}" "$RELEASE_TAG" "$C_RESET"
+    printf '\n%s+ Installed hashd %s%s\n\n' "${C_GREEN}${C_BOLD}" "$RELEASE_TAG" "$C_RESET"
+}
+
+# --- Plan the releases to install ---
+# A machine whose databases the release asked for cannot upgrade (they are
+# older than its floor) upgrades through the releases in between, after one
+# question; any other machine installs that release alone, as before.
+WANTED_TAG="$RELEASE_TAG"
+plan_upgrade "$WANTED_TAG"
+UPGRADE_TOTAL=$((${#UPGRADE_STEPS[@]} + 1))
+if [ "$UPGRADE_TOTAL" -gt 1 ]; then
+    confirm_upgrade_chain "$WANTED_TAG"
+    # The installed release, before step 1 replaces it, for
+    # upgrade_step_outcome; empty when its version cannot be read. The
+    # installed hashd is the first launcher present, as hashd_install_preserve
+    # finds it: it need not be the one the selected install method writes.
+    UPGRADE_ORIGINAL=""
+    while IFS= read -r _launcher; do
+        if [ -e "$_launcher" ] || [ -L "$_launcher" ]; then
+            UPGRADE_ORIGINAL="$("$_launcher" --version </dev/null 2>/dev/null)" || UPGRADE_ORIGINAL=""
+            break
+        fi
+    done < <(hashd_install_launchers "$(hashd_launcher)")
+    [[ "$UPGRADE_ORIGINAL" =~ ^[^[:space:]]+\ version\ ([A-Za-z0-9][A-Za-z0-9._+-]*)$ ]] &&
+        UPGRADE_ORIGINAL="${BASH_REMATCH[1]}" || UPGRADE_ORIGINAL=""
+    # A step that stops before it replaces anything reports where the upgrade
+    # stopped too (upgrade_step_outcome).
+    trap hashd_install_packaged_outcome EXIT
+fi
+
+# --- Install each release in order ---
+# Each step is installed exactly as `install.sh --version <tag>` installs it,
+# with this run's flags. A step that fails stops the run (install_release
+# exits), and the EXIT trap's upgrade_step_outcome says where.
+#
+# The upgrade takes one backup: the first step's restart archive, which the
+# failure report of a later step names (UPGRADE_BACKUP: the archive that
+# appeared under $OPS_ROOT/backups during that step). Every later step whose
+# release can skip its own skips it (UPGRADE_SKIPS_BACKUP).
+UPGRADE_STEP=0
+UPGRADE_FINISHED=""
+UPGRADE_BACKUP=""
+UPGRADE_ARCHIVES_BEFORE=$'\n'"$(upgrade_archives)"$'\n'
+for UPGRADE_STEP_TAG in "${UPGRADE_STEPS[@]}" "$WANTED_TAG"; do
+    UPGRADE_STEP=$((UPGRADE_STEP + 1))
+    UPGRADE_SKIPS_BACKUP=""
+    if [ "$UPGRADE_STEP" -gt 1 ]; then
+        case "$UPGRADE_NO_SKIP_BACKUP" in
+            *" $UPGRADE_STEP_TAG "*) ;;
+            *) UPGRADE_SKIPS_BACKUP=1 ;;
+        esac
+    fi
+    [ "$UPGRADE_TOTAL" -eq 1 ] || step "Upgrade step $UPGRADE_STEP of $UPGRADE_TOTAL: hashd $UPGRADE_STEP_TAG"
+    install_release "$UPGRADE_STEP_TAG" "$UPGRADE_SKIPS_BACKUP"
+    [ "$UPGRADE_STEP" -lt "$UPGRADE_TOTAL" ] || break
+    if [ "$UPGRADE_STEP" -eq 1 ]; then
+        while IFS= read -r archive; do
+            case "$UPGRADE_ARCHIVES_BEFORE" in
+                *$'\n'"$archive"$'\n'*) ;;
+                *) UPGRADE_BACKUP="$archive" ;;
+            esac
+        done < <(upgrade_archives)
+    fi
+    # A restart that relocated the operations root (M029) recorded the new one
+    # in the receipt beside hashd; the next step upgrades it there.
+    # UPGRADE_BACKUP keeps its absolute path in the root step 1 backed up.
+    OPS_ROOT="$(hashd_install_receipt_root "$HASHD_BIN")"
+    export HASHD_OPS_ROOT="$OPS_ROOT"
+    # This step's restart finished: release its retained previous build as a
+    # successful single install does on exit. A next step whose restart keeps
+    # its backup preserves the build this one installed.
+    hashd_install_preserved_outcome 0
+    PREVIOUS_LOCATION=""
+    UPGRADE_FINISHED="$UPGRADE_STEP_TAG"
+done
+# Past the last step, a failure is no step's (upgrade_step_outcome).
+UPGRADE_STEP=""
 
 # --- Verify with the doctor report ---
 # `hashd doctor` now reads honestly: the INSTALL-OWNED checks (server, Prefect,
@@ -2065,10 +2402,14 @@ echo ""
 echo ""
 
 # --- Forge auth ---
-printf '%sAuthenticate a forge%s (only the one you use):\n' "$C_BOLD" "$C_RESET"
-note "hashd forge login --host <host>"
-note "Per-forge steps: docs/INSTALL.md, or the instructions hashd prints when a credential is missing."
-echo ""
+# A fresh install only: an upgrade of a machine that already has a server
+# database keeps the forge sign-in it had.
+if [ "${EXISTING_SERVER_DB:-0}" != 1 ]; then
+    printf '%sAuthenticate a forge%s (only the one you use):\n' "$C_BOLD" "$C_RESET"
+    note "hashd forge login --host <host>"
+    note "Per-forge steps: docs/INSTALL.md, or the instructions hashd prints when a credential is missing."
+    echo ""
+fi
 
 # The install always writes PATH + completions into your shell rc, so the
 # current shell needs a reload before hashd, its completions, and PATH are live.

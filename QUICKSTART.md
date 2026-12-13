@@ -17,6 +17,11 @@
 - **A coding agent** — Claude Code by default
   (`npm i -g @anthropic-ai/claude-code`), or Codex, Antigravity, OpenCode,
   Kimi, Qwen, or Copilot.
+- **Your project's own tools** — hashd builds and tests your project on this
+  machine, so everything a fresh checkout needs must already work here: the
+  compiler or runtime, the package manager and any code generators, on your
+  login `PATH`. If `git clone` followed by your build and test commands does
+  not pass in a plain terminal on this machine, it will not pass in hashd.
 
 hashd installs everything else — Python, the forge CLIs (`gh`/`glab`/`bkt`/`tea`), diff tools — on its own.
 
@@ -88,6 +93,12 @@ server's certificate itself. Accept the warning and continue.
 
 ### Your first project
 
+Before you add your first project, make sure your development environment for
+it is set up on this machine: clone it, then run its build and its tests once
+by hand in a plain terminal. That proves the tools are installed and creates
+the folders they keep in your home directory. `hashd project add` names the
+tools it finds missing.
+
 After installation, choose the interface you prefer:
 
 - **CLI:** run `hashd` in a terminal. With no projects registered, it shows the
@@ -108,6 +119,9 @@ path is on the server; the CLI's local-repository and upload paths are on the
 computer running the client.
 
 ## Project Setup
+
+Add a project only once its build and tests pass by hand on this machine (see
+[Prerequisites](#install)).
 
 ```bash
 # Register an existing local repo with the wizard

@@ -174,6 +174,34 @@ numbers reviews across all its attestations, each review once by its ID,
 so N names one review of the story wherever it appears. `--details` applies to in-toto only: SLSA provenance carries no
 reviews, so `--format slsa --details` is refused before anything is fetched.
 
+A merged change exports what the server kept when it landed. For a story or
+commit with kept evidence, `--format in-toto` prints its signed DSSE envelopes
+exactly as written at merge, as JSON lines (one envelope per line, not an
+array): a commit prints its own, a story every one of its commits', in merge
+order. `--details` is refused for such a change, because the kept record is the
+one written at merge. A change with no kept evidence -- not merged, merged before
+evidence was kept, or whose evidence write failed -- exports unsigned as above.
+`--format slsa` is unchanged.
+
+A merge period exports every change of the current project merged in it:
+
+```bash
+hashd lineage export --since 2026-11-01 --until 2026-12-01 > evidence.jsonl
+```
+
+It takes no target and prints each kept envelope on its own line, ordered by
+merge time, with no count or size cap. A change is in the period when its
+landing's recorded time is at or after `--since` and before `--until`, so
+consecutive periods sharing a bound never list a landing twice. Either bound may
+be left out: without `--since` the period has no start, without `--until` it
+ends now. The values are the ones `hashd cost --since/--until` accepts (an ISO
+8601 timestamp, a `YYYY-MM-DD` date at midnight UTC, or a git ref of the
+project's repository), parsed by the same server code. A period always exports
+the signed in-toto envelopes: a target, `--format slsa` or `--details` with a
+period is refused, as is an export with neither a target nor a period. A period
+with nothing kept prints nothing and exits 0. Changes whose evidence was not
+kept (merged before it was, or whose write failed) are not in a period's export.
+
 `links` holds each link of the commit's recorded chain (`workstream`, `story`,
 `run`, `microcommit`, `reviews`, `human_decisions`, `agent_calls`, `object`)
 as its `state` and recorded `id`, so `not_applicable` and `not_recorded` stay
@@ -207,6 +235,23 @@ for a link that could not be read, its diagnostic. A valid chain says only that
 the stored records were not altered or reordered; it does not say the lineage is
 complete. Only the chain decides the exit status: coverage gaps and failed reads
 never change it.
+
+### Verifying signed evidence
+
+Given a file of exported envelopes, `verify` checks each line against the
+server's evidence key instead of walking the chain:
+
+```bash
+hashd lineage export --since 2026-11-01 --until 2026-12-01 > evidence.jsonl
+hashd lineage key > evidence-key.pem
+hashd lineage verify evidence.jsonl                         # key read from the server
+hashd lineage verify evidence.jsonl --key evidence-key.pem  # no server needed
+```
+
+Each line reads either signed by this server and unchanged, or not, with the
+reason: a malformed envelope, a key id that is not the server's, or a bad
+signature. Any failed line makes the command exit non-zero, naming the failed
+lines.
 
 ## The durable event log underneath it all
 

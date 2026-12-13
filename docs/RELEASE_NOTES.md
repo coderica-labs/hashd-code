@@ -4,6 +4,42 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.11.4 - 2026-12-13
+
+v0.11.4 makes adding a project and signing in to a forge say plainly what happened, lets a person answer hashd from Slack and a project post to a Slack channel, keeps a signed evidence record of every merged change, and makes UI 2.0 the Web's default. This release changes the database schema: upgrade from v0.11.3, and the first start migrates the database. A server on an older release upgrades through the releases in between; a server on v0.11.0 or v0.11.1 still installs v0.11.2 by hand first.
+
+### What's Changed
+
+- **Adding a project.** The command trial asks only whether each command can be started: a command still running at the trial's limit, or one that exits with any status, is accepted without a warning, and the warning stays for a command that cannot be started or whose output names a program it needs as not found. The describe run has no time limit of its own; its board is headed `Repositories processed: N of M`, and each step keeps its own limit (#4218). A task's line reads `preparing` with its clock running until its agent starts (#4209), lines appear when dispatched and keep their place, and typing no longer writes into the board (#4214). The installer's browser check shows one reason and its next step (#4207).
+
+- **Signing in to a forge.** `hashd forge login` repairs a pasted token and checks it before storing it. GitHub, GitLab and Azure DevOps are asked directly; for Bitbucket and Gitea, which offer no check of their own, a registered project's repository is read. A refused token is not stored and the refusal says what went wrong; a token nothing could check is stored and said to be unchecked (#4219, #4237).
+
+- **An agent sign-in that stopped working says so.** A stage stopped because the server refused your stored sign-in names the agent and the `hashd agents login <agent>` command to run (#4230). A kept sign-in the server can no longer use shows as `refused` in `hashd agents`, the Web and the TUI, not as ok (#4232).
+
+- **Slack.** An alert about a story carries an Approve, Reject, Answer or Merge button for each of those actions the story offers you. A button acts as your linked hashd account, with the same permissions, checks and history as the command (#4229). `hashd connector slack channel <channel>`, or the project part of Settings > Slack in the Web, posts a project's story and workstream milestones to one channel (#4231).
+
+- **A merged change keeps a signed evidence record.** When a change merges, the server writes its evidence once and signs it with its own key. `hashd lineage export` prints the kept records for one change, or with `--since` and `--until` for every change merged in a period; `hashd lineage key` prints the public key and `hashd lineage verify <file>` checks the signatures, with `--key` when no server is in reach. A change merged before this release exports unsigned (#4223).
+
+- **A team server's people.** A license's seats limit the people on a team server (#4222). A server administrator lists, invites and removes users from Web Settings > Users (#4240).
+
+- **The Web opens in UI 2.0.** A browser that never chose gets the new design; the old one stays reachable from Labs (#4015). Settings has one grouped menu with a search field, Network access is split into Network access, Devices and Runners, and Prompts and Directives edit in a code editor (#4012).
+
+- **The installer upgrades through the releases in between.** When this machine's databases are older than the release can upgrade, the installer lists the releases in between, asks once, or takes `--yes`, and installs them in order, instead of stopping and printing the commands (#4206). `docs/REMOTE.md` has a section for a team that replaces its server from a new image at each release (#4219).
+
+- **Runners.** A person can move a story off a runner that is dead (#4225). A restarted runner settles a stage its earlier process left without a result (#4215), and a runner that is stopped normally leaves its open stage reported like a lost connection (#4212). A move that waits for a runner to report an earlier attempt says so (#4210). A runner's setup check starts its browser with the diagnosis `hashd doctor` uses (#4203). A clone or fetch for an agent stage on a runner runs under the project's git limits, and a stopped one says what failed (#4216).
+
+- **Merging and recovery.** The merge gate's time limit covers one cycle: when the target branch moves and the gate starts over, that cycle gets the whole limit (#4242). A reset that was interrupted can be run again (#4228). A resolve that is stopped part-way cleans up after itself, and the next resolve cleans up what hashd left; this fixes the known issue of v0.11.3 (#4227). A rebase that fails before doing any work no longer leaves the story stuck at rebasing (#4241). Two stories whose work gets the same name can both run (#4239).
+
+- **`hashd restart` waits until the old server is gone before it opens the database.** This fixes the `database is locked` failure listed as a known issue of v0.11.3 (#4224).
+
+- **The command line.** A destructive command asks on a terminal, and its question has no default; `-y` skips it (#4211). Errors and warnings are in colour on a terminal and plain with `NO_COLOR` or when the output is not a terminal (#4213). Messages name a story's work by its story id (#4243). `hashd project config get spec_mode` answers (#4221).
+
+### Known issues
+
+- **A stage cannot create a new file or folder directly in your home directory.** It can use every entry that exists when its command starts. Create what a tool needs first (for npm, `mkdir -p ~/.npm`); no restart is needed.
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.3...v0.11.4
+
 ## v0.11.3 - 2026-12-11
 
 v0.11.3 makes a team server act on its license, lets stories on Linux use what is created in the home directory after hashd started, tells you the commands when an upgrade needs a release in between, and shows how long work has waited at a human gate. This release changes the database schema: upgrade from v0.11.2, and the first start migrates the database. A server on v0.11.0 or v0.11.1 installs v0.11.2 first.

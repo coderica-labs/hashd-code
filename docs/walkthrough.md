@@ -334,7 +334,7 @@ commit.
 | `hashd project use [name] [--clear]` | Set, show, or clear the current project |
 | `hashd project show [name]` | Show project configuration (defaults to the current project) |
 | `hashd project interview` | Update project configuration interactively |
-| `hashd project remove <name> [-y]` | Remove a project |
+| `hashd project remove <name> [-y]` | Remove a project; a terminal asks first, `-y` skips the question |
 | `hashd project config list` | List effective project config and mark overrides in TTY output |
 | `hashd project config diff` | Show project overrides against inherited system/default config |
 | `hashd project config show <key>` | Show effective value, source, override stack, and description |
@@ -375,7 +375,7 @@ commit.
 
 | Command | Description |
 |---------|-------------|
-| `hashd workstream remove <id>` | Remove orphaned workstream |
+| `hashd workstream remove <id> [-y]` | Remove orphaned workstream; a terminal asks first, `-y` skips the question |
 
 Workstream removal confirms its workflows have stopped before deleting records.
 If shutdown cannot be confirmed, an agent is still flushing its final records,
@@ -402,6 +402,7 @@ them.
 | `hashd lineage <target> [--line N] [--lines N-M] [--format table\|json\|markdown]` | Trace code lineage (auto-detects file/SHA/STORY/BUG) |
 | `hashd lineage export <sha\|STORY-xxxx\|BUG-xxxx> [--format slsa\|in-toto] [--details[=N]]` | Export attestation (SLSA v1.0 or in-toto) for SHA or story; with in-toto, `--details` expands every review with its stored record, `--details=N` only review N |
 | `hashd lineage verify` | Validate hash chain integrity for project commits and report their coverage separately; only the chain decides the exit status |
+| `hashd lineage key` | Print the server's evidence signing public key as PEM |
 | `hashd system-log` | View system event log |
 | `hashd prompts list` | List prompt templates |
 | `hashd prompts show <name>` | Show prompt content |

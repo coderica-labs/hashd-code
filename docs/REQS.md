@@ -122,8 +122,10 @@ The mode is resolved once, server-side, by
 `(*config.ProjectConfig).ResolveSpec` (`server/internal/config/spec_mode.go`).
 Every REQS/SPEC consumer that follows the mode reads that resolution, and
 clients read it from the project read (`GET /projects/{name}` serves the
-resolved mode, never an empty one; `hashd project show` prints it). None
-infers the mode from whether a REQS or SPEC file exists.
+resolved mode, never an empty one; `hashd project show` prints it).
+`hashd project config get spec_mode` prints the same resolved mode, `repo`
+for a project that never set it. None infers the mode from whether a REQS or
+SPEC file exists.
 
 - **`repo`** is today's behaviour: the flow, invariants and failure modes
   below describe it.

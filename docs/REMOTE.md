@@ -410,6 +410,8 @@ A revoked device must join again to regain access. Runner removal revokes the
 registration while retaining its history. Removing a Team user is broader:
 `hashd admin user remove <email>` revokes their access and sign-ins while keeping
 work attributed to them.
+A server administrator can also invite and remove users from Web Settings >
+Users, where every signed-in user sees the names.
 
 ## Scrape metrics with Prometheus
 
@@ -527,6 +529,34 @@ destination with `hashd run <story>`.
 release migrated, and a backup written by a later hashd is refused on restore
 (docs/BACKUP.md, "Versions"). Going back to an earlier release is not supported.
 
+### Replace the server from a new image
+
+For a team that builds its server as an image and replaces the machine at each
+release, instead of re-running the installer on it.
+
+1. **Build the image with the next release.** A release starts only from the
+   database of the release before it, and a restored backup is upgraded the
+   same way (docs/BACKUP.md, "Versions"), so an image may not skip a release.
+   When one was skipped, deploy each release in between in order.
+2. **Stop hashd on the old host:** `hashd stop --yes`. It runs on the server's
+   own host, holds new work, waits with no time limit until every running
+   workflow has reached a stopping point, printing progress, and then stops the
+   server. `--yes` answers its question, so it runs without a terminal. It never
+   interrupts running work; only `--force` does. As in step 2 above, the host
+   needs a sign-in only when it runs 0.11.0 or earlier.
+3. **Take the backup:** `hashd backup create` (docs/BACKUP.md), or a snapshot of
+   the volume that holds the ops directory. The server is stopped, so nothing
+   changes under it. When the store key comes from `HASHD_SECRET_KEY`, the
+   backup does not hold it: give the new host the same key.
+4. **Restore on the new host** as docs/BACKUP.md, "Restore onto a new host"
+   describes. A freshly installed image already holds data and a restore
+   refuses a target that is not empty: stop hashd there, move the ops directory
+   aside, create an empty one, copy the `tools` folder from the one you moved
+   aside into it, then `hashd backup restore -y <file>`. The backup does not hold the project
+   repositories; run the `git clone` line the restore prints for each. Then
+   `hashd start`: the first start migrates the database.
+5. **Bring each runner to the same release** (step 3 above).
+
 ## License
 
 hashd reads an installation's license from one file at the top of the ops
@@ -561,6 +591,25 @@ days from its first start in team mode; `hashd status` and
 server starts no new runs and adds or invites no users until a license is
 installed; work already running finishes and everything stays readable.
 Solo mode needs no license.
+
+A team license is sold per seat, and its `seats` count is enforced on a
+team-mode server. Everyone on the server who has not been removed takes a
+seat: the owner, admins, members, and invited people who have not joined
+yet, so an invitation takes its seat when it is sent. When every seat is
+taken, adding a new person with `hashd admin user add` and inviting an
+email that is not on the server yet are refused, naming the license's
+seats and how many people hold them. Removing someone with
+`hashd admin user remove <email>` frees their seat at once; installing a
+license with more seats also lifts the refusal. Re-inviting someone already
+on the server is never refused. Installing a license with fewer seats than
+there are people locks nobody out: everyone keeps working, and only new
+adds and invites are refused until enough people are removed.
+
+`hashd license status` shows the seats in use against the license's seats,
+for example `Seats:     7 of 10 used`, or `12 of 10 used` after a smaller
+license was installed. `hashd admin user list` prints the same line under
+its table whenever an installed license verifies, and Web Settings > Users
+shows it under the users list.
 
 ## Production baseline
 
@@ -605,9 +654,15 @@ capability), writable
 runner storage, directory/file creation under the actual stage fence, and
 every installed agent at or above its `minimum_version` in
 `server/internal/config/defaults.yaml` (an agent whose version output names
-no release is not judged).
+no release is not judged), and the browser: the managed browser runtime in the
+runner user's tools directory, diagnosed with the same reasons and remedies as
+`hashd doctor`'s Playwright CLI row, each remedy naming the runner's machine.
+Its Node and its headless shell's start are each bounded by
+`timeouts.browser_command`; one that does not finish fails only that check.
 Each check has a level: warning when hashd can work without it, error when it
-cannot. Every check listed here is error. A level changes nothing about
+cannot. The browser check is warning: a stage on a runner without a browser
+runs and notes that browser validation was unavailable. Every other check
+listed here is error. A level changes nothing about
 placement or eligibility; `hashd doctor` shows a failed check at its level, a
 warning as a warning and an error as an error, each with its Diagnostic.
 `hashd runner list` prints every failed check under its runner, and
