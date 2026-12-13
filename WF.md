@@ -9183,7 +9183,7 @@ of that startup allowance; normal stage deadlines apply after the first entry.
 
 ### Deadline inventory
 
-Operational timer values live in `server/internal/config/defaults.yaml` and use the existing system/project overrides. Zero or NA disables an elapsed timer; it never selects a numeric Go default. Change a setting with `hashd project config set <key> <seconds>`. Project files can omit values and inherit the shipped declarations.
+Operational timer values live in `server/internal/config/defaults.yaml` and use the existing system/project overrides. Zero or NA disables an elapsed timer; it never selects a numeric Go default. Read a setting with `hashd config get <key>` or `hashd project config get <key>`, by key or by group (`timeouts`, `timeouts.gitnet`); change it with `hashd project config set <key> <seconds>`. Project files can omit values and inherit the shipped declarations.
 
 Native Temporal activities require a positive elapsed limit and use `timeouts.workflow_ceiling` when their stage timeout is zero. Whole-stage runner processes do not inherit that ceiling: zero carries no deadline. Runner liveness, heartbeats, custody and workflow-liveness checks remain. Timeout Diagnostics identify the setting that actually stopped the operation.
 

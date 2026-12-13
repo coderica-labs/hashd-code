@@ -21,7 +21,9 @@ hashd pair
 
 Turning Network access on or off restarts the managed server and Web processes.
 The command and settings screen show the restart notice before applying the
-change. hashd-server serves HTTPS whether access is on or off; with access on it
+change. The server runs that restart as `hashd restart` would; on Linux with a
+systemd user manager it runs in its own scope, so a server run by the user
+service `hashd` is stopped and started again by it. hashd-server serves HTTPS whether access is on or off; with access on it
 listens on all interfaces. Requests from another device require authentication. Managed hashd-web stays
 on loopback in every mode; browsers reach it through hashd-server's HTTPS
 `/ui` and `/join` relay.

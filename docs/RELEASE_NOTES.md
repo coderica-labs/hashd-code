@@ -18,7 +18,7 @@ v0.11.4 makes adding a project and signing in to a forge say plainly what happen
 
 - **Slack.** An alert about a story carries an Approve, Reject, Answer or Merge button for each of those actions the story offers you. A button acts as your linked hashd account, with the same permissions, checks and history as the command (#4229). `hashd connector slack channel <channel>`, or the project part of Settings > Slack in the Web, posts a project's story and workstream milestones to one channel (#4231).
 
-- **A merged change keeps a signed evidence record.** When a change merges, the server writes its evidence once and signs it with its own key. `hashd lineage export` prints the kept records for one change, or with `--since` and `--until` for every change merged in a period; `hashd lineage key` prints the public key and `hashd lineage verify <file>` checks the signatures, with `--key` when no server is in reach. A change merged before this release exports unsigned (#4223).
+- **A merged change keeps a signed evidence record.** When a change merges, the server writes its evidence once and signs it with its own key. `hashd lineage export` prints the kept records for one change, or with `--since` and `--until` for every change merged in a period; `hashd lineage key` prints the public key and `hashd lineage verify <file>` checks the signatures, with `--key` when no server is in reach. A local merge's documentation commit is covered too. A change merged before this release exports unsigned (#4223, #4255).
 
 - **A team server's people.** A license's seats limit the people on a team server (#4222). A server administrator lists, invites and removes users from Web Settings > Users (#4240).
 
@@ -28,14 +28,21 @@ v0.11.4 makes adding a project and signing in to a forge say plainly what happen
 
 - **Runners.** A person can move a story off a runner that is dead (#4225). A restarted runner settles a stage its earlier process left without a result (#4215), and a runner that is stopped normally leaves its open stage reported like a lost connection (#4212). A move that waits for a runner to report an earlier attempt says so (#4210). A runner's setup check starts its browser with the diagnosis `hashd doctor` uses (#4203). A clone or fetch for an agent stage on a runner runs under the project's git limits, and a stopped one says what failed (#4216).
 
+- **A stage on a runner starts with far less to download.** The start names the baseline verdict it relies on, and the stage that needs the evidence fetches it then. In one measured case the start's answer went from about 3 MB to about 1 KB, which matters on a slow link between a runner and the server (#4253).
+
 - **Merging and recovery.** The merge gate's time limit covers one cycle: when the target branch moves and the gate starts over, that cycle gets the whole limit (#4242). A reset that was interrupted can be run again (#4228). A resolve that is stopped part-way cleans up after itself, and the next resolve cleans up what hashd left; this fixes the known issue of v0.11.3 (#4227). A rebase that fails before doing any work no longer leaves the story stuck at rebasing (#4241). Two stories whose work gets the same name can both run (#4239).
 
 - **`hashd restart` waits until the old server is gone before it opens the database.** This fixes the `database is locked` failure listed as a known issue of v0.11.3 (#4224).
+
+- **Changing Network access no longer leaves a service-run server stopped.** On a Linux install run by the user service, `hashd network on`, `hashd network off` and an outbound proxy change stopped the server and left it stopped until a manual `hashd restart`. The server's restart now runs outside the service, which is stopped and started again. v0.11.1 to v0.11.3 had this too (#4250).
+
+- **Timer settings read like any other setting.** `hashd config get <timer key>`, `hashd config get timeouts` and `hashd config get timeouts.<group>` answer at system scope, and `hashd project config get` at project scope. Timers are set and reset the same way, and a value the timers could not load is refused when it is written (#4247). `GET /config/get` and `GET /projects/{name}/config/get` take several keys in one request and answer a list in request order; a request for one key gets a list of one (#4246).
 
 - **The command line.** A destructive command asks on a terminal, and its question has no default; `-y` skips it (#4211). Errors and warnings are in colour on a terminal and plain with `NO_COLOR` or when the output is not a terminal (#4213). Messages name a story's work by its story id (#4243). `hashd project config get spec_mode` answers (#4221).
 
 ### Known issues
 
+- **A second Network access or outbound proxy change made while the first one's restart is still finishing is saved but not applied** until the next `hashd restart`.
 - **A stage cannot create a new file or folder directly in your home directory.** It can use every entry that exists when its command starts. Create what a tool needs first (for npm, `mkdir -p ~/.npm`); no restart is needed.
 
 **Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.3...v0.11.4
