@@ -28,7 +28,7 @@ hashd installs everything else — Python, the forge CLIs (`gh`/`glab`/`bkt`/`te
 **Install**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash
 ```
 
 The installer puts `hashd` on your PATH, fetches the forge CLIs, starts the
@@ -416,7 +416,7 @@ Full trust model, team mode and the password-login alternative: **[docs/REMOTE.m
 | Reject work | `hashd reject <ws> -f "..."` | Workstream Detail, press `r` |
 | Merge | `hashd merge <ws>` | Workstream Detail, press `m` |
 | Chat with AI | `hashd chat` | Any screen, press `C` |
-| Search | `hashd search "query"` | Dashboard, press `/` |
+| Search | `hashd search "query"`; `project:all` or `project:a,b` searches several projects (by project name, newest first within each; unreadable ones are named), `-project:a` leaves one out | Dashboard, press `/` |
 | Diagnose issues | `hashd doctor` | -- |
 
 ## Further Reading

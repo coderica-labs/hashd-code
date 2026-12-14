@@ -246,7 +246,7 @@ SPEC file exists.
   unpublished, refuses
   (`archive.documentation.spec_mode_changed`) with the command back to that
   mode, and publishes, drops and records nothing.
-- **Planners in `external`**: refinement, edits, splits and Arc proposals are handed every `spec_paths` entry, whole, as a path inside the prepared planning view of the repository holding it, resolved as the configured SPEC is (`reqs.PlanningSpecPaths`). The prompt names them the team's own requirements and specification, kept in the repository, which hashd reads and never edits; no repository's `SPEC.md` or `spec_path` is advertised. hashd checks only that each entry exists at the fetched base and never reads its content. An empty `spec_paths`, or an entry missing at the fetched base (one present only in the working tree included), fails the attempt before the agent runs with a `planning.source` Diagnostic naming the entry, or `spec_paths`, whose help is to correct the entry or the list in the project's config.yaml. The tech tree is handed the same paths and refused the same way, and in `none` it is handed no repository's `SPEC.md`. Discovery in `external` is handed the same `spec_paths` through `reqs.PlanningSpecPaths` in single-repo and multi-repo projects alike and is refused the same way, its `planning.source` Diagnostic recorded on the discovery failure record; it reads, syncs and marker-checks no REQS at dispatch or at run, emits no stale-WIP-marker warning, and never stops on a requirements refresh failure, and its prompt says the project keeps no REQS for hashd.
+- **Planners in `external`**: refinement, edits, splits and Arc proposals are handed every `spec_paths` entry, whole, as a path inside the prepared planning view of the repository holding it, resolved as the configured SPEC is (`reqs.PlanningSpecPaths`). The prompt names them the team's own requirements and specification, kept in the repository, which hashd reads and never edits; no repository's `SPEC.md` or `spec_path` is advertised. hashd checks only that each entry exists at the fetched base and never reads its content. An empty `spec_paths`, or an entry missing at the fetched base (one present only in the working tree included), fails the attempt before the agent runs with a `planning.source` Diagnostic naming the entry, or `spec_paths`, whose help is to correct the entry or the list with `hashd project config set spec_paths <path>...`. The tech tree is handed the same paths and refused the same way, and in `none` it is handed no repository's `SPEC.md`. Discovery in `external` is handed the same `spec_paths` through `reqs.PlanningSpecPaths` in single-repo and multi-repo projects alike and is refused the same way, its `planning.source` Diagnostic recorded on the discovery failure record; it reads, syncs and marker-checks no REQS at dispatch or at run, emits no stale-WIP-marker warning, and never stops on a requirements refresh failure, and its prompt says the project keeps no REQS for hashd.
 - **Changing the mode**: a change away from `repo` is refused
   (`project.config.spec_mode_wip_claims`) while the default branch's REQS
   holds WIP claims, and a change away from `local` while the document
@@ -263,10 +263,13 @@ SPEC file exists.
   `local`) to one without (`external`, `none`) is written under the REQS
   lock, after any REQS writer holding it finishes.
 
-`spec_paths` is a YAML list of repository-relative paths, validated at config
-load (an absolute path, a `..` segment, a project with no `repo_path`, or a
-path outside the project's trust roots is refused as
-`config.spec_paths.invalid`), and read only in `external` mode: the resolver
+`spec_paths` is a list of repository-relative paths, set whole with
+`hashd project config set spec_paths <path>...` (the paths given replace the
+list) and cleared with `hashd project config reset spec_paths`. It is
+validated at config load and on that write (an absolute path, a `..`
+segment, a project with no `repo_path`, or a path outside the project's
+trust roots is refused as `config.spec_paths.invalid`, and a refused write
+leaves the list as it was), and read only in `external` mode: the resolver
 carries it in no other mode.
 
 ### Document Update Flow

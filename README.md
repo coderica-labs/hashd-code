@@ -21,7 +21,7 @@ hashd installs everything else — Python, the forge CLIs (`gh`/`glab`/`bkt`/`te
 **Install**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash
 ```
 
 The installer is the supported path. Release wheels are published as GitHub
@@ -334,7 +334,7 @@ The tools are named after the CLI's commands:
 - `log`: what `hashd log` shows for a story or workstream: its timeline, newest first, a page at a time; with `full`, the story's whole transcript; with `transcript`, the newest run's transcript, or `run_id`'s. Each answer carries the cursors that read the next page; a timeline row comes without its recorded data (`has_data` marks a row that has some).
 - `show`: what `hashd show` shows for a story: its criteria, status, next steps, questions and its workstream's plan, progress, review, PR and run; each micro-commit by its id, title and whether it is done.
 - `review`: what `hashd review` shows: the review of the piece of work the story is on now, where its final review stands, and the actions on offer.
-- `search`: what `hashd search` finds, newest first, a page at a time: each hit names what matched, the page it opens and the words around the match; the whole record is read with the other tools.
+- `search`: what `hashd search` finds, newest first, a page at a time: text plus `kind:` qualifiers (`kind:story,event` for either, `-kind:chat` to leave one out) and `owner:`, `status:` and `type:` qualifiers on the story a hit belongs to (`owner:alice`, `status:implementing,implemented`, `-type:bug`; a hit of no story matches none), and `project:` qualifiers choosing the projects searched (`project:a,b`, `project:all` for every project you can see, `-project:a` to leave one out; without one, the current project), served by project name then newest first, with any that could not be read named in `unreadable_projects`; each hit names its project, what matched, the page it opens and the words around the match; the whole record is read with the other tools.
 - `diff`: what `hashd diff` shows, except that without `file` or `commit` it answers with the per-file counts rather than the whole diff; a file or a commit selects content.
 - `answer`: what `hashd answer` does: answers a story's or workstream's open questions and moves it on; it refuses what `hashd answer` refuses.
 
@@ -573,7 +573,7 @@ workstream answers; monitor story answers with `hashd flow status <story>`.
 | `hashd project config diff` | Show project overrides against inherited system/default config |
 | `hashd project config show <key>` | Show effective value, source, override stack, and schema description |
 | `hashd project config get <key>` | Print one effective config value |
-| `hashd project config set <key> <value>` | Set config value |
+| `hashd project config set <key> <value>...` | Set config value (several values set a text list whole) |
 | `hashd project config reset <key>` | Remove one project override |
 | `hashd project config reset --all` | Remove all project overrides while preserving project identity |
 | `hashd project describe` | Show current project description |
@@ -621,7 +621,7 @@ artifact paths, and any REQS edit that changes text between `BEGIN WIP` and
 | `hashd doctor` | Validate setup and diagnose issues |
 | `hashd restart [component] [--force] [-y] [--auto-rebuild]` | Restart infrastructure (server, Temporal sidecar, event forwarder, messengers). Restarting the server first holds new work and waits, with no limit and with progress, until running work reaches a stopping point; Ctrl-C cancels and stops nothing. `--force` interrupts instead (asks first; `--yes` skips the question and is required without a terminal); `--yes` alone never forces. `--in-place-upgrade` takes no component, `--reclaim-port` takes none or `server`, `--force` takes none or `server` |
 | `hashd stop [--force] [-y]` | Stop this machine's hashd-server and Temporal sidecar, waiting for a stopping point the same way; the hold is released when the server next starts |
-| `hashd search <query> [--kind kind] [-n limit]` | Full-text search across stories, events, reviews, chat (default limit: 20) |
+| `hashd search <query> [--kind kind] [-n limit]` | Full-text search across stories, events, reviews, plans, chat (default limit: 20): words and quoted phrases, all of which must match, plus `kind:` qualifiers (`kind:story,event` for either, `-kind:chat` to leave one out) and `owner:` (a username), `status:` and `type:` qualifiers on the story a hit belongs to (`status:implementing,implemented`, `-type:bug`); a hit of no story matches none of these. `project:a,b` searches those projects, `project:all` every project you can see, `-project:a` leaves one out; a search of several projects lists hits by project name, newest first within each, and names any project it could not read |
 
 ### Smart ID Routing
 
@@ -953,7 +953,9 @@ hands it the files the branch touched against its merge base: `HASHD_TOUCHED_FIL
 names a file listing them one per line. Mapping files to tests is the command's
 job. `gates.commit_check` chooses the per-commit check: `fast` runs
 `fast_test_cmd`, `full` runs the full test command, and unset runs `fast_test_cmd`
-when one is set. Push and merge gates still run the full suite.
+when one is set. Push and merge gates still run the full suite; after a rebase of a
+tree whose full pass is recorded, a clean rebase is built and a resolved conflict is
+built and given `fast_test_cmd` (the full suite when none is set).
 
 This repository ships `scripts/ci-fast.sh` as its fast check. For a touched Go
 file it runs that file's own tests, or a source file's sibling `foo_test.go`
@@ -965,9 +967,9 @@ micro-commit. There the test stage runs `merge_gate_test_cmd` as its full check 
 passing test-stage run of that command is recorded for that micro-commit on the branch
 head the stage runs on; once one is, that micro-commit takes the fast check like every
 other, while a failed full run, a moved head, or no selected fast check keeps the full
-command coming. A head that only clean sync rebases moved is the exception when
-`workflow.post_rebase_test` is `fast`: the pass they carried releases a fast check handed
-both the branch's paths and those the base moved under it. After a pass `ci-fast.sh`
+command coming. A head that only clean sync rebases moved is the exception: the pass
+they carried releases a fast check handed both the branch's paths and those the base
+moved under it. After a pass `ci-fast.sh`
 records, in the checkout's git dir, the content it passed on; the next run on the same
 base selects only the touched paths that changed since, and any other run (a new base,
 changed fast-check scripts, no record) selects them all.
@@ -998,8 +1000,12 @@ hashd project repo edit <repo-name> --junit-reports "web/reports/**/*.xml,e2e/re
 hashd project repo edit <repo-name> --junit-reports=    # clear the list
 ```
 
-A single-repo project sets the same list as `build.junit_reports` in
-`config.yaml`.
+A single-repo project sets the same list as `build.junit_reports`, whole:
+
+```bash
+hashd project config set build.junit_reports "web/reports/**/*.xml" "e2e/results/*.xml"
+hashd project config reset build.junit_reports    # clear the list
+```
 
 ### Workspace Hooks
 

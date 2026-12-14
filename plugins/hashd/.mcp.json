@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hashd": {
+      "type": "http",
+      "url": "${HASHD_MCP_URL}"
+    }
+  }
+}

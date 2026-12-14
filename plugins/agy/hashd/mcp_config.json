@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "hashd": {
+      "url": "${HASHD_MCP_URL}",
+      "variables": [
+        {
+          "name": "HASHD_MCP_URL",
+          "title": "hashd MCP address",
+          "description": "The address of your hashd server's MCP endpoint, https://<host>:<port>/mcp."
+        }
+      ]
+    }
+  }
+}

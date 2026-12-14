@@ -32,9 +32,13 @@ That runs the same investigation, stores the defaults, and then opens the wizard
 
 A repository whose investigation fails or times out keeps its commands as detected from the repository, and the failure is shown as a warning naming `hashd project interview --suggest`.
 
+When the agent answers that a repository needs no build command, the add keeps a build command the repository declares, such as a Makefile target or package script, and shows a warning. A build command the scan only guessed by convention, such as a bare `make`, is dropped and the build is skipped.
+
 Before the investigation starts, the server checks that you are signed in for each of its agents (the `detect` agent for commands, the `pm_describe` agent for the description and tech stack) where it would run, without launching one. `project add --suggest` starts no task whose agent you are not signed in for. It shows that agent's refusal and sign-in command once, however many tasks the agent runs, and keeps the repository's values for those tasks. `project interview --suggest` does the same for the `detect` agent and keeps the project's saved commands. When the runner's stored login record cannot settle the question, the investigation starts and the run's own check decides.
 
 While the investigation runs, `project add --suggest` shows a line for each description and tech stack task (for a several-repository project, one per non-ignored repository, then the synthesis as the description, then tech), and a commands line for each primary or active repository whose investigation started (named `commands <repo>` in a several-repository project). The commands tasks run alongside the description, so a commands answer or failure is shown and applied as it arrives. Each line shows its agent, whether it is waiting, running, done or failed, its elapsed time from its own start against its own limit (`stages.pm_describe.timeout` for the description and tech stack, `stages.detect.timeout` for commands), and the last file its agent read, or a failed task's one-line reason: a refused, timed-out or failed agent. The step ends when every line is done or failed, and the wait for a commands answer never ends before its limit has passed since its start. On a terminal the lines redraw in place, `--yes` included; otherwise each start, file read, end and failure is printed as a plain line. A failure's full report is still shown whole in the warnings.
+
+When the commands investigation rejects the detected build command, it proposes the build command the repository itself names (a Makefile or Taskfile target, a package script or a CI step). It proposes no build only when the repository names none, and its justification says so.
 
 Each command the agent proposes is tried as its answer arrives, before the
 proposal is shown, printed or stored: `bash -lc` in the repository's checkout,
@@ -792,7 +796,7 @@ A turned-off method is refused wherever it is chosen (`hashd agents login`, `has
 | Project key | `--scope project` | no | no |
 | Allowed methods | `hashd agents methods` | Settings > Agents | no |
 
-The TUI has the same surface: press `s` on the dashboard for Settings -- view credential health, register or replace a credential (paste into a masked field, or Lift to pull it from this machine's env vars / agent credential files / the gh CLI), remove one (which also runs the agent's own sign-out in your hashd login folder on the server machine, the row's "Your sign-in on <machine>", and reports the removal and the sign-out as two outcomes), and change the autonomy mode. Settings groups its rows under **Project**, **Account (yours)**, and **Server**, matching the Web UI. **Project** holds Repositories (lists the project's repositories by role with Not used apart, adds one as active or reference when offered, and changes or edits a repository through the actions the server offers), Environment, Project access (when offered), Autonomy, Prompts, Agents (with Isolation (server) and the Repository MCP servers rows indented under it), Connectors (MCP servers, project accounts, and tracker watches), and Configuration; **Account (yours)** holds Agent logins and List columns; **Server** holds Network access and Teams (when offered).
+The TUI has the same surface: press `s` on the dashboard for Settings -- view credential health, register or replace a credential (paste into a masked field, or Lift to pull it from this machine's env vars / agent credential files / the gh CLI), remove one (which also runs the agent's own sign-out in your hashd login folder on the server machine, the row's "Your sign-in on <machine>", and reports the removal and the sign-out as two outcomes), and change the autonomy mode. Settings groups its rows under **Project**, **Account (yours)**, and **Server**, matching the Web UI. **Project** holds Repositories (lists the project's repositories by role with Not used apart, adds one as active or reference when offered, and changes or edits a repository through the actions the server offers), Environment, Project access (when offered), Autonomy, Prompts, Planning (opens `reqs_path`, `spec_path`, `spec_mode` and `spec_paths` in the config editor), Agents (with Isolation (server) and the Repository MCP servers rows indented under it), Connectors (MCP servers, project accounts, and tracker watches), and Configuration; **Account (yours)** holds Agent logins and List columns; **Server** holds Network access and Teams (when offered).
 
 ### API keys in the server's environment
 
@@ -2052,7 +2056,7 @@ capability-derived permission flags (see Agent Tool Permissions above).
 |---|---|---|---|
 | C1 | Non-interactive prompt intake on **stdin** | `{prompt}` is a stdin sentinel, never argv; agents with no bare-stdin mode declare `prompt_stdin_sentinel` (codex `-`) or `prompt_value_flags` (`-p`/`--prompt`) | Prompts exceed argv limits and must not leak into `ps` |
 | C2 | Machine-parseable output for structured stages | shape templates carry the agent's JSON/stream flags (`--output-format json`, `--json`, ...) | Verdicts, results, and session ids are parsed, never scraped |
-| C3 | **Session identity**: emit a session id in machine-readable output | per-agent extractor in `server/internal/agents/session_id.go` (codex JSONL events, opencode `sessionID`, copilot's `result` event `sessionId`, kimi stderr hint; copilot declares `session_id_template`, naming the session of shapes that print no id); an ACP agent (agy, qwen) reports it in its `session/new` reply | Resume is impossible without capturing the id |
+| C3 | **Session identity**: emit a session id in machine-readable output | per-agent extractor in `server/internal/agents/session_id.go` (codex JSONL events, opencode `sessionID`, copilot's `result` event `sessionId`, kimi stderr hint; copilot declares `session_id_template`, naming the session of shapes that print no id, and `usage_file_template`, its declared usage channel, since its stdout reports no tokens); an ACP agent (agy, qwen) reports it in its `session/new` reply | Resume is impossible without capturing the id |
 | C4 | **Session resume**: an invocation that continues the same conversation from that id | `_resume` shape templates with `{session_id}` (claude/kimi/copilot `--resume`, codex `exec resume` / app-server `thread/resume`, opencode `--session`); an ACP agent (agy, qwen) resumes with `session/resume` or `session/load` | Dirty-tree continuity on retry, and the token payoff: a resumed turn sends only the new instruction instead of re-sending the full prompt |
 | C5 | Distinguishable missing-session errors | `sessionResumePatterns` in `server/internal/agents/classifier.go` (`session_not_found` classification) | A dead session must fall back to a fresh run, not retry-loop |
 | C6 | Permission flags mappable to `shape_capabilities` | per-agent flag translators in `runner.go` (`--dangerously-skip-permissions`, `sandbox_mode=...`, `--approval-mode ...`); agents without a read-only mode are best-effort and documented as such; an agent whose modes run its commands in an OS sandbox of its own declares `os_sandbox_off_args` (codex), and inside the stage fence launches with that sandbox off: the fence holds a read-only shape to reading and an edit shape to its checkout, for every agent | Shape intent (writes/bash) is enforced per agent |
@@ -2164,7 +2168,7 @@ deadline diagnostics name the base setting. Outer activity floors/margins remain
 
 | Stage | Fresh invocation (claude) | Resumed invocation (claude) | Resume trigger | Session store |
 |---|---|---|---|---|
-| implement | `claude --output-format stream-json --verbose -p` (stdin: full commit prompt + branch diff; session captured before work) | `claude --resume {session_id} --output-format stream-json --verbose -p` (stdin: retry feedback or crash reorientation) | saved session + retry feedback or crash retry; same rule for FIX (`runflow/implementdriver.go`) | `workstreams.implementer_session_id` (durable) |
+| implement | `claude --output-format stream-json --verbose -p` (stdin: full commit prompt + branch diff; session captured before work) | `claude --resume {session_id} --output-format stream-json --verbose -p` (stdin: retry feedback or crash reorientation) | saved session + retry feedback, crash retry, or a run after a time-limit stop of the same micro-commit's implement; same rule for FIX (`runflow/implementdriver.go`) | `workstreams.implementer_session_id` (durable) |
 | review | `claude --output-format stream-json --verbose -p` (activity streams live; the terminal result supplies the verdict) | `claude --resume {session_id} --output-format stream-json --verbose -p` (stdin: retry/redraft delta) | in-package semantic-retry and format-redraft loops (`stages/review/retry.go`) | in-process (same stage run) |
 | final_review | `claude --output-format stream-json --verbose -p` | configured final reviewer's `review_resume` shape (stdin: repair delta) | shared output-repair loop; final-review policy retained | in-process (same stage run) |
 | tech_tree | dedicated wrapper, print shape | `tech_tree_resume` | discovery flow hands its session forward in-flow | in-flow (dies with the flow) |
@@ -2618,15 +2622,17 @@ the ladder has to be exhausted, which means both rungs spent inside the
 one run: the session resume, then the fresh fallback. A first
 full-prompt attempt keeps the `failed` outcome — not because a resume
 rung is waiting for it (there is none: the resume needs a saved session
-for the micro-commit plus a review history or a crash retry, and a
+for the micro-commit plus a review history, a crash retry, or a previous
+run the implement time limit stopped on the same micro-commit, and a
 run starts with an empty history unless operator feedback seeded it) but
 because that attempt has spent nothing: the run ends failed and
 re-dispatching it is a cure the operator already has. That bounds where
 this landing is live, which is worth recording: an unusable-output stop
 reaches the gate from the attempts *after* the first — a retry inside
 this cycle's implement/test/review loop, a cycle carrying operator
-feedback, or a crash retry — and ends `failed` on the first attempt of a
-micro-commit, including a FIX. FIX retries use the same resume ladder.
+feedback, a crash retry, or the first attempt of a run after a time-limit
+stop — and ends `failed` on any other first attempt of a micro-commit,
+including a FIX. FIX retries use the same resume ladder.
 Second, the failure has to actually be the agent's answer, which is a
 **positive** test and not "everything the named families left over".
 That arm is the classifier's catch-all, so three things have to hold and

@@ -1,6 +1,6 @@
 #!/bin/bash
 # hashd installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash
 #        ... | bash -s -- [--replace-install] [--without-browser] [--without-service] [--yes] [--version <tag>]
 # Intended for packaged wheel installs/upgrades.
 # This script should be safe to re-run; install, migration, and restart work
@@ -527,7 +527,7 @@ hashd_install_packaged_outcome() {
     upgrade_step_outcome "$status"
 }
 
-REPO="codr1/hashd-code"
+REPO="coderica-labs/hashd-code"
 COMPLETION_MARKER="# hashd/wf completions (managed by hashd install scripts -- drop after v1.0 once everyone has migrated)"
 
 # --- Output: restrained color + step markers ---
@@ -630,45 +630,6 @@ uv_path() {
     return 1
 }
 
-# python_pipx_healthy: true when a usable Python 3.11+ AND a working pipx are
-# both present. This is the "healthy existing toolchain" fast path -- when it
-# holds, we keep using pipx exactly as before and never touch uv.
-python_pipx_healthy() {
-    [ -n "$PYTHON" ] || return 1
-    command -v pipx &>/dev/null || return 1
-    return 0
-}
-
-# pip_pipx_install_blocked: probe whether `pip install --user pipx` is viable.
-# Returns 0 (blocked) when pip is missing or refuses with PEP-668
-# "externally-managed-environment", which is the default on modern Arch and
-# Homebrew Python. Returns 1 (not blocked) when pip can install user packages.
-# Does not actually install -- uses a dry-run probe so the real install path
-# stays a single code path.
-pip_pipx_install_blocked() {
-    [ -n "$PYTHON" ] || return 0
-    if ! "$PYTHON" -m pip --version &>/dev/null; then
-        return 0
-    fi
-    local probe
-    probe="$("$PYTHON" -m pip install --user --dry-run pipx 2>&1)" || {
-        case "$probe" in
-            *externally-managed-environment*|*externally\ managed*)
-                return 0
-                ;;
-        esac
-        # Some pip versions reject --dry-run; fall back to treating a generic
-        # failure as "not blocked" so the real attempt can decide.
-        case "$probe" in
-            *"no such option"*|*"unrecognized arguments"*)
-                return 1
-                ;;
-        esac
-        return 0
-    }
-    return 1
-}
-
 # bootstrap_uv: ensure uv is installed, curl-bootstrapping it if missing.
 # Sets UV_BIN to the resolved path. uv's installer needs no Python and no root.
 bootstrap_uv() {
@@ -695,6 +656,44 @@ bootstrap_uv() {
     ok "uv installed" "$("$UV_BIN" --version 2>/dev/null | extract_semver || echo present)"
 }
 
+# move_pipx_hashd: finish moving a machine from pipx to uv, once uv has
+# installed hashd. A uv failure stops the install before uv writes any entry
+# point, so pipx's hashd is untouched. uv's hashd must run before pipx's copy
+# goes; if it does not, pipx's entry points are linked back and the install
+# stops. pipx removes only links into its own environment, so uv's hashd on
+# PATH stays. Server data and settings are in neither tool's environment.
+move_pipx_hashd() {
+    local venvs bin_dir name
+    if ! "$HASHD_BIN" --version </dev/null >/dev/null 2>&1; then
+        # Every entry point uv replaced goes back to pipx's: hashd and
+        # hashd-server, and the wf and ha aliases. pipx says where its
+        # environments and links are (~/Library/Application Support/pipx on
+        # macOS, ~/.local/share/pipx on Linux, or wherever it was told).
+        venvs="$(pipx environment --value PIPX_LOCAL_VENVS 2>/dev/null)" || venvs=""
+        bin_dir="$(pipx environment --value PIPX_BIN_DIR 2>/dev/null)" || bin_dir=""
+        if [ -z "$venvs" ] || [ -z "$bin_dir" ] || [ ! -x "$venvs/hashd/bin/hashd" ]; then
+            die "hashd installed by uv does not run" \
+                "install.pipx_move" \
+                "uv installed hashd, but \`$HASHD_BIN --version\` failed, and pipx did not name its hashd environment (\`pipx environment --value PIPX_LOCAL_VENVS\` answered \"$venvs\"), so the hashd installed by pipx could not be put back." \
+                "Reinstall hashd under pipx, or re-run: $INSTALL_RERUN"
+        fi
+        for name in hashd hashd-server wf ha; do
+            if [ -x "$venvs/hashd/bin/$name" ]; then
+                ln -sf "$venvs/hashd/bin/$name" "$bin_dir/$name"
+            elif [ "$name" = wf ] || [ "$name" = ha ]; then
+                ln -sf hashd "$bin_dir/$name"
+            fi
+        done
+        die "hashd installed by uv does not run" \
+            "install.pipx_move" \
+            "uv installed hashd, but \`$HASHD_BIN --version\` failed. The hashd installed by pipx is in place again." \
+            "Re-run: $INSTALL_RERUN"
+    fi
+    pipx uninstall hashd >/dev/null 2>&1 || true
+    PIPX_HASHD=0
+    ok "Moved hashd from pipx to uv; the pipx copy is removed"
+}
+
 # install_via_uv: install hashd + all extra wheels through uv's pipx-equivalent.
 # `uv tool install` makes the primary wheel's entry points (hashd, wf, ha,
 # hashd-server)
@@ -707,7 +706,7 @@ install_via_uv() {
     local constraints=()
     [ -z "$CONSTRAINTS" ] || constraints=(--constraints "$CONSTRAINTS")
     HASHD_BIN="${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
-    step "Installing hashd via uv (Python 3.11+ managed by uv)"
+    step "Installing hashd via uv (Python 3.11 managed by uv)"
     "$UV_BIN" tool install --force --python 3.11 \
         "${constraints[@]}" \
         --with "$CLIENT_WHEEL" \
@@ -727,36 +726,6 @@ install_via_uv() {
     # uv tool installs land in ~/.local/bin by default; make sure it's wired up.
     "$UV_BIN" tool update-shell >/dev/null 2>&1 || true
     export PATH="$HOME/.local/bin:$PATH"
-}
-
-# install_via_pipx: the classic healthy-toolchain path. Unchanged behavior:
-# pipx owns the primary wheel, runpip injects the extras. When the release
-# publishes a constraints file, every pip call takes it, so the resolved
-# dependency versions are the release's tested ones; a release that predates
-# the file is installed without one, as its own installer installed it.
-install_via_pipx() {
-    local constraints=() wheel
-    [ -z "$CONSTRAINTS" ] || constraints=(-c "$CONSTRAINTS")
-    HASHD_BIN="${PIPX_BIN_DIR:-$HOME/.local/bin}/hashd"
-    step "Installing hashd via pipx"
-    pipx_filtered install --force --pip-args "--find-links $WORK_DIR${CONSTRAINTS:+ --constraint $CONSTRAINTS}" "$WHEEL" || return
-    # The installed hashd is now this release's (upgrade_step_outcome).
-    UPGRADE_REPLACING=replaced
-    for wheel in "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL"; do
-        pipx_filtered runpip hashd install --upgrade "${constraints[@]}" "$wheel" || return
-    done
-    pipx ensurepath 2>/dev/null || true
-}
-
-# pipx_filtered <pipx args...>: run pipx with its blank and emoji lines
-# filtered out of its output, and return pipx's own exit status. The filter
-# never decides the outcome: with no pipefail, a plain `pipx ... | grep` would
-# report the filter's status and hide a failed pipx.
-pipx_filtered() {
-    local status
-    pipx "$@" 2>&1 | { grep -v "^$" | grep -v '[✨🌟⚠️]' || true; }
-    status=${PIPESTATUS[0]}
-    return "$status"
 }
 
 # git_install_hint: the OS-correct commands, one per line, that install git
@@ -941,6 +910,7 @@ install_completions() {
             -e '^[[:space:]]*autoload -Uz compinit && compinit -u[[:space:]]*$' \
             -e '^[[:space:]]*source[[:space:]]+<\((hashd|wf|ha) completion (bash|zsh)\)[[:space:]]*$' \
             -e '^[[:space:]]*command -v (hashd|wf|ha) >/dev/null 2>&1 && source[[:space:]]+<\((hashd|wf|ha) completion (bash|zsh)\)[[:space:]]*$' \
+            -e '^[[:space:]]*\[ -n "\$\{BASH_VERSION:-\}" \] && command -v (hashd|wf|ha) >/dev/null 2>&1 && eval "\$\((hashd|wf|ha) completion bash\)"[[:space:]]*$' \
             "$rc" > "$tmp" || true
         mv "$tmp" "$rc"
 
@@ -956,7 +926,9 @@ install_completions() {
                 block=$'autoload -Uz compinit && compinit -u\ncommand -v hashd >/dev/null 2>&1 && source <(hashd completion zsh)\ncommand -v wf >/dev/null 2>&1 && source <(wf completion zsh)\ncommand -v ha >/dev/null 2>&1 && source <(ha completion zsh)'
                 ;;
             *)
-                block=$'command -v hashd >/dev/null 2>&1 && source <(hashd completion bash)\ncommand -v wf >/dev/null 2>&1 && source <(wf completion bash)\ncommand -v ha >/dev/null 2>&1 && source <(ha completion bash)'
+                # A bash rc may be ~/.profile, which a plain sh login reads
+                # too: each line is sh syntax and runs only under bash.
+                block=$'[ -n "${BASH_VERSION:-}" ] && command -v hashd >/dev/null 2>&1 && eval "$(hashd completion bash)"\n[ -n "${BASH_VERSION:-}" ] && command -v wf >/dev/null 2>&1 && eval "$(wf completion bash)"\n[ -n "${BASH_VERSION:-}" ] && command -v ha >/dev/null 2>&1 && eval "$(ha completion bash)"'
                 ;;
         esac
         if [[ -s "$rc" ]]; then
@@ -964,28 +936,6 @@ install_completions() {
         fi
         printf '%s\n%s\n' "$COMPLETION_MARKER" "$block" >> "$rc"
     done < <(rc_targets)
-}
-
-promote_pipx_binary() {
-    local name="$1"
-    local bin_dir="${PIPX_BIN_DIR:-$HOME/.local/bin}"
-    local pipx_home="${PIPX_HOME:-$HOME/.local/pipx}"
-    local target="${bin_dir}/${name}"
-    local source="${pipx_home}/venvs/hashd/bin/${name}"
-
-    if [ -x "$target" ]; then
-        return 0
-    fi
-    if [ ! -x "$source" ]; then
-        return 1
-    fi
-
-    mkdir -p "$bin_dir"
-    ln -sf "$source" "$target"
-}
-
-extract_first_major_minor() {
-    sed -nE 's/[^0-9]*([0-9]+\.[0-9]+).*/\1/p' | head -1
 }
 
 # Print the first semver in the input. Anchored to the FIRST match, not the
@@ -1185,12 +1135,13 @@ browser_install_status() {
     done <"$1"
 }
 
-# hashd_launcher: the hashd entry point the selected install method writes.
+# hashd_launcher: the installed hashd entry point: pipx's on a machine moved
+# from pipx at this upgrade (PIPX_HASHD), uv's otherwise.
 hashd_launcher() {
-    if [ "$INSTALL_VIA" = uv ]; then
-        printf '%s\n' "${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
-    else
+    if [ "${PIPX_HASHD:-0}" = 1 ]; then
         printf '%s\n' "${PIPX_BIN_DIR:-$HOME/.local/bin}/hashd"
+    else
+        printf '%s\n' "${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
     fi
 }
 
@@ -1292,9 +1243,7 @@ remove_browser_setup_dir() {
 # Python already resolved for the install, or uv's. Returns non-zero on
 # failure, with the cause on stdout/stderr for the caller to report.
 extract_release_hashd() {
-    local python=("${PYTHON:-}")
-    [ -n "${PYTHON:-}" ] || python=("$UV_BIN" run --no-project --python 3.11 python)
-    "${python[@]}" - "$1" "hashd-$2.data/data/bin/hashd" "$3" <<'PY' || return
+    "$UV_BIN" run --no-project --python 3.11 python - "$1" "hashd-$2.data/data/bin/hashd" "$3" <<'PY' || return
 import shutil
 import sys
 import zipfile
@@ -1934,69 +1883,17 @@ else
     ok "Latest release" "$RELEASE_TAG"
 fi
 
-# --- Resolve the Python toolchain ---
+# --- Install toolchain ---
 #
-# Fast path: a healthy existing Python 3.11+ with a working pipx -> use pipx.
-# Otherwise (no Python, or a modern externally-managed interpreter where
-# `pip install --user pipx` would hit PEP-668) -> bootstrap uv, which provides
-# both a Python 3.11+ runtime and the install mechanism. One curl, no root.
-step "Resolving Python toolchain"
-
-PYTHON=""
-PYTHON_VERSION=""
-for cmd in python3.14 python3.13 python3.12 python3.11 python3; do
-    if command -v "$cmd" &>/dev/null; then
-        version=$("$cmd" --version 2>&1 | extract_first_major_minor)
-        major=$(echo "$version" | cut -d. -f1)
-        minor=$(echo "$version" | cut -d. -f2)
-        if [ -n "$major" ] && [ -n "$minor" ] && { [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 11 ]; }; }; then
-            PYTHON="$cmd"
-            PYTHON_VERSION="$version"
-            break
-        fi
-    fi
-done
-
-INSTALL_VIA=""
-if python_pipx_healthy; then
-    INSTALL_VIA="pipx"
-    ok "Python $PYTHON_VERSION + pipx" "$PYTHON"
-elif [ -n "$PYTHON" ] && command -v uv &>/dev/null; then
-    # Python present but pipx missing. uv is already here, so prefer it over
-    # the pip -> pipx -> PEP-668 gauntlet.
-    INSTALL_VIA="uv"
-    note "Python $PYTHON_VERSION found; pipx missing -- using uv"
-    bootstrap_uv
-elif [ -n "$PYTHON" ] && ! pip_pipx_install_blocked; then
-    # Python present, pip can install user packages: bootstrap pipx the classic
-    # way and keep the healthy toolchain path.
-    note "Python $PYTHON_VERSION found; installing pipx"
-    if ! "$PYTHON" -m pip --version &>/dev/null; then
-        "$PYTHON" -m ensurepip --user 2>/dev/null || true
-    fi
-    if "$PYTHON" -m pip install --user pipx 2>/dev/null; then
-        export PATH="$HOME/.local/bin:$PATH"
-        pipx ensurepath 2>/dev/null || "$PYTHON" -m pipx ensurepath 2>/dev/null || true
-        INSTALL_VIA="pipx"
-        ok "pipx" "$(pipx --version 2>/dev/null || echo installed)"
-    else
-        # pip surprised us; fall back to uv rather than hard-error.
-        note "pip could not install pipx -- using uv"
-        INSTALL_VIA="uv"
-        bootstrap_uv
-    fi
-else
-    # No usable Python, or a modern externally-managed interpreter that refuses
-    # `pip install --user`. This is the fresh-Arch / Homebrew-Python case the
-    # old installer hard-errored on. uv provides Python 3.11+ itself.
-    if [ -n "$PYTHON" ]; then
-        note "Python $PYTHON_VERSION is externally managed (PEP 668) -- using uv"
-    else
-        note "No Python 3.11+ found -- uv will provide one"
-    fi
-    INSTALL_VIA="uv"
-    bootstrap_uv
+# Every machine installs hashd through uv, on the Python uv provides, so
+# nothing the install builds depends on the machine's own Python or pipx. A
+# machine that has hashd under pipx is moved at this upgrade (move_pipx_hashd).
+step "Preparing uv"
+PIPX_HASHD=0
+if command -v pipx &>/dev/null && pipx list --short 2>/dev/null | grep -q '^hashd '; then
+    PIPX_HASHD=1
 fi
+bootstrap_uv
 
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -2125,19 +2022,10 @@ install_release() {
     UPGRADE_REPLACING=installing
     # Either pipx (healthy existing toolchain) or uv (provides Python 3.11+ and the
     # install mechanism on a bare box). Both land entry points in ~/.local/bin.
-    if [ "$INSTALL_VIA" = "uv" ]; then
-        install_via_uv
-    else
-        install_via_pipx
-    fi
+    install_via_uv
+    [ "$PIPX_HASHD" != 1 ] || move_pipx_hashd
 
     mkdir -p "$OPS_ROOT"/{projects,workstreams,worktrees,runs,locks,cache,secrets,config}
-    if [ "$INSTALL_VIA" = "pipx" ]; then
-        promote_pipx_binary hashd || true
-        promote_pipx_binary wf || true
-        promote_pipx_binary ha || true
-        promote_pipx_binary hashd-server || true
-    fi
     if [ ! -x "$HASHD_BIN" ]; then
         # uv tool install puts entry points directly in ~/.local/bin; pipx puts
         # them there via the promote step above. Resolve whatever is on PATH.
@@ -2148,7 +2036,7 @@ install_release() {
     if [ ! -x "$HASHD_BIN" ]; then
         die "Installed hashd not found on PATH" \
             "install.hashd_missing" \
-            "hashd installed but the hashd entry point is not at $HASHD_BIN and not on PATH.\nInstall method: $INSTALL_VIA." \
+            "hashd installed but the hashd entry point is not at $HASHD_BIN and not on PATH.\nInstall method: uv." \
             "Open a new shell or run: export PATH=\"\$HOME/.local/bin:\$PATH\"" \
             "Then re-run: $INSTALL_RERUN"
     fi
@@ -2402,6 +2290,24 @@ echo ""
 echo ""
 
 # --- Forge auth ---
+# A machine pointed at a team server (HASHD_SERVER_URL) keeps that address as
+# its client connection, as `hashd server set` does, so its next command goes
+# there. hashd decides whether the address is another machine: a server box
+# that names its own address saves nothing and prints nothing.
+# A release from before the command (--version of an older release) has no
+# such command: it saves and prints nothing, as before.
+SAVED_SERVER=""
+if [ -n "${HASHD_SERVER_URL:-}" ] && "$HASHD_BIN" help internal save-remote-server </dev/null 2>/dev/null | grep -q 'internal save-remote-server'; then
+    SAVED_SERVER="$("$HASHD_BIN" internal save-remote-server </dev/null)" || SAVED_SERVER=""
+fi
+if [ -n "$SAVED_SERVER" ]; then
+    ok "Client connection saved: $SAVED_SERVER"
+    printf '%sSign in to that server:%s\n' "$C_BOLD" "$C_RESET"
+    note "hashd login <email>"
+    note "hashd login --sso"
+    echo ""
+fi
+
 # A fresh install only: an upgrade of a machine that already has a server
 # database keeps the forge sign-in it had.
 if [ "${EXISTING_SERVER_DB:-0}" != 1 ]; then
@@ -2439,7 +2345,7 @@ BROWSER_LINE="$(browser_runtime_outcome)" || BROWSER_STATUS=$?
 if [ "$BROWSER_STATUS" -eq 0 ]; then
     printf '%sReady to work?%s Run hashd for your next step, or hashd watch for the TUI.\n' "$C_BOLD" "$C_RESET"
     printf '  Add a project: hashd project add /path/to/your/repo\n'
-    printf '  Joining a team? https://github.com/codr1/hashd-code/blob/main/docs/REMOTE.md\n'
+    printf '  Joining a team? https://github.com/coderica-labs/hashd-code/blob/main/docs/REMOTE.md\n'
     echo ""
 fi
 [ -z "$BROWSER_LINE" ] || printf '%s\n' "$BROWSER_LINE"

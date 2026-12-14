@@ -6,7 +6,7 @@ add a runner on another machine, see [Add a runner](ADD_RUNNER.md).
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash
 ```
 
 The installer provides a Python 3.11+ runtime (bootstrapping [uv](https://github.com/astral-sh/uv) when your system has none, so PEP-668 "externally-managed-environment" boxes like fresh Arch and Homebrew Python just work), puts `hashd` on your PATH, fetches SHA-verified forge CLIs, and starts the local hashd services. It finishes by running `hashd doctor`.
@@ -17,7 +17,7 @@ To install without the managed browser runtime (browser validation stays
 disabled; an existing runtime is kept, not upgraded):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash -s -- --without-browser
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash -s -- --without-browser
 ```
 
 Without that flag, a browser runtime that could not be installed (a missing
@@ -33,7 +33,7 @@ Rerun the installer for normal updates; the installation's operations root is re
 Replacing a competing installation requires explicit authorization:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash -s -- --replace-install
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash -s -- --replace-install
 ```
 
 The installer reports both installations and stops before changes without that
@@ -44,8 +44,12 @@ The installer installs the latest release. To install a named release instead,
 pass its tag as published, leading `v` included:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash -s -- --version v<version>
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash -s -- --version v<version>
 ```
+
+`hashd upgrade`: Bring this machine to its server's release, or to the newest
+release when it is its own server (docs/REMOTE.md, "Upgrade a server and its
+runners").
 
 A tag that is not a published release is refused before anything is downloaded
 or installed; the installer never installs the latest release in its place.
@@ -400,7 +404,7 @@ This checks all required tools, API connectivity, and configuration.
 
 ```bash
 # Re-run the installer to get the latest version
-curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash
 ```
 
 ## Confirm the server is running

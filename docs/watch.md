@@ -382,9 +382,14 @@ cancel controls. Viewing is never inclusion.
 | `s` | Create new story |
 | `b` | Create new bug |
 | `d` | Run discovery from REQS.md |
-| `i` | Import tracker items as suggestions (only while a story source is available; otherwise Quick Actions says none is set up and points to Connectors settings) |
+| `i` | Import tracker items as suggestions (only while a story source is available; otherwise a tip under Quick Actions suggests connecting a tracker in Connectors settings) |
 | `1-9` | Create story from suggestion |
 | `Esc` | Back to dashboard |
+
+While a discovery runs, whether it was started with `d` here or elsewhere, the
+suggestions list shows "Discovery in progress" instead of the `d` invitation.
+When the run ends, the list shows the new suggestions. A run that found none or
+failed is reported by the Last Discovery line under the list.
 
 The import picker offers only story sources the server reports available, and
 preselects the only one; when another story source is not set up, a single

@@ -59,6 +59,14 @@ A list position (`hashd plan claim 1`) also works, but positions renumber after
 every claim, so a second position read from the same listing can name a
 different suggestion. The `S-<id>` label never changes.
 
+To start from tracker tickets, import them as suggestions to claim. Refs are
+written as `hashd story link` takes them; each line names the new `S-<id>` or
+why the ticket was refused:
+
+```bash
+hashd plan import 1234 @azure:5678
+```
+
 Dismiss unwanted work as not planned, preserving who dismissed it, when, and
 the complete optional reason:
 
@@ -261,6 +269,7 @@ commit.
 |---------|-------------|
 | `hashd plan` | Discover from REQS.md, save suggestions |
 | `hashd plan list` | View current suggestions |
+| `hashd plan import REF... [--tracker NAME]` | Import tracker tickets as suggestions to claim |
 | `hashd plan story "title" [-f ctx]` | Quick feature (skips REQS discovery) |
 | `hashd plan bug "title" [-f ctx]` | Quick bug fix (conditional SPEC update) |
 | `hashd story edit STORY-xxx [-f "feedback"]` | Edit existing story |

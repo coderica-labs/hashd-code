@@ -51,7 +51,7 @@ Unrelated convergence failures still get the
 published installer's one retry; restart-hold and destructive-upgrade refusals
 still require the action named in their Diagnostic before retrying.
 
-The packaged installer preserves the previous local build before uv/pipx
+The packaged installer preserves the previous local build before uv
 replaces its wheels or external tools are refreshed. Source setup preserves it
 before syncing dependencies, refreshing tools, generating code, or rebuilding. If preparation or
 restart fails, it prints `Previous runnable build retained at:` followed by a directory

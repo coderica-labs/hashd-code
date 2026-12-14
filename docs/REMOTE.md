@@ -23,7 +23,9 @@ Turning Network access on or off restarts the managed server and Web processes.
 The command and settings screen show the restart notice before applying the
 change. The server runs that restart as `hashd restart` would; on Linux with a
 systemd user manager it runs in its own scope, so a server run by the user
-service `hashd` is stopped and started again by it. hashd-server serves HTTPS whether access is on or off; with access on it
+service `hashd` is stopped and started again by it. A Network access or
+outbound proxy change made while that restart is still running is refused and
+nothing is saved; make it again once the restart finishes. hashd-server serves HTTPS whether access is on or off; with access on it
 listens on all interfaces. Requests from another device require authentication. Managed hashd-web stays
 on loopback in every mode; browsers reach it through hashd-server's HTTPS
 `/ui` and `/join` relay.
@@ -388,7 +390,9 @@ a user; the CLI prompts for its password (or reads it from piped stdin),
 never taking it as an argument, and it is stored encrypted and never shown. `--direct` sets the hosts that go direct, in `NO_PROXY` syntax:
 leaving it out keeps the current list, and `--direct ''` empties it.
 `hashd network proxy --clear` removes the address, the direct hosts and the
-password. A change restarts the server through the managed restart. At
+password. A change restarts the server through the managed restart. A change
+made while that restart is still running is refused and nothing is saved; make
+it again once the restart finishes. At
 start the setting wins over the proxy variables of the server's environment
 and replaces all six of them for the server and its children, including the
 runner inside the server; with no setting the environment is used as
@@ -471,7 +475,7 @@ A runner on another release than the server's stops with a Diagnostic naming
 which side needs updating, and does not reconnect. `hashd runner list` and
 `hashd runner show` print each runner's version, the server's version and
 `compatible: true` or `false`.
-A runner or client is brought to the server's release by naming that release with `--version <tag>` when running the installer (docs/INSTALL.md).
+`hashd upgrade` (with `--server <url>` to name the server): Bring this machine to its server's release, or to the newest release when it is its own server.
 
 **What happens to work when a runner is not connected** (stopped, on another
 release, or its machine or WSL instance is down):
@@ -509,16 +513,15 @@ destination with `hashd run <story>`.
    on the server host. Its restart holds running work, waits for every workflow to
    reach a stopping point, and writes an upgrade backup before migrating
    (docs/BACKUP.md, "Automatic backup before restart").
-3. **Upgrade each runner.** The installer's restart decides from the client
-   server URL whether a machine hosts the server, and `hashd runner connect`
-   saves no such URL. On a runner-only machine with no client URL, the
-   installer would start a local server and Temporal. So first point the
-   machine at the server once, `hashd server set https://<server>:<port>`, or
-   run the installer with `HASHD_SERVER_URL` set:
+3. **Upgrade each runner.** On each runner machine, run:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/codr1/hashd-code/main/install.sh | HASHD_SERVER_URL=https://<server>:<port> bash
+   hashd upgrade --server https://<server>:<port>
    ```
+
+   It installs the server's release and pairs the machine with that server as
+   it installs, so the installer's restart does not start a local server and
+   Temporal there.
 
    Then restart its runner: `hashd runner stop` then `hashd runner start`, which
    restart its service when it is installed as one. Until a runner is

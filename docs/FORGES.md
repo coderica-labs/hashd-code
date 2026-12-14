@@ -42,7 +42,7 @@ Writes return nil on success and the backend's own message on failure. A write t
 
 ## 3. The vocabulary
 
-**`PRStatus`.** `State` is `open`, `merged` or `closed`. `Mergeable` is false for every reason the forge withholds a merge; `Conflict` is true only when the branch must be rebased or its conflicts resolved. `MergeBlocker` names any other reason as `"<Forge>: <reason>"`. `HeadSHA` is the commit the PR points at (it may be abbreviated: compare by prefix). On a merged PR, `MergeCommit`, `MergedHeadSHA`, `Strategy`, `SquashCommit` and the `MergedBy*` fields carry what the forge's own read establishes; empty is "not reported", never a failure, and a requested strategy or a later branch head never stands in. `AutoMerge` is the forge reporting it will complete the PR. `ChecksStatus` is `success`, `failure`, `pending`, `none` (nothing to wait for) or empty (unknown, never ready).
+**`PRStatus`.** `State` is `open`, `merged` or `closed`. `Mergeable` is false for every reason the forge withholds a merge; `Conflict` is true only when the branch must be rebased or its conflicts resolved. `MergeBlocker` names any other reason as `"<Forge>: <reason>"`. `HeadSHA` is the commit the PR points at (it may be abbreviated: compare by prefix). On a merged PR, `MergeCommit`, `MergedHeadSHA`, `Strategy`, `SquashCommit` and the `MergedBy*` fields carry what the forge's own read establishes, commits as full IDs: a backend whose forge abbreviates them resolves them, and one it cannot resolve fails the read with the forge's answer; empty is "not reported", never a failure, and a requested strategy or a later branch head never stands in. `AutoMerge` is the forge reporting it will complete the PR. `ChecksStatus` is `success`, `failure`, `pending`, `none` (nothing to wait for) or empty (unknown, never ready).
 
 **Requirement rows (`PRRequirement`).** One row per gate the forge evaluates.
 
@@ -107,6 +107,7 @@ Fill one row at a time. "Core" says what reads the value.
 | Thread resolved | Yes | Yes (resolvable discussions only) | Cloud: yes. Data Center exposes none: the thread read fails | Token read: one thread per conversation, its root's resolver; a comment that cannot be placed is its own thread, open. tea login: only a comment's own resolver, the rest open, `resolutionUnread` | Yes: `fixed`, `wontFix`, `closed`, `byDesign` |
 | Thread outdated | Yes | Never set | Never set | Never set | Never set: the REST thread carries no flag |
 | Verdict dated | Always | Never; approvals only | Never | When `tea` passes `commit_id` through | By the latest iteration pushed before the vote, where decidable |
+| Merge commit read | `mergeCommit` | `merge_commit_sha` (or `squash_commit_sha`) | Cloud: the PR row through `bkt api` (`bkt pr view` prints no `merge_commit`), abbreviated IDs resolved through the commit endpoint. Data Center: `bkt pr view` | `merge_commit_sha` | `lastMergeCommit` |
 | Merge strategies | merge, squash, rebase | merge, squash, rebase | merge, squash | merge, squash, rebase, rebase_merge | merge, squash, rebase, rebase_merge |
 | Delete source branch | Yes | Yes | Yes | No | Yes |
 | Completion modes past `hashd` and `person` | `forge` | None: the read names reviewers without their review state | None | None | `forge` (the default), `forge_autocomplete` |

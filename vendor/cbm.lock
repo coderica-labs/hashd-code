@@ -26,7 +26,7 @@
     },
     "windows-amd64": {
       "sha256": "4e4e0f16b45233af5c757a1fcbe3c3b16e9056375b1fbe2ce020b6de75dedcc0",
-      "url": "https://github.com/codr1/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-windows-amd64.zip"
+      "url": "https://github.com/coderica-labs/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-windows-amd64.zip"
     }
   },
   "skill_source": {

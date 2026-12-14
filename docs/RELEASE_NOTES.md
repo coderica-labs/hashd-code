@@ -4,6 +4,44 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.11.5 - 2026-12-14
+
+v0.11.5 fixes what a team's first day ran into: a laptop's connection to its team server being replaced by its own local server, an installer that did not remember the server it was given, and an installer path that picked a Python hashd does not support. It adds `hashd upgrade`, serves hashd's skills to any assistant connected to the server, lets search cover every project, and lets a clean rebase land without another full test run. This release changes the database schema: upgrade from v0.11.4, and the first start migrates the database. A server on an older release upgrades through the releases in between.
+
+### What's Changed
+
+- **A machine that uses a team server.** A local server that starts leaves a saved connection to another server as it is, with its sign-in; before, a laptop installed solo and later pointed at a team server went back to its own empty server at the next login. When `HASHD_SERVER_URL` names a server on another machine, the installer saves it as the machine's connection and prints the sign-in commands. On a machine with no server of its own, "cannot connect" says to point it at the team's server with `hashd server set <url>` (#4298).
+
+- **`hashd upgrade`.** It brings a machine to the release its server runs, through the published installer; on a machine that is its own server it installs the newest release, and `--server` names another server. A server running a build between releases is refused with the reason. The version-mismatch notice and `hashd doctor` say which side is behind and name `hashd upgrade` as the step; no message tells an installed machine to rebuild from source (#4298, #4302, #4314).
+
+- **The installer installs one way.** It installs through uv on the Python uv provides, whatever Python and pipx the machine has. A machine that has hashd under pipx is moved at its next install: the new install goes in first, and the pipx copy is removed only after the new hashd runs. The completion line it adds to `~/.profile` no longer prints an error under plain `sh` (#4298, #4312).
+
+- **Assistants.** The server serves hashd's skills through its MCP connection: a tool `skill` returns a skill's text, and each tool points at the skill that covers it, so connecting an assistant is all it takes (#4301). The skills are `list`, `show`, `approve`, `breakdown`, `review`, `answer`, `merge`, `plan` and `discover` (#4295, #4311). The same skills install as a plugin in Claude Code, Codex and agy for those who want it (#4295). New tools let an assistant open a pull request, find and claim work, rebase, reset and replan a story (#4294), send a drafted story back to the planner (#4297), and resolve a conflict or recover a merge (#4300). An assistant acts when told and asks first when it was only asked a question (#4290).
+
+- **Search.** `hashd search` takes the qualifiers `project:`, `kind:`, `owner:`, `status:` and `type:`, each with one value or a comma list, and a leading `-` to exclude. `project:all` covers every project you may see, and each hit names its project (#4272).
+
+- **Planning.** `hashd plan import <ref>...` brings tracker tickets onto the plan list as suggestions, as the TUI and the Web do (#4303). Discovery returns only suggestions that can start now (#4277, #4279) and warns about a marker the branch no longer has only after it has read the branch (#4293). The planning screen does not invite a discovery while one is running, and its note about trackers reads as a tip (#4264, #4261).
+
+- **Settings.** A setting that is a list of text values, such as `spec_paths`, is set with `hashd project config set <key> <value>...` and edited one value per line in the Web and the TUI. `spec_mode` and `spec_paths` are shown with the planning settings (#4306).
+
+- **Merging.** A clean rebase lands on its build alone, because the full suite already ran on the tree it stands on. After a resolved conflict it runs the project's fast check, or the full suite where the project has no fast check (#4254). A gate pass reached by a rerun finishes the way a direct pass does (#4309). A merge stays live during one slow forge read (#4266). A merged Bitbucket Cloud pull request finishes its closing step (#4274).
+
+- **Runners and connections.** A running stage outlives a short loss of connection and its work resumes (#4271). A story's history says when its runner became unreachable and when it came back (#4275). A time limit that runs out while the runner is disconnected names the connection as the cause (#4273). A run after a timed-out implement stage resumes the agent's session (#4270). A cut-off response is reported as a connection failure (#4258), and a network change made while the server is restarting is refused (#4262).
+
+- **Adding a project.** The add's agents run on a named runner (#4257), and the build command it proposes is the repository's own (#4263, #4260).
+
+- **The code map.** One code-map daemon serves a story for its whole life and planning reuses its views, instead of indexing again at every stage. This also fixes code tools being unavailable to an agent when the stage's home path was long (#4268).
+
+- **Messages.** A baseline that ran out of time says so and names the setting (#4267). An error with several suggested commands says how they relate (#4248). Every agent call records its token usage (#4245).
+
+- **Speed.** The dashboard and the watch screen read less on every refresh (#4259, #4276, #4282, #4289, #4292, #4299), and gates keep their scratch off memory-backed storage and reclaim it when a run ends (#4291, #4296).
+
+### Known issues
+
+- **A stage cannot create a new file or folder directly in your home directory.** It can use every entry that exists when its command starts. Create what a tool needs first (for npm, `mkdir -p ~/.npm`); no restart is needed.
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.4...v0.11.5
+
 ## v0.11.4 - 2026-12-13
 
 v0.11.4 makes adding a project and signing in to a forge say plainly what happened, lets a person answer hashd from Slack and a project post to a Slack channel, keeps a signed evidence record of every merged change, and makes UI 2.0 the Web's default. This release changes the database schema: upgrade from v0.11.3, and the first start migrates the database. A server on an older release upgrades through the releases in between; a server on v0.11.0 or v0.11.1 still installs v0.11.2 by hand first.
