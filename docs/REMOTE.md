@@ -66,7 +66,10 @@ hashd invite alice@example.com
 ```
 
 Send the returned join link to that person. The invitation belongs to that
-account; first-time setup lets the person choose a password. They open the link
+account; first-time setup lets the person choose a password. The email is
+matched ignoring case, so inviting `Alice@example.com` again sends a new link
+to the same person rather than adding a second one. Inviting the email of a
+removed person brings them back (see below). They open the link
 in a browser or use `hashd join '<join-link>'` on their machine.
 
 With company sign-in on and passwords for the server owner only
@@ -74,8 +77,10 @@ With company sign-in on and passwords for the server owner only
 they sign in with **Sign in with Microsoft** on the Web login page, which
 activates them. Invite the name the person signs in to Microsoft with (their
 UPN); a first sign-in is matched to the invited email by that name.
-`hashd login --sso` works too once an administrator turns on
-`sso.login.device_code`, which is off by default. The setup is
+`hashd login --sso` signs the command line in through the browser on the
+person's machine and saves the server with the token. Over SSH, or where no
+browser can open, it needs a device code, which an administrator turns on
+with `sso.login.device_code` (off by default). The setup is
 in [INSTALL.md](INSTALL.md) and the Web's Server > Company sign-in page.
 A person whose company sign-in is refused because they were not invited, or
 because their invitation expired, is told to ask an administrator, who invites
@@ -228,6 +233,12 @@ URL's hostname. This supports a TLS-terminating load balancer, Tailscale HTTPS,
 or a corporate certificate. A failed certificate check is a refusal, not a
 reason to disable verification; re-join with a fresh trusted link if the
 installation's CA changed.
+A CLI command against a server whose certificate no authority the machine
+trusts has signed (`server.certificate.untrusted`) sends nothing and says how
+to trust it: set `HASHD_SERVER_CA_CERT` to the text of the server's
+`tls/ca.crt`, use the server's public address if its certificate comes from a
+trusted authority, or join with a link from an administrator
+(`hashd join '<link>'`).
 
 Old tokens containing a serving-certificate fingerprint and the old
 `hashd server set --token` pairing flow are not supported. Existing remote
@@ -416,8 +427,19 @@ A revoked device must join again to regain access. Runner removal revokes the
 registration while retaining its history. Removing a Team user is broader:
 `hashd admin user remove <email>` revokes their access and sign-ins while keeping
 work attributed to them.
-A server administrator can also invite and remove users from Web Settings >
-Users, where every signed-in user sees the names.
+Anyone but the owner can be removed: an invited person, one whose invitation
+expired, or an active one. A removed person is no longer listed, and their
+name still shows on their work. `hashd invite <email>` brings a removed person
+back: they return as invited, with a new join link to send them, and take a
+seat again. Their role, their access to projects and teams, and their past
+work come back; their sign-ins, keys, tokens and runners do not. If their
+company directory had ended their company sign-in, that stays: they can come
+back only by signing in with that company account, once the directory allows
+it.
+A server administrator can also invite, reinvite and remove users from Web
+Settings > Users, where every signed-in user sees the names and an
+administrator sees whether each person is active or invited, and when an
+invitation expires or that it expired.
 
 ## Scrape metrics with Prometheus
 
@@ -603,10 +625,11 @@ seat: the owner, admins, members, and invited people who have not joined
 yet, so an invitation takes its seat when it is sent. When every seat is
 taken, adding a new person with `hashd admin user add` and inviting an
 email that is not on the server yet are refused, naming the license's
-seats and how many people hold them. Removing someone with
+seats and how many people hold them, and so is inviting a removed person,
+who would take a seat again. Removing someone with
 `hashd admin user remove <email>` frees their seat at once; installing a
 license with more seats also lifts the refusal. Re-inviting someone already
-on the server is never refused. Installing a license with fewer seats than
+on the server, invited or active, is never refused for seats. Installing a license with fewer seats than
 there are people locks nobody out: everyone keeps working, and only new
 adds and invites are refused until enough people are removed.
 
@@ -659,14 +682,19 @@ capability), writable
 runner storage, directory/file creation under the actual stage fence, and
 every installed agent at or above its `minimum_version` in
 `server/internal/config/defaults.yaml` (an agent whose version output names
-no release is not judged), and the browser: the managed browser runtime in the
+no release is not judged), an agent installed as a snap -- the program the
+launch path finds, or the `#!` interpreter it runs on -- as the `agent_snap`
+warning, which names the agent and its snap on the shared explanation that a
+snap cannot start inside hashd's fence and has to be installed another way
+(`server/internal/runflow/snap.go`), and the browser: the managed browser runtime in the
 runner user's tools directory, diagnosed with the same reasons and remedies as
 `hashd doctor`'s Playwright CLI row, each remedy naming the runner's machine.
 Its Node and its headless shell's start are each bounded by
 `timeouts.browser_command`; one that does not finish fails only that check.
 Each check has a level: warning when hashd can work without it, error when it
 cannot. The browser check is warning: a stage on a runner without a browser
-runs and notes that browser validation was unavailable. Every other check
+runs and notes that browser validation was unavailable. `agent_snap` is
+warning too: a runner with a snap agent still takes work. Every other check
 listed here is error. A level changes nothing about
 placement or eligibility; `hashd doctor` shows a failed check at its level, a
 warning as a warning and an error as an error, each with its Diagnostic.

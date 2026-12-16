@@ -120,11 +120,11 @@ Both states indicate all micro-commits are complete. The difference is the final
 | `ready_to_merge` | APPROVE | Green light - no concerns |
 | `final_review_with_concerns` | CONCERNS | Human should review concerns before proceeding |
 
-**Approve needs every finding dismissed:** Both states allow merge and edit; only `ready_to_merge` allows create PR. At `final_review_with_concerns` PR create is withheld and refused with one Diagnostic whose next steps are `hashd reject -f` and `hashd approve`, also when the workstream still holds a PR from a FIX round. At `final_review_with_concerns` approve is offered only when every finding of the latest final review is dismissed: each one covered by a ruling `hashd workstream acknowledge <story> <review>#F<n>` records, none open. The approve then takes the story through the merge gate as an approving final review does: the gate's full test run, its documentation commit, the same outcomes and ending stage, with no fix commit and no second final-review agent call. While any finding is open, approve is withheld and refused with one Diagnostic naming every open finding and its text, whose next steps are `hashd workstream acknowledge` and `hashd reject -f`. After the approve, reads take the dismissed review as approved, as they take a nit-only dismissal.
+**Approve over open findings needs confirmation:** Both states allow merge and edit; only `ready_to_merge` allows create PR. At `final_review_with_concerns` PR create is withheld and refused with one Diagnostic whose next steps are `hashd reject -f` and `hashd approve`, also when the workstream still holds a PR from a FIX round. At `final_review_with_concerns` approve is offered whenever a final review is recorded and no other work runs on the story. With every finding of the latest final review dismissed (each covered by a ruling `hashd workstream acknowledge <story> <review>#F<n>` records) it needs nothing more. With findings still open, the approve row carries a server-authored confirmation naming their count (`confirm`), and an approve request without `confirm_findings` (`hashd approve <story> -y`) is refused with one Diagnostic stating the count, naming every open finding and its text, and leading with `hashd approve <story> -y` before the per-finding `hashd workstream acknowledge` steps and `hashd reject -f`; nothing is recorded or moved. A confirmed approve resolves one ruling with source `approve` per finding still open before anything is written, and its dispatched continuation carries them (resolved, with the approving author and the approve's feedback as each ruling's reason) and records them as its first write, before any of its work -- provisioning, cycles, gates -- can end it: durably, as the continuation's own activity, so neither a handler that exits or fails after the dispatch nor a run that ends before its merge gate loses a ruling. A recording that exhausts its retries ends the run before any work and records a failed final-review outcome whole, whose Diagnostic names the unwritten findings and the recovery that finishes them by hand. Rulings are never recorded when the approve is refused or its dispatch definitely fails. The approve then takes the story through the merge gate as an approving final review does: the gate's full test run, its documentation commit, the same outcomes and ending stage, with no fix commit and no second final-review agent call. After the approve, reads take the approved review as approved, as they take a nit-only dismissal.
 
 **Transitions:**
 - `ready_to_merge` -> `final_review_with_concerns`: Via `final_review_concerns` trigger (final review found issues)
-- `final_review_with_concerns` -> `ready_to_merge`: Via `final_review_approve` trigger (`hashd approve` once every finding is dismissed; the dispatched run continuation runs the merge gate)
+- `final_review_with_concerns` -> `ready_to_merge`: Via `final_review_approve` trigger (`hashd approve`, confirmed with `-y` while findings are open; the dispatched run continuation runs the merge gate)
 - `final_review_with_concerns` -> `active`: Via `address_concerns` trigger (generate fix commit)
 
 **In TUI:** When in `final_review_with_concerns`, the Details panel shows the specific concerns from the final review (stored in SQLite).
@@ -1212,9 +1212,11 @@ Only the Arc proposal operation plans an Arc's children. A split of an Arc,
 agent or deterministic, is refused (`story.split.arc`), including when applying
 a proposal generated before the story became an Arc, and both answer routes
 refuse an answer to a `breakdown_proposal` on an Arc, whatever its text, before
-anything is written. Add individual stories with `hashd plan story "..." --arc
-<ID>` instead. A story within an Arc can still be split into child stories in
-the same Arc; Arcs themselves never nest.
+anything is written. Requesting an Arc proposal by any entry supersedes the
+story's pending split proposal, which stays in the story's history marked as
+superseded by the Arc proposal. Add individual stories with `hashd plan story
+"..." --arc <ID>` instead. A story within an Arc can still be split into child
+stories in the same Arc; Arcs themselves never nest.
 
 Refine planning and every edit give a size estimate (`size_estimate`: a verdict
 of `fits`, `split` or `arc`, the concerns behind it and the suggested pieces),
@@ -2131,12 +2133,16 @@ Counts below are total attempts, including the first, not additional retries.
 | Breakdown (full and partial), merge-gate FIX generation, plan split and tech tree | Same stage call; the rejected answer's reason follows its prompt (`include_answer_redraft`) | Shared `answercheck.Ask`, 2 calls: one re-ask, made only while the stage's deadline fits another call as long as the first; a failed agent run is never re-asked |
 | Transport / activity retries | Retry a failed invocation or crash-safe activity, not rejected work | Transport policy and Temporal RetryPolicy; bounded separately by stage/activity deadlines |
 
-A FIX starts with its full FIX prompt. Subsequent attempts use the normal
-implementation resume/fallback machinery and timeout setting. A session that
-is missing or whose context is exhausted is cleared and the attempt runs once
-more fresh, with the full prompt; only a fresh attempt that also fails ends the
-run. The planner's resume falls back the same way. Committing clears the
-implementation session for the next micro-commit. Neither resume nor retry authorizes another FIX.
+A FIX starts with its full FIX prompt. The FIX prompt, like the ordinary
+implementation prompt, has the agent run only the tests that cover its change,
+once, through `hashd test`; for a merge-gate repair that means the failed test,
+because hashd's test and merge gates run the broader verification again after
+the commit. Subsequent attempts use the normal implementation resume/fallback
+machinery and timeout setting. A session that is missing or whose context is
+exhausted is cleared and the attempt runs once more fresh, with the full
+prompt; only a fresh attempt that also fails ends the run. The planner's resume
+falls back the same way. Committing clears the implementation session for the
+next micro-commit. Neither resume nor retry authorizes another FIX.
 
 Normal and final review share verifier repair and session replacement handling.
 The invocation shape changes to resume; the originating reviewer role retains
@@ -3490,11 +3496,13 @@ story to the approved queue.
 At `final_review_with_concerns`, the proceed decisions are **Merge anyway**
 (the existing merge, despite the concerns, only with a current final review and
 normal merge availability), **Reject** (carry the concerns into a FIX), and
-**Approve** once every finding of the latest final review is dismissed by a
-ruling (`hashd workstream acknowledge <story> <review>#F<n>`): it continues to
-the merge gate as an approving final review does, with no fix commit and no
-second final review. While a finding is open, Approve is withheld and refused
-with every open finding named.
+**Approve**: it continues to the merge gate as an approving final review does,
+with no fix commit and no second final review. With every finding of the latest
+final review dismissed by a ruling (`hashd workstream acknowledge <story>
+<review>#F<n>`) it needs nothing more. While findings are open, Approve needs
+confirmation (`hashd approve <story> -y`; the row's `confirm` names the count),
+is refused without it with every open finding named, and once confirmed records
+an `approve` ruling setting each open finding aside.
 The server withholds Go and Go anyway with the reason and refuses either run
 command before dispatch; neither means re-run final review. Clients render these
 server decisions and labels.
@@ -6687,7 +6695,7 @@ or merge is wedged still has a route out.
 
 | Operation | Current effect and boundary |
 |---|---|
-| Approve / reject | Decide at the human gate. An agent-stop approval retries implementation; it does not approve the stopped diff for commit. Review rejection carries selected findings and authoritative human guidance. |
+| Approve / reject | Decide at the human gate. An agent-stop approval retries implementation; it does not approve the stopped diff for commit. Review rejection carries selected findings and authoritative human guidance. `hashd approve -f/--feedback` carries the approval's own guidance: it is appended to the workstream's standing directives before the gates that resume per-commit work continue, it is the reason each `approve` ruling records at a final review with findings open, and an approval with nothing to attach it to (a story's own approval, a final review with no finding open) is refused with nothing recorded. |
 | Approve / reject at a merge-gate stop | Approve re-runs the merge gate. Reject always appends one FIX carrying the operator's feedback; findings selection (`--findings-file`, `--include-forge`, `--no-local-findings`, `--no-forge-findings`, `--exclude-finding`) and `--reset` are refused, and no guidance row is written. |
 | Reset / replan | Structural operations: respect busy guards, confirm closure of a parked execution, re-validate, then reset to baseline. Reset retains the plan; replan regenerates on the next explicit run. A partial replan (`from_commit`) rewinds to before its boundary instead, keeps the earlier commits and the plan with the tail unmarked, and the next explicit run regenerates the boundary and every later entry. |
 | Run / retry | Resume eligible work under its current state and evidence. A human gate requires approve/reject rather than a new run; retry does not bypass a pending decision. |

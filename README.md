@@ -812,9 +812,13 @@ you already hold an account in that tenant, binds that account without asking;
 `--new-account` skips it and lets you choose another. Otherwise the sign-in
 opens in your browser and returns to a loopback port on your machine, or, when
 no browser can open there or with `--device-code`, prints an address and a
-code to enter on any device. The server redeems the sign-in and keeps the
-tokens; neither reaches your machine. A completed sign-in replaces a token
-stored for the same organisation. To store a personal access token with Code
+code to enter on any device. When the browser's result is answered by
+something other than hashd-server, such as a proxy or firewall block page,
+the CLI switches automatically to a device-code sign-in for the same key and
+says so in the terminal and on the browser page; a completion that gets no
+reply at all can be retried by reloading the page. The server redeems the
+sign-in and keeps the tokens; neither reaches your machine. A completed
+sign-in replaces a token stored for the same organisation. To store a personal access token with Code
 (Read & write) scope instead, pipe it:
 `printf '%s' "$PAT" | hashd forge login --host dev.azure.com --scope <organisation>`.
 `hashd forge status --host dev.azure.com --scope <organisation>` shows that

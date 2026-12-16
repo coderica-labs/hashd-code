@@ -24,7 +24,7 @@ Call `show` for the story and read the whole draft: its problem, its facts, its 
 
 End with one recommendation:
 
-- Approve, with `approve`. A story whose size estimate recommends a split is approved as one story only when the person confirms it (confirm_split).
+- Approve, with `approve`. A story whose size estimate recommends a split is approved as one story only when the person confirms it (confirm).
 - Or send the draft back with `story_edit`. Write feedback the planner can act on without this conversation: name each criterion or passage, say what is wrong with it and what it should say instead.
 
 ## When told directly to approve

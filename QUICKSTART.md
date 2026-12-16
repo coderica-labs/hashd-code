@@ -131,6 +131,11 @@ hashd project add /path/to/your/repo
 hashd project add /path/to/your/repo --no-interview --suggest
 hashd project add /path/to/your/repo --no-interview
 
+# Add a repository that lives on a runner, by its path there. The add runs on
+# that runner as you, with its output and prompts in this terminal; on a These
+# projects runner it also puts the project on the runner's list.
+hashd project add /srv/code/service --runner build-box
+
 # Or clone and register in one step (works with any https git host).
 # The server clones into ~/.hashd/repos/<name>; no local path is needed.
 # The command shows the clone's progress and waits as long as the server's

@@ -8,7 +8,7 @@
       "name": "hashd",
       "source": "./plugins/codex/hashd",
       "description": "hashd's skills for driving stories. Connect your hashd server with codex mcp add.",
-      "version": "0.11.5"
+      "version": "0.11.6"
     }
   ]
 }

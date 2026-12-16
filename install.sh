@@ -1483,7 +1483,8 @@ PY
     # Empty HASHD_SERVER_URL: an install-tools.sh that predates the `browser`
     # subcommand skips the browser for a remote server, and every install
     # gets the browser unless --without-browser. A current one does not read it.
-    if ! PATH="$cbm_bin_dir:$PATH" HASHD_SERVER_URL= HASHD_PACKAGE_BIN_DIR="$cbm_bin_dir" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_INSTALL_RESULT" HASHD_TOOLS_OS="$tools_os" HASHD_TOOLS_ARCH="$tools_arch" bash "$WORK_DIR/scripts/install-tools.sh" "${tools_args[@]}"; then
+    # HASHD_RELEASE_TAG: hashd's gitleaks archives come from this same release.
+    if ! PATH="$cbm_bin_dir:$PATH" HASHD_SERVER_URL= HASHD_RELEASE_TAG="${RELEASE_TAG:-}" HASHD_PACKAGE_BIN_DIR="$cbm_bin_dir" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_INSTALL_RESULT" HASHD_TOOLS_OS="$tools_os" HASHD_TOOLS_ARCH="$tools_arch" bash "$WORK_DIR/scripts/install-tools.sh" "${tools_args[@]}"; then
         warn_external_tools "installer script failed"
     fi
 }

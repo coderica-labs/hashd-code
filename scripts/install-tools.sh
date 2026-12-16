@@ -43,6 +43,24 @@ RAW_ARCH="${HASHD_TOOLS_ARCH:-$(uname -m)}"
 # Pinned tool versions, hoisted to top level so scripts/check-external-assets.sh
 # can read them as the single source of truth.
 GITLEAKS_VERSION="8.30.1"
+# hashd's own build of gitleaks GITLEAKS_VERSION: upstream's source, unchanged, compiled with
+# GITLEAKS_BUILD_GO, because upstream's release is built with Go 1.24.11 (CVE-2025-68121).
+# scripts/build-gitleaks.sh builds it reproducibly; vendor/gitleaks-hashd.md says how to publish
+# it and when to go back to upstream's archives.
+GITLEAKS_BUILD_GO="go1.26.5"
+# hashd's own release carries these archives beside its wheels: the installer passes the release it
+# installs (HASHD_RELEASE_TAG) and they come from that release; an install with no release of its own
+# (a source checkout) takes the latest release's, the same bytes until these pins change.
+GITLEAKS_RELEASES="https://github.com/coderica-labs/hashd-code/releases"
+# Archive and binary checksums, as scripts/build-gitleaks.sh prints them.
+GITLEAKS_SHA_LINUX_X64="f3ca7eb6b47419e7bf942f3fecdba1c5c90e4d4efe8f1784b11b8452d0949892"
+GITLEAKS_BINARY_SHA_LINUX_X64="0a20deeec2601dc3cc5368f0e965f3db85ab8153e01bf1d8f022607d48c11a6b"
+GITLEAKS_SHA_LINUX_ARM64="2de1013812e2312357d286b4b32fa2d82e697746e47fdb254312ca5632171d1e"
+GITLEAKS_BINARY_SHA_LINUX_ARM64="5eedaacdba83211ed31504ba8e34d290d2fa7afdd39c5751c1c8f16a9125a640"
+GITLEAKS_SHA_DARWIN_X64="2445d5cdfc4e630bbc78a077c89094e9c929504628235c6945352e8c5e401462"
+GITLEAKS_BINARY_SHA_DARWIN_X64="be18e76d124bc5274dc2a9a5d11f9534b85d5dd4ffab79a92cd53bbb655a430a"
+GITLEAKS_SHA_DARWIN_ARM64="951ad6dd6581cffba9775db447937c12328175aafbcf7139d339aa63d445021a"
+GITLEAKS_BINARY_SHA_DARWIN_ARM64="cd44692da9905deb7260a7d83486a8d6091442e06ddc91658ce6d5612ed31e17"
 DELTA_VERSION="0.19.2"
 RIPGREP_VERSION="14.1.1"
 # Temporal is the execution engine's sidecar. Version pinned; bumps go
@@ -333,39 +351,59 @@ install_temporal() {
     log "temporal" "$version -> $server_bin"
 }
 
+# gitleaks_release_url: where this install takes hashd's gitleaks archives from: the release the
+# installer installs, or the latest release for an install that has none.
+gitleaks_release_url() {
+    if [ -n "${HASHD_RELEASE_TAG:-}" ]; then
+        printf '%s/download/%s' "$GITLEAKS_RELEASES" "$HASHD_RELEASE_TAG"
+    else
+        printf '%s/latest/download' "$GITLEAKS_RELEASES"
+    fi
+}
+
 install_gitleaks() {
     local version="$GITLEAKS_VERSION"
     local bin="$TOOLS_DIR/gitleaks"
+    # Records the archive the installed binary came from. Upstream's binary of the same version
+    # reports the same version, and macOS re-signing below changes the binary's bytes, so neither
+    # the version nor the binary's checksum can tell hashd's build apart once it is installed.
+    local identity="$TOOLS_DIR/.gitleaks-identity"
 
-    local arch
-    case "$RAW_ARCH" in
-        x86_64|amd64)   arch=x64 ;;
-        aarch64|arm64)  arch=arm64 ;;
+    local asset archive_sha binary_sha
+    case "$OS/$RAW_ARCH" in
+        linux/x86_64|linux/amd64)
+            asset="gitleaks_${version}_linux_x64.tar.gz"
+            archive_sha="$GITLEAKS_SHA_LINUX_X64"
+            binary_sha="$GITLEAKS_BINARY_SHA_LINUX_X64"
+            ;;
+        linux/aarch64|linux/arm64)
+            asset="gitleaks_${version}_linux_arm64.tar.gz"
+            archive_sha="$GITLEAKS_SHA_LINUX_ARM64"
+            binary_sha="$GITLEAKS_BINARY_SHA_LINUX_ARM64"
+            ;;
+        darwin/x86_64|darwin/amd64)
+            asset="gitleaks_${version}_darwin_x64.tar.gz"
+            archive_sha="$GITLEAKS_SHA_DARWIN_X64"
+            binary_sha="$GITLEAKS_BINARY_SHA_DARWIN_X64"
+            ;;
+        darwin/aarch64|darwin/arm64)
+            asset="gitleaks_${version}_darwin_arm64.tar.gz"
+            archive_sha="$GITLEAKS_SHA_DARWIN_ARM64"
+            binary_sha="$GITLEAKS_BINARY_SHA_DARWIN_ARM64"
+            ;;
         *)
-            warn_gitleaks_install_failed "unsupported arch: $RAW_ARCH"
+            warn_gitleaks_install_failed "unsupported platform: $OS/$RAW_ARCH"
             return 0
             ;;
     esac
 
-    # Idempotency: skip if the installed binary already reports the
-    # pinned version. `gitleaks version` prints e.g. "v8.30.1" or
-    # "8.30.1" depending on build; accept both.
-    if [ -x "$bin" ]; then
-        local installed
-        installed="$("$bin" version 2>/dev/null | tr -d 'v' | head -1 || true)"
-        if [ "$installed" = "$version" ]; then
-            log "gitleaks" "$version (ok)"
-            return 0
-        fi
-        log "gitleaks" "replacing stale $installed with $version"
-        if ! rm -f "$bin"; then
-            warn_gitleaks_install_failed "could not remove stale $bin"
-            return 0
-        fi
+    # `gitleaks version` prints e.g. "v8.30.1" or "8.30.1" depending on build; accept both.
+    if [ -x "$bin" ] && [ "$(cat "$identity" 2>/dev/null || true)" = "$archive_sha" ] &&
+        [ "$("$bin" version 2>/dev/null | tr -d 'v' | head -1 || true)" = "$version" ]; then
+        log "gitleaks" "$version (ok)"
+        return 0
     fi
 
-    local asset="gitleaks_${version}_${OS}_${arch}.tar.gz"
-    local url="https://github.com/gitleaks/gitleaks/releases/download/v${version}/${asset}"
     local tmp
     tmp="$(mktemp -d)"
     # shellcheck disable=SC2064
@@ -381,28 +419,61 @@ install_gitleaks() {
     if ! curl --fail --silent --location \
         --retry 3 --retry-delay 2 \
         --connect-timeout 10 --max-time 120 \
-        "$url" -o "$tmp/$asset" 2>/dev/null; then
+        "$(gitleaks_release_url)/$asset" -o "$tmp/$asset" 2>/dev/null; then
         warn_gitleaks_install_failed "download failed"
+        return 0
+    fi
+    local actual_sha
+    if ! actual_sha="$(sha256_file "$tmp/$asset")"; then
+        warn_gitleaks_install_failed "no SHA256 tool available"
+        return 0
+    fi
+    if [ "$actual_sha" != "$archive_sha" ]; then
+        warn_gitleaks_install_failed "checksum mismatch for $asset"
         return 0
     fi
     if ! tar -xzf "$tmp/$asset" -C "$tmp" gitleaks; then
         warn_gitleaks_install_failed "archive extraction failed"
         return 0
     fi
-    if ! mv "$tmp/gitleaks" "$bin"; then
+    if [ "$(sha256_file "$tmp/gitleaks")" != "$binary_sha" ]; then
+        warn_gitleaks_install_failed "checksum mismatch for the gitleaks binary in $asset"
+        return 0
+    fi
+
+    # Staged beside the installed binary and moved over it only once it has run, so a failed
+    # install leaves the installed one in place, and the rename gives it a fresh inode (macOS
+    # caches a code signature by vnode; install_cbm says more).
+    local staged
+    if ! staged="$(mktemp "$TOOLS_DIR/.gitleaks.XXXXXX")"; then
+        warn_gitleaks_install_failed "could not stage in $TOOLS_DIR"
+        return 0
+    fi
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp' '$staged'" RETURN
+    if ! cp "$tmp/gitleaks" "$staged" || ! chmod 755 "$staged"; then
+        warn_gitleaks_install_failed "could not write $staged"
+        return 0
+    fi
+    harden_darwin_binary "$staged"
+    # The version check doubles as the warm-up run: without it, the first exec would be hashd
+    # doctor's -- cold, and killed by the per-probe timeout.
+    local staged_version
+    staged_version="$("$staged" version 2>/dev/null | tr -d 'v' | head -1 || true)"
+    if [ "$staged_version" != "$version" ]; then
+        warn_gitleaks_install_failed "version check returned '${staged_version:-nothing}', expected $version"
+        return 0
+    fi
+    if ! mv -f "$staged" "$bin"; then
         warn_gitleaks_install_failed "could not write $bin"
         return 0
     fi
-    if ! chmod +x "$bin"; then
-        warn_gitleaks_install_failed "could not mark $bin executable"
+    if ! printf '%s\n' "$archive_sha" > "$identity"; then
+        warn_gitleaks_install_failed "could not write $identity"
         return 0
     fi
-    # Unlike delta below, gitleaks has no post-install version check, so without
-    # this its first-ever exec would be hashd doctor's -- cold, and killed by the
-    # per-probe timeout. Harden + warm here so doctor only ever sees a warm binary.
-    harden_darwin_binary "$bin"
-    warm_tool "$bin" version
-    log "gitleaks" "$version -> $bin"
+
+    log "gitleaks" "$version (built with $GITLEAKS_BUILD_GO) -> $bin"
 }
 
 # ---------------------------------------------------------------------

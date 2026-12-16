@@ -25,8 +25,15 @@ Give each a one-line reason that names the criterion or the line of code it rest
 
 - No findings: approve, with `approve`.
 - Every finding real: reject, with `reject` and feedback that gives each finding as a requirement.
-- Some findings real, the others wrong or by design: reject, with `reject` and feedback that states the real findings as the requirements and names each finding not to act on, with its one-line reason. The review's findings go to the fix with the feedback, and the feedback's guidance takes precedence over them.
-- Every finding wrong or by design: say so, with each one-line reason. Offer, as the way to continue, `reject` with feedback that names each finding not to act on, with its reason. Do not offer `approve`: it is refused while findings stand.
+- Some findings real, the others wrong or by design: reject, with `reject`, giving in dismiss each finding not to act on, by its reference from `review`, with its one-line reason, and feedback that states the real findings as the requirements.
+- Every finding wrong or by design: approve, with `approve`. What its feedback does depends on the story's gate, as `show` gives it:
+  - At a final review with concerns (final_review_with_concerns) with findings still open: set confirm and give feedback with each one-line reason; that feedback is recorded as the reason each open finding is set aside. When every finding is already set aside, give no feedback: it has nothing to attach to and the approval is refused.
+  - At a per-commit review: feedback is guidance handed to the agent for the work that follows, not a ruling on any finding. To record why a finding is set aside, call `acknowledge` for it first, then approve.
+- When the person wants one finding set aside without deciding the gate: `acknowledge`, with its reference and its one-line reason.
+
+## A review bot's findings
+
+A review bot's comments on the story's PR are not in `review`'s answer: you cannot list them, and you cannot set them aside one by one. A reject while the PR is open sends every open one to the fix. To steer the fix, say in the feedback which of them to act on and which not to.
 
 ## What you do not do
 

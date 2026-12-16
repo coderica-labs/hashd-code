@@ -304,7 +304,7 @@ commit.
 | `hashd watch` | Interactive TUI - monitor execution progress |
 | `hashd review [id]` | Show the current review (pending micro-commit/FIX, or the current final verdict) |
 | `hashd diff [id] [--scope story\|current] [--commit SHA\|micro-commit id] [--staged] [--uncommitted] [--stat] [--file path]` | Show workstream diff; the whole story when no range is named |
-| `hashd log [id] [--since ISO] [-n limit] [-r]` | Show workstream timeline |
+| `hashd log [id] [--since TIME] [-n limit] [-r]` | Show workstream timeline |
 | `hashd docs [id]` | Update SPEC.md from workstream |
 | `hashd refresh [id]` | Refresh touched files |
 | `hashd conflicts [id]` | Check file conflicts |

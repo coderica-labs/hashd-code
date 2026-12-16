@@ -194,8 +194,8 @@ merge time, with no count or size cap. A change is in the period when its
 landing's recorded time is at or after `--since` and before `--until`, so
 consecutive periods sharing a bound never list a landing twice. Either bound may
 be left out: without `--since` the period has no start, without `--until` it
-ends now. The values are the ones `hashd cost --since/--until` accepts (an ISO
-8601 timestamp, a `YYYY-MM-DD` date at midnight UTC, or a git ref of the
+ends now. The values are the ones `hashd cost --since/--until` accepts (a span
+back from now such as `2d`, an ISO 8601 timestamp, a `YYYY-MM-DD` date at midnight UTC, or a git ref of the
 project's repository), parsed by the same server code. A period always exports
 the signed in-toto envelopes: a target, `--format slsa` or `--details` with a
 period is refused, as is an export with neither a target nor a period. A period

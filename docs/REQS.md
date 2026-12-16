@@ -125,7 +125,9 @@ clients read it from the project read (`GET /projects/{name}` serves the
 resolved mode, never an empty one; `hashd project show` prints it).
 `hashd project config get spec_mode` prints the same resolved mode, `repo`
 for a project that never set it. None infers the mode from whether a REQS or
-SPEC file exists.
+SPEC file exists. The `external`/`none` refusal's next steps first name the
+requirements source -- the resolved `spec_paths` in `external`, no REQS or
+SPEC in `none` -- then offer `spec_mode repo`.
 
 - **`repo`** is today's behaviour: the flow, invariants and failure modes
   below describe it.
@@ -246,6 +248,20 @@ SPEC file exists.
   unpublished, refuses
   (`archive.documentation.spec_mode_changed`) with the command back to that
   mode, and publishes, drops and records nothing.
+- **Clients in `external` and `none`**: the project read also serves the
+  resolved `spec_paths` (`external` only), and the Web follows the served mode:
+  its Plan page offers no REQS tab, edit button or panel (opening on
+  Suggestions, `?tab=reqs` included) and shows the `spec_paths` as plain text
+  where the head's REQS affordances sat (`external`; no edit or open action),
+  and its Artifacts page lists no Requirements or Spec row and selects neither
+  by default or from `?doc=reqs|spec`. A mode change made from any surface
+  shows on the next render of either page. The TUI follows the served mode
+  the same way: its Artifacts menu lists no Requirements or Spec entry and
+  its empty message shows the `spec_paths`, one per line (`external`), and
+  its dashboard offers no R binding -- each decided from the mode the server
+  serves at the time it is offered (every dashboard return, and each
+  Artifacts or R press, reads it), so a mode change needs no TUI restart.
+  `repo` and `local` are unchanged.
 - **Planners in `external`**: refinement, edits, splits and Arc proposals are handed every `spec_paths` entry, whole, as a path inside the prepared planning view of the repository holding it, resolved as the configured SPEC is (`reqs.PlanningSpecPaths`). The prompt names them the team's own requirements and specification, kept in the repository, which hashd reads and never edits; no repository's `SPEC.md` or `spec_path` is advertised. hashd checks only that each entry exists at the fetched base and never reads its content. An empty `spec_paths`, or an entry missing at the fetched base (one present only in the working tree included), fails the attempt before the agent runs with a `planning.source` Diagnostic naming the entry, or `spec_paths`, whose help is to correct the entry or the list with `hashd project config set spec_paths <path>...`. The tech tree is handed the same paths and refused the same way, and in `none` it is handed no repository's `SPEC.md`. Discovery in `external` is handed the same `spec_paths` through `reqs.PlanningSpecPaths` in single-repo and multi-repo projects alike and is refused the same way, its `planning.source` Diagnostic recorded on the discovery failure record; it reads, syncs and marker-checks no REQS at dispatch or at run, emits no stale-WIP-marker warning, and never stops on a requirements refresh failure, and its prompt says the project keeps no REQS for hashd.
 - **Changing the mode**: a change away from `repo` is refused
   (`project.config.spec_mode_wip_claims`) while the default branch's REQS

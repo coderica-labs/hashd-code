@@ -4,6 +4,46 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.11.6 - 2026-12-16
+
+v0.11.6 fixes a defect in v0.11.5 that refused every command on a laptop that is a client of a team server and still holds the databases of an earlier local hashd, and it fixes what a team's first pilot day on Azure DevOps and Maven ran into: signing an agent in from a Mac, Maven test runs that cover only some modules, a browser sign-in for the command line, and a bundled gitleaks that image scanners reject. This release changes the database schema: upgrade from v0.11.5 with `hashd upgrade` or the installer, and the first start migrates the database.
+
+### What's Changed
+
+- **A client of a team server is no longer stopped by its own old databases.** A machine that once ran its own hashd and now only talks to a team server keeps its old databases, and a client's upgrade does not migrate them. In v0.11.5 every command there was refused with "schema checkpoint behind source". A command whose server is on another machine now runs without that check; the check stays for commands that use this machine's own databases or server (#4323). If you worked around it by pointing `HASHD_OPS_ROOT` at an empty directory, you can remove that setting after upgrading.
+
+- **Signing in.** `hashd login --sso` signs in through the browser, with `--device-code` for a machine without one, and `hashd login` prints `Signed in to hashd at <server> as <email>.` for a password and for company sign-in alike. A server whose certificate this machine does not trust is answered with what to do, the server's CA certificate first (#4316). A browser sign-in for a forge whose result is answered by a proxy or firewall, not by hashd-server, continues with the device code and says why (#4358).
+
+- **Signing an agent in from a Mac.** `hashd agents login <agent> --push` works on macOS, where the agent keeps its login in the Keychain: it reads the entry its own sign-in created, never the person's everyday login, and removes it afterwards (#4351). Where the Web offers this way of signing in, it shows the command to run on your own computer, with a copy control (#4356).
+
+- **Maven test runs that cover some modules.** A run scoped to some modules of a multi-module repository (`-f <module>/pom.xml`, `-pl`, or a script that tests the touched modules) is a normal pass or a normal failure; it was stopped as "Test execution evidence is incomplete" because every module in the checkout was expected to report. A report left by an earlier run in a module this run did not enter is ignored (#4353).
+
+- **gitleaks without the vulnerable Go.** The installer installs a gitleaks 8.30.1 that hashd builds from upstream's official source, unchanged, with a fixed Go; upstream's release is built with Go 1.24.11, which image scanners reject (CVE-2025-68121). The archives are published with each hashd release and verified by checksum (#4354).
+
+- **Approving a final review that has findings.** `hashd approve` at a final review with open findings asks once and then approves, recording each finding as set aside; `-y` skips the question and `--feedback` records the reason. The Web and the TUI offer the same, with the same optional feedback (#4326). An assistant connected to the server can set findings aside and approve with a note (#4357).
+
+- **Team users.** The Web's Users page and `hashd admin user list` show each person as active or invited, with when the invitation expires. Inviting an email again always gives a working link, also for a removed person; a removed person is no longer listed. Only an active user can hold or be given a credential (#4322).
+
+- **Questions and proposals.** A pending split question is closed when an Arc proposal is requested for the same story, and no longer waits on anyone (#4350). A question that cannot be answered now says so and why, in `hashd show`, the Web and the TUI (#4363).
+
+- **Projects that keep no REQS or SPEC.** In `spec_mode` `none` and `external` the Web and the TUI no longer offer the REQS and SPEC entries, and the command line's refusals say which mode the project is in (#4352).
+
+- **Times you type.** Every `--since` and `--until` takes the same forms, seconds and minutes included; `hashd log --since` no longer drops the events of its own second (#4360).
+
+- **Files hashd writes.** REQS.md and SPEC.md end with exactly one newline when hashd writes them; a merge gate could reject a branch for blank lines hashd itself had added. A gate block for a whitespace finding is no longer titled "Conflict markers in code", and `hashd story commit-changes --preview` works (#4355).
+
+- **`hashd upgrade` on a machine that is already current.** On a machine that is its own server and already runs the newest release, `hashd upgrade` says so and does nothing; in v0.11.5 it ran the installer again and restarted the server. A client on a build between releases is told to run `hashd upgrade` (#4318).
+
+- **Smaller corrections.** `hashd stop` reports the server it stopped (#4318). A stage that never started is no longer followed by a `hashd run` step that cannot work (#4351). A stage stopped because a tool is a snap, which cannot run inside a stage, says so (#4349). `hashd project add --runner <runner>` adds a project whose repository is on that runner (#4304). The Web's Reports page breaks its figures down by team and by person (#4305). The agent that writes a fix commit runs the tests that cover its change, not the whole suite (#4315).
+
+### Known issues
+
+- **A stage cannot create a new file or folder directly in your home directory.** It can use every entry that exists when its command starts. Create what a tool needs first (for npm, `mkdir -p ~/.npm`); no restart is needed.
+
+- **A repository command written as a shell line is not run through a shell.** A command with a variable, `&&` or a pipe needs `bash -c '...'` or a script for now.
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.5...v0.11.6
+
 ## v0.11.5 - 2026-12-14
 
 v0.11.5 fixes what a team's first day ran into: a laptop's connection to its team server being replaced by its own local server, an installer that did not remember the server it was given, and an installer path that picked a Python hashd does not support. It adds `hashd upgrade`, serves hashd's skills to any assistant connected to the server, lets search cover every project, and lets a clean rebase land without another full test run. This release changes the database schema: upgrade from v0.11.4, and the first start migrates the database. A server on an older release upgrades through the releases in between.

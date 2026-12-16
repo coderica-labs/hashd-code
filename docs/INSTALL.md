@@ -98,6 +98,8 @@ The only OS-level prerequisite is **git 2.46 or newer**; hashd refuses an older 
 > packages), not for hashd itself. Install it alongside your agent --
 > see [AI Coding Agents](#ai-coding-agents) below.
 
+> **No snaps.** Install the tools your project's commands call (Go, Node.js and the like) and the AI agent CLIs some other way than as a snap: a snap cannot start inside hashd's stage fence, which sets `no_new_privs`.
+
 > **git-delta** and **gitleaks** do NOT need to be installed by
 > hand. The curl installer above (wheel users) and `setup.sh`
 > (source checkouts) both fetch pinned binaries into
@@ -225,9 +227,13 @@ hashd config set sso.login.password owner_only   # optional: passwords for the o
 ```
 
 Invite each person by the email that is their UPN; they sign in with **Sign in
-with Microsoft** on the Web login page. People who only use a password are not
-checked against the directory. `hashd login --sso` (device code) is off
-until `hashd config set sso.login.device_code true`; pair that with an Entra
+with Microsoft** on the Web login page, or with `hashd login --sso`, which
+signs the command line in through their browser. That needs nothing more in
+the registration: it returns to `http://localhost`, which is already there.
+People who only use a password are not checked against the directory. A
+device code (`hashd login --sso --device-code`, and what `hashd login --sso`
+uses over SSH or where no browser can open) is off until
+`hashd config set sso.login.device_code true`; pair that with an Entra
 Conditional Access policy for the device code flow. How it works:
 docs/ARCHITECTURE.md, **Company sign-in to hashd**.
 
