@@ -305,7 +305,7 @@ Included:
 | `agent-homes/` | as files |
 | `runs/`, `workstreams/`, `logs/`, `runner-artifacts/`, `orchestrator/` | as files |
 | `.db-migration-version` | the schema checkpoint |
-| `~/.hashd/migrations` | the upgrade runner's record of the migrations already run (stored as `upgrade-markers/`) |
+| `migrations/` | the upgrade runner's record of the migrations already run (stored as `upgrade-markers/`) |
 
 A store's `-wal` and `-shm` files are never copied raw: the online copy
 covers them.
@@ -428,7 +428,7 @@ hashd backup restore -y <file>   # without a terminal
 ```
 
 It unpacks the backup into the ops directory (`HASHD_OPS_ROOT`, else
-`~/.hashd`) and the upgrade markers into `~/.hashd/migrations`, then prints
+`~/.hashd`) and the upgrade markers into `<ops>/migrations`, then prints
 that the restore is complete and that `hashd start` starts hashd. Restore
 does not start services: after a normal `hashd start`, every project, story,
 workstream, event, transcript record and Temporal workflow history is as it
@@ -455,7 +455,7 @@ any of these is already there:
 - any other top-level ops-directory entry the backup would write
   (`projects/`, `temporal/`, `logs/` and the like);
 - `repos/`, when the restore rebuilds a project clone there (below);
-- any file in `~/.hashd/migrations`, the upgrade runner's markers.
+- any file in `<ops>/migrations`, the upgrade runner's markers.
 
 Apart from those, what a backup leaves out does not count: an installed
 `hashd-web/`, caches, lock files, and anything else at the top of the ops

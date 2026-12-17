@@ -1,7 +1,8 @@
 #!/bin/bash
 # hashd installer
 # Usage: curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash
-#        ... | bash -s -- [--replace-install] [--without-browser] [--without-service] [--yes] [--version <tag>]
+#        ... | bash -s -- [--replace-install] [--without-browser] [--without-service] [--without-start] [--yes] [--version <tag>]
+# --without-start installs everything without starting the server, so no keys are created (for fresh installs, image builds, and remote clients; refused when upgrading an existing local server installation).
 # Intended for packaged wheel installs/upgrades.
 # This script should be safe to re-run; install, migration, and restart work
 # are expected to be idempotent.
@@ -128,7 +129,7 @@ hashd_install_check() {
             printf '\n%s\n' \
                 'No installation changes have been made.' \
                 'To update normally, use the existing installation and operations root.' \
-                "To explicitly replace it, rerun this installer with --replace-install${REQUESTED_TAG:+ ($INSTALL_RERUN --replace-install)}."
+                "To explicitly replace it, rerun this installer with --replace-install${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN --replace-install)}."
         fi
     } >&2
     [ "$replacement" = 1 ]
@@ -461,7 +462,7 @@ hashd_install_preserve_error() {
     die 'Could not preserve the previous runnable hashd build' \
         'install.preserve_previous' \
         "Prerequisite: $1\nCause: $2" \
-        "Restore the named prerequisite from the existing installation, or correct the reported filesystem error, then rerun this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}." \
+        "Restore the named prerequisite from the existing installation, or correct the reported filesystem error, then rerun this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}." \
         'Keep the existing installation in place until preservation succeeds; no retained build handoff was published.'
 }
 
@@ -951,7 +952,7 @@ warn_external_tools() {
     echo "WARN: external tool install skipped ($1)."
     echo "      This step vendors gitleaks, git-delta, ripgrep, and the forge CLIs (gh, glab, bkt, tea)."
     echo "      Without them: the merge secret-scan and your forge's features will not work."
-    echo "      Fix: re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)} once the fetch succeeds."
+    echo "      Fix: re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)} once the fetch succeeds."
 }
 
 # remote_server_paired: true when HASHD_SERVER_URL names a non-loopback server.
@@ -1005,11 +1006,13 @@ verify_release_tag() {
     case "$code" in
         302) return 0 ;;
         404|invalid)
+            local rerun_tag="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash -s -- --version <tag>"
+            [ "${WITHOUT_START:-0}" != 1 ] || rerun_tag+=" --without-start"
             die "$tag is not a published hashd release" \
                 "install.release_not_found" \
                 "github.com/$REPO has no release tagged $tag.\nThe installer installs only the release it is asked for and never falls back to the latest one.\nNothing has been downloaded or installed." \
                 "Pick a release tag, as published (for example v0.12.0), from https://github.com/$REPO/releases" \
-                "Then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash -s -- --version <tag>"
+                "Then re-run: $rerun_tag"
             ;;
         *)
             die "No hashd release found" \
@@ -1262,7 +1265,7 @@ release_probe_failed() {
     die "Could not ask the release whether it can upgrade this machine" "install.upgrade_check" \
         "The release's hashd, which checks whether it can upgrade the databases in $OPS_ROOT, could not be extracted to $1 and run.\nCause: ${2//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
         "If $WORK_DIR is on a filesystem mounted noexec, point TMPDIR at a directory that allows running programs." \
-        "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+        "Correct the reported error, then re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}."
 }
 
 # check_release_upgrade <wheel> <version> [<stdout file> <stderr file>]:
@@ -1321,7 +1324,7 @@ stage_browser_setup_hashd() {
         cause="$(mktemp -d "$1/.browser-setup.$$.XXXXXX" 2>&1)" || DIE_STATUS="$BROWSER_MISSING_EXIT" die \
             "Could not stage hashd for browser setup" "install.browser_setup" \
             "The browser is installed but cannot start, and no directory for the release's hashd, which runs \`hashd browser setup\`, could be created in $1.\nCause: ${cause//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
-            "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+            "Correct the reported error, then re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}."
         BROWSER_SETUP_DIR="$cause"
     fi
     # Renamed into place: setup, as root, may have rewritten the previous copy.
@@ -1330,7 +1333,7 @@ stage_browser_setup_hashd() {
         remove_browser_setup_dir
         DIE_STATUS="$BROWSER_MISSING_EXIT" die "Could not stage hashd for browser setup" "install.browser_setup" \
             "The browser is installed but cannot start, and this run's browser record, which \`hashd browser setup\` reads, could not be copied to $BROWSER_SETUP_DIR/record.\nCause: ${cause//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
-            "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+            "Correct the reported error, then re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}."
     fi
     dest="$BROWSER_SETUP_DIR/hashd"
     [ ! -x "$dest" ] || return 0
@@ -1340,7 +1343,7 @@ stage_browser_setup_hashd() {
     remove_browser_setup_dir
     DIE_STATUS="$BROWSER_MISSING_EXIT" die "Could not stage hashd for browser setup" "install.browser_setup" \
         "The browser is installed but cannot start, and the release's hashd, which runs \`hashd browser setup\`, could not be extracted to $dest.\nCause: ${cause//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
-        "Correct the reported error, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+        "Correct the reported error, then re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}."
 }
 
 # browser_start_check <os> <arch>: after the browser leg, stop or offer
@@ -1372,10 +1375,10 @@ browser_start_check() {
     # Every kind here is named: the reason and its next step say it, and the
     # browser's own output stays in the record for `hashd doctor`.
     if [ "$kind" = root ]; then
-        help=("Run hashd as an ordinary user: re-run this installer as that user${REQUESTED_TAG:+ ($INSTALL_RERUN)}, not as root." \
+        help=("Run hashd as an ordinary user: re-run this installer as that user${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}, not as root." \
             "hashd never turns the browser's sandbox off, and \`hashd browser setup\` cannot change this.")
     elif [ "$kind" = sandbox_refused ]; then
-        help=("Find out why this system refuses the browser's sandbox (Chromium reports \"No usable sandbox\"), allow it, then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}." \
+        help=("Find out why this system refuses the browser's sandbox (Chromium reports \"No usable sandbox\"), allow it, then re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}." \
             "AppArmor does not restrict user namespaces here, so \`hashd browser setup\` cannot change this, and hashd never turns the sandbox off.")
     else
         tools="$(hashd_install_path "${HASHD_TOOLS_DIR:-$HOME/.hashd/tools/bin}")"
@@ -1414,10 +1417,13 @@ browser_start_check() {
         esac
         # The staged hashd goes with this run, so the command shown no longer
         # runs as it stands: the remedy is the run that stages it again.
-        # INSTALL_RERUN ends in "-s -- --version <tag>" only when a release
-        # was requested; otherwise --yes needs its own "-s --".
+        # INSTALL_RERUN already ends in "-s -- <flags>" when flags were
+        # preserved; otherwise --yes needs its own "-s --".
         local rerun_yes="$INSTALL_RERUN --yes"
-        [ -n "$REQUESTED_TAG" ] || rerun_yes="$INSTALL_RERUN -s -- --yes"
+        case "$INSTALL_RERUN" in
+            *" -s -- "*) ;;
+            *) rerun_yes="$INSTALL_RERUN -s -- --yes" ;;
+        esac
         help+=("This attempt's setup command was: $command" \
             "Its staged hashd is removed as this run stops: re-run this installer with --yes ($rerun_yes), or answer yes when it asks, and it stages that command again and runs it with sudo.")
     fi
@@ -1627,22 +1633,26 @@ plan_upgrade() {
 # confirm_upgrade_chain <wanted tag>: before anything is replaced, show every
 # release a multi-step upgrade installs (UPGRADE_STEPS, then <wanted tag>) and
 # what it backs up, naming each later step that cannot skip its backup
-# (UPGRADE_NO_SKIP_BACKUP), and ask once. --yes (ASSUME_YES) answers yes; otherwise the
-# question is asked on the terminal (/dev/tty: `curl | bash` keeps stdin
-# busy). Without a terminal, or on any answer but yes, it stops with nothing
-# replaced, naming the one command that runs the whole upgrade unattended.
-# Sets UPGRADE_RERUN to that command: the installer with --yes and always
-# --version <wanted tag>, so a release published meanwhile cannot change what
-# it installs, and this run's --without-browser and --without-service, which
-# apply to every step. --yes never authorizes --replace-install.
+# (UPGRADE_NO_SKIP_BACKUP), and ask once. With --without-start (WITHOUT_START=1)
+# it stops without asking, even when --yes is set: each intermediate release
+# must restart the server to migrate the databases before the next release
+# installs. Otherwise --yes (ASSUME_YES) answers yes, or the question is asked
+# on the terminal (/dev/tty: `curl | bash` keeps stdin busy). Without a
+# terminal, or on any answer but yes, it stops with nothing replaced, naming
+# the one command that runs the whole upgrade unattended. Sets UPGRADE_RERUN to
+# that command: the installer with --yes and always --version <wanted tag>, so
+# a release published meanwhile cannot change what it installs, and this run's
+# --without-browser and --without-service, which apply to every step.
+# --without-start is deliberately never added to UPGRADE_RERUN because the
+# refusal names the run without it so each step's restart can migrate the
+# databases. --yes never authorizes --replace-install.
 confirm_upgrade_chain() {
     local wanted="$1" tag n=0 plan answer="" flags=""
     [ "${WITHOUT_BROWSER:-0}" != 1 ] || flags+=" --without-browser"
     [ "${WITHOUT_SERVICE:-0}" != 1 ] || flags+=" --without-service"
-    # INSTALL_RERUN ends in "-s -- --version <tag>" only when a release was
-    # requested, as browser_start_check's rerun_yes relies on.
-    UPGRADE_RERUN="$INSTALL_RERUN --yes$flags"
-    [ -n "$REQUESTED_TAG" ] || UPGRADE_RERUN="$INSTALL_RERUN -s -- --yes --version $wanted$flags"
+    # Always build UPGRADE_RERUN without --without-start (even when
+    # INSTALL_RERUN carries it): each step's restart must migrate the databases.
+    UPGRADE_RERUN="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash -s -- --yes --version $wanted$flags"
     plan="This machine's databases are older than hashd $wanted upgrades. The installer upgrades them through the releases in between, installing these in order:"
     for tag in "${UPGRADE_STEPS[@]}" "$wanted"; do
         n=$((n + 1))
@@ -1652,7 +1662,9 @@ confirm_upgrade_chain() {
     for tag in $UPGRADE_NO_SKIP_BACKUP; do
         plan+=$'\n'"hashd $tag has no way to skip its backup: its step takes its own archive, as a single install of it does."
     done
-    if [ "${ASSUME_YES:-0}" = 1 ]; then
+    if [ "${WITHOUT_START:-0}" = 1 ]; then
+        plan+=$'\n'"A multi-step upgrade cannot run with --without-start: each intermediate release must restart the server to migrate the databases before the next release installs."
+    elif [ "${ASSUME_YES:-0}" = 1 ]; then
         answer=yes
         step "Upgrading through the releases in between (--yes)"
         printf '%s\n' "$plan"
@@ -1751,6 +1763,33 @@ upgrade_archives() {
     done
 }
 
+# check_without_start_upgrade: refuse --without-start when a local server's
+# database is already present in $OPS_ROOT. --without-start is for fresh
+# installs, image builds, and remote clients (which have no local hashd.db);
+# upgrading an existing local server has to restart the server to migrate its
+# databases and finish the upgrade with the pre-replacement recovery handoff.
+# Deliberately not remote_server_paired: that check treats only 127.0.0.1,
+# localhost and [::1] as local and would let a local server at 127.0.0.2 or a
+# LAN address slip past. At preflight hashd's own restartHostsLocalServer
+# answer is not available yet, so fail closed and treat any existing
+# $OPS_ROOT/hashd.db as local. Stops before anything is replaced and names the
+# same run without --without-start.
+check_without_start_upgrade() {
+    [ "${WITHOUT_START:-0}" = 1 ] || return 0
+    [ -f "$OPS_ROOT/hashd.db" ] || return 0
+    local rerun="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash" flags=""
+    [ "${REPLACE_INSTALL:-0}" != 1 ] || flags+=" --replace-install"
+    [ "${WITHOUT_BROWSER:-0}" != 1 ] || flags+=" --without-browser"
+    [ "${WITHOUT_SERVICE:-0}" != 1 ] || flags+=" --without-service"
+    [ "${ASSUME_YES:-0}" != 1 ] || flags+=" --yes"
+    [ -z "${REQUESTED_TAG:-}" ] || flags+=" --version $REQUESTED_TAG"
+    [ -z "$flags" ] || rerun="$rerun -s --$flags"
+    die "--without-start cannot be used to upgrade an existing local hashd server" \
+        "install.without_start_upgrade" \
+        "A local server database already exists at $OPS_ROOT/hashd.db. --without-start is for fresh installs, image builds, and remote clients; upgrading an existing local server has to restart the server to migrate its databases and finish the upgrade.\n\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+        "Re-run the installer without --without-start: $rerun"
+}
+
 # setup.sh and installer tests source definitions without running installation.
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ "${BASH_SOURCE[0]}" != "$0" ]; then
     return 0
@@ -1761,13 +1800,16 @@ REPLACE_INSTALL=0
 ASSUME_YES=0
 WITHOUT_BROWSER=0
 WITHOUT_SERVICE=0
+WITHOUT_START=0
 REQUESTED_TAG=""
-INSTALL_USAGE="Usage: install.sh [--replace-install] [--without-browser] [--without-service] [--yes] [--version <tag>]"
+INSTALL_USAGE="Usage: install.sh [--replace-install] [--without-browser] [--without-service] [--without-start] [--yes] [--version <tag>]
+  --without-start  Install without starting the server, so no secret or TLS keys are created (use when building a container image, for fresh installs, or for remote clients; refused when upgrading an existing local server installation)."
 while [ $# -gt 0 ]; do
     case "$1" in
         --replace-install) REPLACE_INSTALL=1 ;;
         --without-browser) WITHOUT_BROWSER=1 ;;
         --without-service) WITHOUT_SERVICE=1 ;;
+        --without-start) WITHOUT_START=1 ;;
         # Answers yes to running `hashd browser setup` and to upgrading through
         # the releases in between (confirm_upgrade_chain); never authorizes
         # replacement (--replace-install).
@@ -1785,11 +1827,16 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-# The command every refusal offers to re-run: it keeps the requested release,
-# so the advice never installs the latest one instead.
+# The command every ordinary refusal offers to re-run: it keeps the requested
+# release and --without-start, so retry advice never installs the latest
+# release or starts the server unexpectedly. Upgrade refusals omit
+# --without-start because an upgrade must restart the server.
 INSTALL_RERUN="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
-if [ -n "$REQUESTED_TAG" ]; then
-    INSTALL_RERUN="$INSTALL_RERUN -s -- --version $REQUESTED_TAG"
+INSTALL_RERUN_ARGS=""
+[ -z "$REQUESTED_TAG" ] || INSTALL_RERUN_ARGS+=" --version $REQUESTED_TAG"
+[ "$WITHOUT_START" != 1 ] || INSTALL_RERUN_ARGS+=" --without-start"
+if [ -n "$INSTALL_RERUN_ARGS" ]; then
+    INSTALL_RERUN="$INSTALL_RERUN -s --$INSTALL_RERUN_ARGS"
 fi
 
 # Refuse before dependency installation, downloads, migrations, or service changes.
@@ -1797,6 +1844,7 @@ OPS_ROOT="${HASHD_OPS_ROOT:-$(hashd_install_default_root '' "$(hashd_install_pat
 OPS_ROOT="$(hashd_install_path "$OPS_ROOT")"
 export HASHD_OPS_ROOT="$OPS_ROOT"
 hashd_install_preflight "$OPS_ROOT" "$REPLACE_INSTALL" 'packaged hashd (uv/pipx managed)'
+check_without_start_upgrade
 
 # --- Detect platform ---
 OS="$(uname -s)"
@@ -1849,7 +1897,7 @@ if [ -n "$GIT_TITLE" ]; then
         "install.preflight" \
         "hashd drives every project through git -- creating worktrees, committing micro-commits, and merging -- by shelling out to your system git.\nIt is a base system prerequisite the installer checks for but does not provide." \
         "${GIT_HELP[@]}" \
-        "Then re-run this installer${REQUESTED_TAG:+ ($INSTALL_RERUN)}."
+        "Then re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}."
 fi
 
 # --- Resolve the release ---
@@ -1877,7 +1925,7 @@ else
         die "No hashd release found" \
             "install.release_lookup" \
             "Could not read the latest release from github.com/$REPO.\nThis usually means no network access or GitHub is unreachable." \
-            "Check connectivity, then re-run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash" \
+            "Check connectivity, then re-run: $INSTALL_RERUN" \
             "Or browse releases manually: https://github.com/$REPO/releases"
     fi
 
@@ -1992,6 +2040,7 @@ install_release() {
         printf '\nNothing was replaced: an installed hashd, its tools and its running server are as they were.\n' >&2
         exit "$upgrade_check_status"
     fi
+    check_without_start_upgrade
 
     # --- Install the browser runtime ---
     # Against the staged release, before the wheels and the other tools replace
@@ -2101,9 +2150,17 @@ install_release() {
                 "install.owner" \
                 "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_ERR}" \
                 "Create it manually, then re-run the installer: $HASHD_BIN admin user add $OWNER_EMAIL" \
-                ${REQUESTED_TAG:+"Then re-run: $INSTALL_RERUN"}
+                ${INSTALL_RERUN_ARGS:+"Then re-run: $INSTALL_RERUN"}
         fi
         ok "Owner: $OWNER_EMAIL"
+        if [ "${WITHOUT_START:-0}" = 1 ]; then
+            # admin user add creates hashd.db through db.Open without writing
+            # the schema checkpoint (.db-migration-version); with the closing
+            # restart skipped, publish the checkpoint now (without starting the
+            # server or creating secret/TLS keys) so the first `hashd start`
+            # passes CheckSchemaGate.
+            HASHD_OPS_ROOT="$OPS_ROOT" "$HASHD_BIN" internal migrate-dbs </dev/null
+        fi
     fi
 
     step "Starting hashd services"
@@ -2172,30 +2229,35 @@ install_release() {
     # --skip-backup, and again without it when the release refuses the flag
     # (install_restart). Its retry does the same: a first attempt that migrated
     # before it failed leaves nothing to back up.
-    restart_log="$(mktemp)"
-    set +e
-    install_restart "$restart_log" "$skip_backup"
-    restart_status=$?
-    set -e
-    if [ "$restart_status" -ne 0 ]; then
-        if grep -Eq '^[[:space:]]*--> restart\.(migration_failed|release_unconfirmed)[[:space:]]*$' "$restart_log" ||
-            grep -q 'restart\.hold_unavailable\|restart\.force_headless\|upgrade\.M024_temporal_store_wipe\|db\.migrate\.below_minimum' "$restart_log"; then
-            rm -f "$restart_log"
-            exit 1
+    if [ "${WITHOUT_START:-0}" != 1 ]; then
+        restart_log="$(mktemp)"
+        set +e
+        install_restart "$restart_log" "$skip_backup"
+        restart_status=$?
+        set -e
+        if [ "$restart_status" -ne 0 ]; then
+            if grep -Eq '^[[:space:]]*--> restart\.(migration_failed|release_unconfirmed)[[:space:]]*$' "$restart_log" ||
+                grep -q 'restart\.hold_unavailable\|restart\.force_headless\|upgrade\.M024_temporal_store_wipe\|db\.migrate\.below_minimum' "$restart_log"; then
+                rm -f "$restart_log"
+                exit 1
+            fi
+            printf '%s   first restart did not converge; retrying with output...%s\n' "$C_DIM" "$C_RESET"
+            if [ -n "$skip_backup" ]; then
+                install_restart "$restart_log" "$skip_backup" || { restart_status=$?; rm -f "$restart_log"; exit "$restart_status"; }
+            else
+                rm -f "$restart_log"
+                HASHD_PREVIOUS_LOCATION="$PREVIOUS_LOCATION" \
+                HASHD_PREVIOUS_BUILD_ID="${PREVIOUS_LOCATION:+$PREVIOUS_LOCATION/build-identity}" \
+                    "$HASHD_BIN" restart --in-place-upgrade --reclaim-port </dev/null
+            fi
         fi
-        printf '%s   first restart did not converge; retrying with output...%s\n' "$C_DIM" "$C_RESET"
-        if [ -n "$skip_backup" ]; then
-            install_restart "$restart_log" "$skip_backup" || { restart_status=$?; rm -f "$restart_log"; exit "$restart_status"; }
-        else
-            rm -f "$restart_log"
-            HASHD_PREVIOUS_LOCATION="$PREVIOUS_LOCATION" \
-            HASHD_PREVIOUS_BUILD_ID="${PREVIOUS_LOCATION:+$PREVIOUS_LOCATION/build-identity}" \
-                "$HASHD_BIN" restart --in-place-upgrade --reclaim-port </dev/null
-        fi
+        rm -f "$restart_log"
+        ok "hashd installed"
+        ok "Services started"
+    else
+        ok "hashd installed"
+        note "Server not started (--without-start); the first 'hashd start' ('hashd start --foreground' in a container) completes the setup"
     fi
-    rm -f "$restart_log"
-    ok "hashd installed"
-    ok "Services started"
 
     printf '\n%s+ Installed hashd %s%s\n\n' "${C_GREEN}${C_BOLD}" "$RELEASE_TAG" "$C_RESET"
 }
@@ -2285,10 +2347,14 @@ UPGRADE_STEP=""
 # broken install (a broken install already aborted at the restart step above).
 # The checklist is also the agent on-ramp: while a stage agent is missing or
 # not signed in for hashd, it names that agent's install and sign-in commands.
-step "Running hashd doctor"
-echo ""
-"$HASHD_BIN" doctor || true
-echo ""
+# Skipped under --without-start (WITHOUT_START=1): with no server running,
+# doctor would only report a stopped server.
+if [ "${WITHOUT_START:-0}" != 1 ]; then
+    step "Running hashd doctor"
+    echo ""
+    "$HASHD_BIN" doctor || true
+    echo ""
+fi
 
 # --- Forge auth ---
 # A machine pointed at a team server (HASHD_SERVER_URL) keeps that address as

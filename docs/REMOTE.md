@@ -338,6 +338,8 @@ hashd calls these outside addresses, and only when the named condition holds:
 | The project's git remotes | Fetch, push, rebase and merge of a project's repository, from the server or the runner that holds the worktree |
 | The forge's API (GitHub, GitLab, Gitea, Bitbucket, Azure DevOps), through its CLI (`gh`, `glab`, `tea`, `bkt`) or REST | Opening, reading, updating and merging pull requests, review threads and forge sign-ins |
 | Each agent's provider endpoint (for example `api.anthropic.com`, `api.openai.com`, or a configured `base_url`) | An agent hashd launches calls its provider; the server calls it itself when it forwards an agent's requests with a shared key, and when it checks a shared key |
+| Each installed agent's declared hosts (`network_hosts`): `api.anthropic.com` and `platform.claude.com` for Claude Code; `auth.openai.com` for Codex. An API host is contacted only when every run of the agent on that runner uses it, not when runs on that runner go to another endpoint | A runner reports its setup: one unauthenticated `HEAD /` to each, to report a host it cannot reach |
+| The address a stage's own environment (a project's included) sends its agent to, when it is not a declared host | A stage's preflight, before the agent launches: one unauthenticated `HEAD /`, through the proxy that environment names |
 | AWS STS and the Bedrock endpoint of the configured region | A shared agent credential names an IAM role |
 | `models.dev`, `raw.githubusercontent.com` (LiteLLM prices) and `pricing.us-east-1.amazonaws.com` | Pricing agent usage for cost reports. Set `pricing.litellm_url`, `pricing.models_dev_url` or `pricing.bedrock_base_url` (system scope, administrators only) to fetch that catalogue from an internal mirror instead; a region's Bedrock catalogue is fetched from the base followed by `/<region>/index.json`. Set `pricing.catalogue_fetch` to `false` to turn all three catalogue fetches off; usage is then priced from `pricing.overrides` and any catalogue snapshot already under `<ops>/cache/`. |
 | Connector endpoints: Jira and Confluence (`api.atlassian.com`, the Atlassian site), Linear (`api.linear.app`), ClickUp (`api.clickup.com`), Figma (`api.figma.com`, and each SVG export URL Figma returns when an uncached frame is resolved, which can be on another host), GitHub, Azure Boards (`dev.azure.com`, `almsearch.dev.azure.com`) | A project enables that connector |
@@ -667,6 +669,8 @@ before it serves a request, and `hashd start` / `hashd restart` show every
 failed check with its next steps. Unset, empty or `0` skips the startup check;
 any other value refuses startup. In both places the store-key custody item is
 only a warning: it is reported (and logged at startup) but never refuses.
+`GET /doctor?production=true` also fails when the built-in runner did not
+start, and the startup gate does not check this.
 
 ## Troubleshooting
 
@@ -686,7 +690,11 @@ no release is not judged), an agent installed as a snap -- the program the
 launch path finds, or the `#!` interpreter it runs on -- as the `agent_snap`
 warning, which names the agent and its snap on the shared explanation that a
 snap cannot start inside hashd's fence and has to be installed another way
-(`server/internal/runflow/snap.go`), and the browser: the managed browser runtime in the
+(`server/internal/runflow/snap.go`), whether this machine reaches the API and
+sign-in hosts its installed agents declare, as the `agent_network` warning,
+which names each host it could not reach and why
+(`server/internal/agents/network.go`, bounded by
+`timeouts.external_service_check`), and the browser: the managed browser runtime in the
 runner user's tools directory, diagnosed with the same reasons and remedies as
 `hashd doctor`'s Playwright CLI row, each remedy naming the runner's machine.
 Its Node and its headless shell's start are each bounded by
@@ -694,7 +702,8 @@ Its Node and its headless shell's start are each bounded by
 Each check has a level: warning when hashd can work without it, error when it
 cannot. The browser check is warning: a stage on a runner without a browser
 runs and notes that browser validation was unavailable. `agent_snap` is
-warning too: a runner with a snap agent still takes work. Every other check
+warning too: a runner with a snap agent still takes work, and so is
+`agent_network`. Every other check
 listed here is error. A level changes nothing about
 placement or eligibility; `hashd doctor` shows a failed check at its level, a
 warning as a warning and an error as an error, each with its Diagnostic.

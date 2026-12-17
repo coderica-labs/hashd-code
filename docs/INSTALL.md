@@ -9,9 +9,9 @@ add a runner on another machine, see [Add a runner](ADD_RUNNER.md).
 curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash
 ```
 
-The installer provides a Python 3.11+ runtime (bootstrapping [uv](https://github.com/astral-sh/uv) when your system has none, so PEP-668 "externally-managed-environment" boxes like fresh Arch and Homebrew Python just work), puts `hashd` on your PATH, fetches SHA-verified forge CLIs, and starts the local hashd services. It finishes by running `hashd doctor`.
+The installer provides a Python 3.11+ runtime (bootstrapping [uv](https://github.com/astral-sh/uv) when your system has none, so PEP-668 "externally-managed-environment" boxes like fresh Arch and Homebrew Python just work), puts `hashd` on your PATH, fetches SHA-verified forge CLIs, and, unless `--without-start` is given, starts the local hashd services and finishes by running `hashd doctor`.
 
-The server service the installer registers: [BACKGROUND.md](BACKGROUND.md#run-the-server-in-the-background). In a container, hashd runs with `hashd start --foreground` as the main process.
+The server service the installer registers: [BACKGROUND.md](BACKGROUND.md#run-the-server-in-the-background). In a container, hashd runs with `hashd start --foreground` as the main process: only the ops root (`HASHD_OPS_ROOT`) needs to persist, and `hashd start` prepares an empty one.
 
 To install without the managed browser runtime (browser validation stays
 disabled; an existing runtime is kept, not upgraded):
@@ -28,6 +28,22 @@ Fix the reason and re-run the installer, or re-run it with `--without-browser`.
 If an upgrade fails while a previous runtime is installed, that runtime is kept
 and the install still exits 75; the last line reads
 `browser runtime: previous runtime kept at <path>; the upgrade failed (<reason>)`.
+
+To install everything without starting the server -- the option for fresh
+installs, image builds, and remote clients, so no secret key or TLS keys are
+created until the first `hashd start` (`hashd start --foreground` in a
+container):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/install.sh | bash -s -- --without-start
+```
+
+Combine it with `--without-service` to skip registering the user service too
+(`hashd service install` starts nothing on its own). Upgrades of an existing
+local server installation (single-step or multi-step) refuse `--without-start`
+before replacing anything, because an upgrade has to restart the server to
+migrate its databases and finish; re-run the installer without
+`--without-start`.
 
 Rerun the installer for normal updates; the installation's operations root is retained.
 Replacing a competing installation requires explicit authorization:

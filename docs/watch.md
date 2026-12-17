@@ -312,6 +312,8 @@ Available on any workstream detail screen:
 | `2` | Toggle commits section |
 | `3` | Toggle timeline section |
 
+Each failure or notice record in the Workstream and Story Detail views says when it was made, in the same form as `hashd show`: relative while it is under a day old, then its date, with the year only when it is not the current year, followed by its exact time in this machine's zone. When the server's clock runs ahead of this machine's by more than a minute, only the exact time shows.
+
 ### Diff Mode
 
 When the diff panel is active (`d`):

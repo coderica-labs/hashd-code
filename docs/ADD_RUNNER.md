@@ -148,7 +148,8 @@ hashd runner show build-box
 
 `hashd runner list` shows only runners eligible to run your work in at least
 one project you can access; `hashd runner show` reads any runner you can see by
-its ID or name.
+its ID or name. A built-in runner that did not start at server startup shows as
+`not started` with its cause.
 
 Each remote runner's `Access:` line shows its level: `Anyone`,
 `These projects: <projects>` (only the projects you can view, followed by

@@ -8,7 +8,7 @@
       "name": "hashd",
       "source": "./plugins/hashd",
       "description": "hashd's skills for driving stories, with the connection to your hashd server.",
-      "version": "0.11.6"
+      "version": "0.11.7"
     }
   ]
 }

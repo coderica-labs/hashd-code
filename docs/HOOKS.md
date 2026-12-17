@@ -178,13 +178,15 @@ HASHD_PROJECT_NAME=myproject \
 HASHD_WORKSTREAM_ID=ws_test \
 HASHD_WORKTREE_PATH=$PWD \
 HASHD_BASE_BRANCH=main \
-bash -c 'YOUR HOOK COMMAND HERE'
+bash -o pipefail -c 'YOUR HOOK COMMAND HERE'
 ```
+
+A piped hook fails when any part fails; group a part that may fail as `(cmd || true) | ...` (without parentheses, `a || true | b` skips `b` when `a` succeeds).
 
 To debug a failing hook, run it with `bash -x`:
 
 ```bash
-bash -x -c 'npm ci && cp ../.env .env'
+bash -o pipefail -x -c 'npm ci && cp ../.env .env'
 ```
 
 ## Diagnostics
@@ -241,7 +243,7 @@ teardown  close / remove / archive delete      server/internal/runnerconnect/tea
      environment the server answers for the stage's assignment
                  |
                  v
-     bash -c "<hook>" in the story's checkout
+     bash -o pipefail -c "<hook>" in the story's checkout
      with HASHD_* env vars injected
 ```
 

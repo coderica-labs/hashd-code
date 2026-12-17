@@ -4,6 +4,34 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.11.7 - 2026-12-17
+
+v0.11.7 brings the Web UI to parity with the TUI, runs configured repository commands through `bash` with `pipefail`, adds container-friendly server startup and installer support, shares in-flight baseline test checks across stories, and adds TUI user management and agent push sign-in. This release does not change the database schema: upgrade from v0.11.6 with `hashd upgrade` or the installer (existing runtime upgrade markers move automatically from `~/.hashd/migrations` into `<ops root>/migrations` on first start).
+
+### What's Changed
+
+- **Web at TUI parity and unified next steps.** The Web gains per-micro-commit reviews, hunk picking into reject guidance, a stage Gantt chart, the Overview Run card (rail and token strip), and dashboard row sparklines (#4384). Suggested next steps now come from one catalogue across CLI, Web, and TUI so each surface offers its own native control (#4373), and the Code page adds a repository picker for multi-repository projects (#4370).
+
+- **Configured repository commands run in `bash` with `pipefail`.** Project and repository commands (build, test, lint, hooks) now run through `bash -o pipefail -c` so shell variables, `&&`, and pipelines work directly and any failing stage in a pipeline fails the command (#4369, #4382). Shell lines also preserve what build and test adapters observed in their output (#4380).
+
+- **Container-ready server startup, installer, and doctor.** Completed runtime upgrade markers now live under `<ops root>/migrations` and `hashd start --foreground` prepares an empty ops root on its own, so a server keeps starting when its container is replaced and only the ops root persists (#4386). `install.sh --without-start` installs everything without starting the server or generating secret/TLS keys during an image build (#4387). `hashd doctor` and runner listings report when the built-in runner failed to start, with its cause (#4388).
+
+- **Faster baseline checks and optional test skipping.** A story starting its baseline check waits for and reuses an already-running baseline check for the same repository, base commit, and command instead of running a duplicate check in parallel (#4404). When a repository's tests are marked skipped (`tests_skipped`), baseline and test stages skip running them as configured (#4401).
+
+- **TUI Users screen and agent sign-ins.** TUI Settings gains a `Users` screen under `Server` (after `Teams`), matching the Web, with invite, reinvite, and remove controls (#4402). The TUI Settings `Agent logins` row runs push sign-in (`p`) through the CLI (#4361), and changes to a person's own agent sign-ins update their open Agent logins page live (#4362).
+
+- **Runner host reachability checks and consolidated timeouts.** Runner setup checks each agent's declared API and sign-in hosts, stage preflight checks configured agent endpoints, and failures name the blocked host (#4378). Sixteen short local checks are folded into `timeouts.local_check` (5 s) and network service checks use `timeouts.external_service_check` (5 s) (#4378).
+
+- **Clearer failures, timestamps, and diagnostics.** Failures record when they happened and clear once retried, shown across `hashd show`, the TUI, and the Web with exact timestamps on hover (#4367, #4368, #4375). Non-hashd proxy or firewall replies are reported as a single error with the raw reply saved (#4359); refused company sign-ins name what is missing (#4364); full `Diagnostic` details are preserved through wrapped errors and abandoned-story refusals (#4372, #4389).
+
+- **Doctor and CLI polish.** `hashd doctor` warns when a repository skill references an MCP server that no stage provides (#4371), waits briefly for the local runner after a restart, stops flagging `HASHD_OPS_ROOT` as a credential, and client commands (`hashd version`, `hashd server set`, `hashd upgrade`) report accurate remote server state (#4377). Added `-y` to `archive delete` and `repo edit`, usage exit code 2 for invalid `--args` (#4374), and story IDs in final-review/merge-gate commands and paused-merge help (#4400).
+
+### Known issues
+
+- **A stage cannot create a new file or folder directly in your home directory.** It can use every entry that exists when its command starts. Create what a tool needs first (for npm, `mkdir -p ~/.npm`); no restart is needed.
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.6...v0.11.7
+
 ## v0.11.6 - 2026-12-16
 
 v0.11.6 fixes a defect in v0.11.5 that refused every command on a laptop that is a client of a team server and still holds the databases of an earlier local hashd, and it fixes what a team's first pilot day on Azure DevOps and Maven ran into: signing an agent in from a Mac, Maven test runs that cover only some modules, a browser sign-in for the command line, and a bundled gitleaks that image scanners reject. This release changes the database schema: upgrade from v0.11.5 with `hashd upgrade` or the installer, and the first start migrates the database.

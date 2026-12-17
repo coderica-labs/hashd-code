@@ -517,7 +517,7 @@ Tokens are never taken as arguments or flags. `hashd connector slack status` sho
 |---------|-------------|
 | `hashd use [id]` | Set/show current workstream context |
 | `hashd run [id] --loop` | Run until blocked or complete |
-| `hashd run [id] --yes` | Skip confirmation prompts |
+| `hashd run [id] --yes` | Accepted for scripts; run asks for no confirmation |
 | `hashd run [id] --verbose` | Show implement/review exchange |
 | `hashd log [id]` | Show workstream timeline |
 | `hashd review [id]` | Show the current review (pending micro-commit/FIX, or the current final verdict) |
@@ -845,6 +845,26 @@ Entra sign-in needs an app registration, set once by a server administrator:
    grants consent once, under the app's **API permissions** > **Grant admin
    consent**, or at
    `https://login.microsoftonline.com/<tenant>/adminconsent?client_id=<application-client-id>`.
+
+When Entra refuses a sign-in or a renewal, hashd's message names the Entra
+code, the app by its client id, and what to change. The setup failures and
+their fixes:
+
+| Entra code | What to change |
+|------------|----------------|
+| AADSTS50105 | The user is not assigned to the app: an Entra administrator of your tenant assigns the user, or a group containing them, under **Enterprise applications**. |
+| AADSTS65001 | Consent is missing: consent at the next sign-in, or an Entra administrator of your tenant grants it for the whole tenant under the app's **API permissions**. |
+| AADSTS90094, AADSTS90095 | Administrator consent is required, or the request is waiting in the tenant's admin-consent workflow: an Entra administrator of your tenant grants or approves it. |
+| AADSTS650056, AADSTS650057 | The app registration does not request the Azure DevOps permissions hashd asks for: add the delegated permission under **API permissions** > Azure DevOps and grant consent (650056 leaves it unresolved between that and a wrong application identifier or missing consent). |
+| AADSTS7000218 | The registration is not set up as a public client: register the redirect URI under **Authentication** > Mobile and desktop applications and set **Allow public client flows** to Yes. |
+| AADSTS50011, AADSTS500113 | The redirect address is not registered: add the loopback redirect URI (`http://localhost`) under **Authentication**. |
+| AADSTS700016 | No app with this client id exists in the tenant: a hashd server administrator checks `sso.entra.client_id` and `sso.entra.tenant`, or an Entra administrator of your tenant makes the app available in the tenant. |
+| AADSTS50020 | The account is from another tenant: sign in with an account of that tenant, or have an Entra administrator of your tenant add the account as a guest. |
+| AADSTS530xx | The tenant's policy (Conditional Access or security defaults) blocked the sign-in: an Entra administrator of your tenant establishes a path the policy allows. |
+| AADSTS50076, AADSTS50079 | Multi-factor authentication is required, or must be registered first: complete it at the next sign-in. |
+| AADSTS50057 | The account is disabled: an Entra administrator of your tenant re-enables it. |
+| AADSTS70008, AADSTS54005 | The stored grant or the authorization code expired: sign in again. |
+| AADSTS50173, AADSTS50133 | The grant or session was revoked, often by a password change: sign in again. |
 
 In PR mode hashd posts its own PR notes as
 closed threads, so a comment-resolution policy never waits on them, and a PR

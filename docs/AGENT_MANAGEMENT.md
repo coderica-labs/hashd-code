@@ -544,7 +544,7 @@ Where a browser likely cannot reach the agent's localhost sign-in callback -- an
 
 #### Kept by the server (`--push`)
 
-`hashd agents login claude --push` or `hashd agents login codex --push` signs the agent in once for every runner. The agent's own sign-in (browser, or its headless sign-in as below) runs in a fresh temporary folder on the machine you run it on, and its login file (claude's `.credentials.json`, codex's `auth.json`) is registered with the server as your subscription credential, stored encrypted. It is a registered credential, so it outranks a runner's own sign-in on every runner. Only the server refreshes it: before a launch whose deadline the access token would not outlast, the server runs the agent's own refresh (claude's stream-JSON initialize, codex's app-server `account/read`) on its copy and stores the result; the server needs the agent installed for that. A run gets only the access token -- claude in `CLAUDE_CODE_OAUTH_TOKEN`, codex an `auth.json` holding no refresh token -- never the refresh token, and writes nothing back. Claude refreshes only inside its own expiry window, so a still-valid token can be handed to a stage that outlasts it: the stage then fails as an ordinary agent error. The sign-in is always fresh, never a copy of an existing login: two refreshers on one refresh token leave one signed out. An agent that keeps its login outside a file (a system keychain) cannot be pushed from that machine. Codex `auth.json` registrations made before push are push registrations, with no change to what is stored. The Web Agent logins panel does not run this sign-in, since a browser cannot read a login kept on your computer: it shows the `hashd agents login <agent> --push` (or `--proxy`) command to run there, with a copy control.
+`hashd agents login claude --push` or `hashd agents login codex --push` signs the agent in once for every runner. The agent's own sign-in (browser, or its headless sign-in as below) runs in a fresh temporary folder on the machine you run it on, and its login file (claude's `.credentials.json`, codex's `auth.json`) is registered with the server as your subscription credential, stored encrypted. It is a registered credential, so it outranks a runner's own sign-in on every runner. Only the server refreshes it: before a launch whose deadline the access token would not outlast, the server runs the agent's own refresh (claude's stream-JSON initialize, codex's app-server `account/read`) on its copy and stores the result; the server needs the agent installed for that. A run gets only the access token -- claude in `CLAUDE_CODE_OAUTH_TOKEN`, codex an `auth.json` holding no refresh token -- never the refresh token, and writes nothing back. Claude refreshes only inside its own expiry window, so a still-valid token can be handed to a stage that outlasts it: the stage then fails as an ordinary agent error. The sign-in is always fresh, never a copy of an existing login: two refreshers on one refresh token leave one signed out. An agent that keeps its login outside a file (a system keychain) cannot be pushed from that machine. Codex `auth.json` registrations made before push are push registrations, with no change to what is stored. The Web Agent logins panel does not run this sign-in, since a browser cannot read a login kept on your computer: it shows the `hashd agents login <agent> --push` (or `--proxy`) command to run there, with a copy control. An open Web Agent logins page shows the sign-in once it reaches the server, without a reload.
 
 #### Kept by the server, by proxy (`--proxy`)
 
@@ -552,7 +552,7 @@ Where a browser likely cannot reach the agent's localhost sign-in callback -- an
 
 #### Which sign-in runs use
 
-Each agent with a sign-in the server can keep (claude, codex) has a sign-in mode, stored on that sign-in (`delivery` in its non-secret settings): `manual` (runs use your own sign-in on each machine that runs them; the server sign-in stays kept, unused, and never leaves the server), `push`, or `proxy` (claude). With no mode set it is `auto`: push when the server keeps a sign-in for you, manual when it does not, shown as `auto — using push now` or `auto — using manual now`. `hashd agents mode <agent>` shows it and `hashd agents mode <agent> <auto|manual|push|proxy>` sets it; without a server sign-in there is nothing to set, and push or proxy is refused naming `hashd agents login <agent> --push`. `hashd agents login <agent> --push`, `--proxy` and `--manual` sign in and set the mode in one act (`--manual` signs in on this machine). Plain `hashd agents login <agent>` never changes the mode; when it is push or proxy, it ends naming `hashd agents mode <agent> manual` and `--manual`. `hashd agents`, the Web Agent logins row and the TUI settings modal (`m`) name the two sign-ins by where they are ("Server sign-in: kept / none", "Your sign-in on <machine>: signed in / not signed in"; a refused kept sign-in shows as needing a new sign-in, with that command), show the mode and set it among the modes the server offers (`GET /agents/credentials` `modes`, `PUT /agents/{agent}/mode`). For a push or proxy sign-in the Web shows the command to run on your own computer, with a copy control. An API-key registration has no mode.
+Each agent with a sign-in the server can keep (claude, codex) has a sign-in mode, stored on that sign-in (`delivery` in its non-secret settings): `manual` (runs use your own sign-in on each machine that runs them; the server sign-in stays kept, unused, and never leaves the server), `push`, or `proxy` (claude). With no mode set it is `auto`: push when the server keeps a sign-in for you, manual when it does not, shown as `auto — using push now` or `auto — using manual now`. `hashd agents mode <agent>` shows it and `hashd agents mode <agent> <auto|manual|push|proxy>` sets it; without a server sign-in there is nothing to set, and push or proxy is refused naming `hashd agents login <agent> --push`. `hashd agents login <agent> --push`, `--proxy` and `--manual` sign in and set the mode in one act (`--manual` signs in on this machine). Plain `hashd agents login <agent>` never changes the mode; when it is push or proxy, it ends naming `hashd agents mode <agent> manual` and `--manual`. `hashd agents`, the Web Agent logins row and the TUI settings modal (`m`) name the two sign-ins by where they are ("Server sign-in: kept / none", "Your sign-in on <machine>: signed in / not signed in"; a refused kept sign-in shows as needing a new sign-in, with that command), show the mode and set it among the modes the server offers (`GET /agents/credentials` `modes`, `PUT /agents/{agent}/mode`); the TUI settings modal also offers the push sign-in (`p`) on a row whose login read reports `push_login`, by suspending the TUI and running `hashd agents login <agent> --push`. For a push or proxy sign-in the Web shows the command to run on your own computer, with a copy control. An API-key registration has no mode.
 
 #### Signing out
 
@@ -2108,6 +2108,20 @@ existing message-attribution rules: only the agent's text counts, newest accepta
 payload first, with the caller's existing envelope fallback tier. This change does
 not impose Claude's result-frame protocol on Codex, Kimi or other harnesses.
 
+### Network host declarations
+
+`network_hosts` in an agent's declaration lists the hosts its CLI contacts
+over HTTPS: `api`, for the model calls every run makes, and `sign_in`. Each
+runner checks that it reaches them when it observes its setup (docs/REMOTE.md,
+**Runner setup observations**), and warns about an `api` host it cannot reach
+when every run of the agent on that runner uses it; a `sign_in` host is named
+only when a sign-in fails. List only hosts the CLI is known to contact on
+every run (or every sign-in): a host only one way of signing in uses would warn
+on a machine that works, so it is left out. An agent that declares none is not
+checked by setup. A stage's preflight separately checks the address the
+stage's own environment sends its agent to, a project's environment included,
+when that is not a declared host.
+
 ### Tool release declarations
 
 Two optional fields in an agent's declaration let each runner report, beside
@@ -2833,6 +2847,21 @@ whether `mcp.project_servers` is `true` or `false`: servers the harness
 discovers itself come from the working tree and its other sources, and the
 harness's own precedence decides a shared name. Repository instruction files,
 rules, and skills are unaffected.
+
+A repository's skill or command can call the tools of an MCP server that only
+an engineer's own agent settings hold. It loads in a stage, and those calls
+fail. `hashd doctor` warns about each such file on the repository's base
+branch, naming the server: one the root `.mcp.json` does not declare and hashd
+does not supply. It checks the folders an agent the project's stages launch
+declares in `repo_skills` (`.claude/skills` and `.claude/commands` for Claude).
+A server whose presence in a stage cannot be known, which the agent's
+`unjudged_servers` lists (for Claude, a plugin's and a claude.ai connector's),
+is never reported. A server in the root `.mcp.json` counts when the agent loads
+that file itself (`loads_repo_mcp_json`, as Claude does) or when
+`mcp.project_servers` is on.
+Declare the server in the root `.mcp.json`, with `"auth": "owner"` for one each
+engineer signs in to; remove the skill; or leave it, as the warning stops no
+stage.
 
 Injected stdio servers are started by the harness under its ordinary child
 environment — which may include the agent's sign-in and other credentials —

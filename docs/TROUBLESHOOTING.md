@@ -556,7 +556,7 @@ HASHD_PROJECT_NAME=myproject \
 HASHD_WORKSTREAM_ID=ws_test \
 HASHD_WORKTREE_PATH=$PWD \
 HASHD_BASE_BRANCH=main \
-bash -c 'YOUR HOOK COMMAND HERE'
+bash -o pipefail -c 'YOUR HOOK COMMAND HERE'
 ```
 
-Add `-x` (`bash -x -c ...`) to trace each expanded command.
+Add `-x` (`bash -o pipefail -x -c ...`) to trace each expanded command.
