@@ -1069,10 +1069,11 @@ loopback_url() {
     return 1
 }
 
-# remote_server_paired: true when HASHD_SERVER_URL names a non-loopback server.
-# Such a client has no local server to own, so it gets no local owner. It still
+# remote_server_paired: true for a runner profile or when HASHD_SERVER_URL names
+# a non-loopback server. Such a client has no local server to own. It still
 # gets the browser runtime, like every other machine.
 remote_server_paired() {
+    [ ! -f "$OPS_ROOT/runner-profile.json" ] || return 0
     [ -n "${HASHD_SERVER_URL:-}" ] && ! loopback_url "$HASHD_SERVER_URL"
 }
 
@@ -1164,6 +1165,8 @@ verify_release_tag() {
         302) return 0 ;;
         404|invalid)
             local rerun_tag="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash -s -- --version <tag>"
+            [ "${WITHOUT_BROWSER:-0}" != 1 ] || rerun_tag+=" --without-browser"
+            [ "${WITHOUT_SERVICE:-0}" != 1 ] || rerun_tag+=" --without-service"
             [ "${WITHOUT_START:-0}" != 1 ] || rerun_tag+=" --without-start"
             die "$tag is not a published hashd release" \
                 "install.release_not_found" \
@@ -1818,6 +1821,10 @@ with zipfile.ZipFile(wheel) as bundle:
         match = re.fullmatch(pattern, output)
         if not match or match[1].removeprefix('v') != wanted.removeprefix('v'):
             sys.exit(f'{name}: expected {wanted}, observed {output!r}.')
+    name = 'codebase-memory-mcp.sha256'
+    member = f'hashd-{version}.data/data/bin/{name}'
+    if system == 'macosx' and member in bundle.namelist():
+        (stage / name).write_bytes(bundle.read(member))
 (stage / 'python3').symlink_to(sys.executable)
 PY
     )"; then
@@ -2076,11 +2083,13 @@ check_without_start_upgrade() {
     [ "${WITHOUT_SERVICE:-0}" != 1 ] || flags+=" --without-service"
     [ "${ASSUME_YES:-0}" != 1 ] || flags+=" --yes"
     [ -z "${REQUESTED_TAG:-}" ] || flags+=" --version $REQUESTED_TAG"
+    local runner_rerun="$rerun -s --$flags --without-start"
     [ -z "$flags" ] || rerun="$rerun -s --$flags"
     die "--without-start cannot be used to upgrade an existing local hashd server" \
         "install.without_start_upgrade" \
         "A local server database already exists at $OPS_ROOT/hashd.db. --without-start is for fresh installs, image builds, and remote clients; upgrading an existing local server has to restart the server to migrate its databases and finish the upgrade.\n\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
-        "Re-run the installer without --without-start: $rerun"
+        "Re-run the installer without --without-start: $rerun" \
+        "For a remote-only runner whose unused $OPS_ROOT/hashd.db was created by an earlier install, verify that no local server uses it, then remove it before re-running with --without-start. A runner profile alone does not establish that a database is unused. After manually removing the unused database, re-run: $runner_rerun"
 }
 
 # setup.sh and installer tests source definitions without running installation.
@@ -2121,12 +2130,14 @@ while [ $# -gt 0 ]; do
 done
 
 # The command every ordinary refusal offers to re-run: it keeps the requested
-# release and --without-start, so retry advice never installs the latest
-# release or starts the server unexpectedly. Upgrade refusals omit
+# release and browser, service and startup options, so retry advice never
+# enables skipped setup or installs the latest release. Upgrade refusals omit
 # --without-start because an upgrade must restart the server.
 INSTALL_RERUN="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"
 INSTALL_RERUN_ARGS=""
 [ -z "$REQUESTED_TAG" ] || INSTALL_RERUN_ARGS+=" --version $REQUESTED_TAG"
+[ "$WITHOUT_BROWSER" != 1 ] || INSTALL_RERUN_ARGS+=" --without-browser"
+[ "$WITHOUT_SERVICE" != 1 ] || INSTALL_RERUN_ARGS+=" --without-service"
 [ "$WITHOUT_START" != 1 ] || INSTALL_RERUN_ARGS+=" --without-start"
 if [ -n "$INSTALL_RERUN_ARGS" ]; then
     INSTALL_RERUN="$INSTALL_RERUN -s --$INSTALL_RERUN_ARGS"
@@ -2398,7 +2409,6 @@ install_release() {
     # Existing databases stay untouched until restart has passed its read-only
     # prechecks and stopped the old server. Fresh owner bootstrap creates its DB.
 
-    step "Configuring owner identity"
     # hashd-server fails closed when no user is configured, so the first user -- the
     # active, keyless owner (the solo default identity) -- is created before the
     # server starts. This installer is non-interactive (curl | bash), so the owner is
@@ -2407,43 +2417,34 @@ install_release() {
     # OWNER_BOOTSTRAP_SERVER, `admin user add` writes the owner directly and
     # never sends the add to a server, a previous installation's included.
     #
-    # A machine paired to a REMOTE server has no local server to own: its ops dir
-    # is inert and the owner would be created in a database nothing reads. Skip
-    # it and say why. The add itself is pinned to OWNER_BOOTSTRAP_SERVER, so it
-    # never adds a user on a server it is paired with.
-    if remote_server_paired; then
-        ok "Paired to a remote server ($HASHD_SERVER_URL) -- no local owner needed"
-    elif [ -n "${HASHD_CLIENT_MATCH_GATE:-}" ]; then
-        # A client match replaces a client installation, whose server may be
-        # on loopback but is never this installation's: it provisions none.
-        ok "Matched a client to its server ($HASHD_SERVER_URL) -- no local owner needed"
-    elif [ -f "$OPS_ROOT/hashd.db" ]; then
-        EXISTING_SERVER_DB=1
-        ok "Existing server database -- restart checks and migrates it after stopping the old server"
-    else
-        OWNER_NAME="$(git config --global user.name 2>/dev/null || true)"
-        OWNER_EMAIL="$(git config --global user.email 2>/dev/null || true)"
-        [ -n "$OWNER_EMAIL" ] || OWNER_EMAIL="${USER:-hashd}@$(hostname -s 2>/dev/null || echo localhost)"
-        [ -n "$OWNER_NAME" ] || OWNER_NAME="${USER:-hashd}"
-        provision_local_owner "$HASHD_BIN" "$OWNER_EMAIL" "$OWNER_NAME" || OWNER_ADD_FAILED=1
-        if [ -n "${OWNER_ADD_FAILED:-}" ]; then
-            # Hard-fail: hashd-server fails closed without an owner, so a swallowed
-            # failure here just surfaces later as a dead server. Better to abort the
-            # install loudly with the exact recovery command.
-            die "could not provision the hashd owner" \
-                "install.owner" \
-                "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_OUTPUT}" \
-                "Create it manually, then re-run the installer: HASHD_OPS_ROOT=$OPS_ROOT $HASHD_BIN admin user add $OWNER_EMAIL --server $OWNER_BOOTSTRAP_SERVER" \
-                ${INSTALL_RERUN_ARGS:+"Then re-run: $INSTALL_RERUN"}
-        fi
-        ok "Owner: $OWNER_EMAIL"
-        if [ "${WITHOUT_START:-0}" = 1 ]; then
-            # admin user add creates hashd.db through db.Open without writing
-            # the schema checkpoint (.db-migration-version); with the closing
-            # restart skipped, publish the checkpoint now (without starting the
-            # server or creating secret/TLS keys) so the first `hashd start`
-            # passes CheckSchemaGate.
-            HASHD_OPS_ROOT="$OPS_ROOT" "$HASHD_BIN" internal migrate-dbs </dev/null
+    # Without startup, leave server state for the first local start. A paired
+    # client or runner has no local server to own and needs no local database.
+    if [ "${WITHOUT_START:-0}" != 1 ] && ! remote_server_paired; then
+        step "Configuring owner identity"
+        if [ -n "${HASHD_CLIENT_MATCH_GATE:-}" ]; then
+            # A client match replaces a client installation, whose server may be
+            # on loopback but is never this installation's: it provisions none.
+            ok "Matched a client to its server (${HASHD_SERVER_URL:-}) -- no local owner needed"
+        elif [ -f "$OPS_ROOT/hashd.db" ]; then
+            EXISTING_SERVER_DB=1
+            ok "Existing server database -- restart checks and migrates it after stopping the old server"
+        else
+            OWNER_NAME="$(git config --global user.name 2>/dev/null || true)"
+            OWNER_EMAIL="$(git config --global user.email 2>/dev/null || true)"
+            [ -n "$OWNER_EMAIL" ] || OWNER_EMAIL="${USER:-hashd}@$(hostname -s 2>/dev/null || echo localhost)"
+            [ -n "$OWNER_NAME" ] || OWNER_NAME="${USER:-hashd}"
+            provision_local_owner "$HASHD_BIN" "$OWNER_EMAIL" "$OWNER_NAME" || OWNER_ADD_FAILED=1
+            if [ -n "${OWNER_ADD_FAILED:-}" ]; then
+                # Hard-fail: hashd-server fails closed without an owner, so a swallowed
+                # failure here just surfaces later as a dead server. Better to abort the
+                # install loudly with the exact recovery command.
+                die "could not provision the hashd owner" \
+                    "install.owner" \
+                    "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_OUTPUT}" \
+                    "Create it manually, then re-run the installer: HASHD_OPS_ROOT=$OPS_ROOT $HASHD_BIN admin user add $OWNER_EMAIL --server $OWNER_BOOTSTRAP_SERVER" \
+                    ${INSTALL_RERUN_ARGS:+"Then re-run: $INSTALL_RERUN"}
+            fi
+            ok "Owner: $OWNER_EMAIL"
         fi
     fi
 
@@ -2507,13 +2508,27 @@ install_release() {
     #
     # The server is registered as its user service first, so this restart runs it
     # under the service; a refusal stops the install here, before the restart.
-    hashd_install_service "$HASHD_BIN"
+    # A runner profile alone is not a CLI connection. Preserve independent
+    # client routing, but never register or start a default local server for it.
+    RUNNER_ONLY=""
+    if [ -f "$OPS_ROOT/runner-profile.json" ] && [ ! -f "$OPS_ROOT/hashd.db" ]; then
+        SERVER_CONNECTION="$("$HASHD_BIN" server </dev/null)"
+        if printf '%s\n' "$SERVER_CONNECTION" | grep -qx 'Source: default'; then
+            RUNNER_ONLY=1
+        fi
+    fi
+    if [ -z "$RUNNER_ONLY" ]; then
+        hashd_install_service "$HASHD_BIN"
+    fi
     #
     # A later step of a multi-step upgrade (skip_backup) restarts with
     # --skip-backup, and again without it when the release refuses the flag
     # (install_restart). Its retry does the same: a first attempt that migrated
     # before it failed leaves nothing to back up.
-    if [ "${WITHOUT_START:-0}" != 1 ]; then
+    if [ "${WITHOUT_START:-0}" != 1 ] && [ -n "$RUNNER_ONLY" ]; then
+        ok "hashd installed"
+        note "Paired runner; no local server started"
+    elif [ "${WITHOUT_START:-0}" != 1 ]; then
         restart_log="$(mktemp)"
         set +e
         install_restart "$restart_log" "$skip_backup"

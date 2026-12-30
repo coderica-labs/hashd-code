@@ -675,12 +675,29 @@ PY
     #
     # Where the pin names the binary's checksum the installed file must match
     # it too: a patched build and upstream's report the same version.
-    if [[ "$verify_attestation" -eq 0 ]] &&
-        [[ -x "$dest" ]] &&
-        [[ "$("$dest" --version 2>/dev/null | awk '{print $2}')" == "${version#v}" ]] &&
-        { [[ -z "$binary_sha256" ]] || (cbm_verify_sha256 "$dest" "$binary_sha256") >/dev/null 2>&1; }; then
-        echo "cbm ${version#v} already installed at $dest"
-        return 0
+    local identity="$dest.sha256" installed_version
+    if [[ "$verify_attestation" -eq 0 && -x "$dest" ]] &&
+        installed_version="$("$dest" --version 2>/dev/null | awk '{print $2}')" &&
+        [[ "$installed_version" == "${version#v}" ]]; then
+        local matches=0
+        if [[ -z "$binary_sha256" ]] || (cbm_verify_sha256 "$dest" "$binary_sha256") >/dev/null 2>&1; then
+            matches=1
+        elif [[ "$platform" == darwin-* && -f "$identity" ]]; then
+            # Like gitleaks' installed identity, this is written only after
+            # checking the release pin. Also check the signed bytes: signing
+            # an arbitrary same-version binary must not establish its identity.
+            # The wheel carries this record beside the executable.
+            local recorded_platform recorded_archive recorded_binary recorded_signed
+            read -r recorded_platform recorded_archive recorded_binary recorded_signed < "$identity"
+            if [[ "$recorded_platform" == "$platform" && "$recorded_archive" == "$sha256" && "$recorded_binary" == "$binary_sha256" ]] &&
+                (cbm_verify_sha256 "$dest" "$recorded_signed") >/dev/null 2>&1; then
+                matches=1
+            fi
+        fi
+        if [[ "$matches" -eq 1 ]]; then
+            echo "cbm ${version#v} already installed at $dest"
+            return 0
+        fi
     fi
 
     local tmp_dir
@@ -738,7 +755,7 @@ PY
     local staged
     staged="$(mktemp "$(dirname "$dest")/.$(basename "$dest").XXXXXX")"
     # shellcheck disable=SC2064
-    trap "rm -rf $(printf '%q' "$tmp_dir") $(printf '%q' "$staged")" EXIT
+    trap "rm -rf $(printf '%q' "$tmp_dir") $(printf '%q' "$staged") $(printf '%q' "$staged.sha256")" EXIT
     cp "$binary" "$staged"
     chmod 755 "$staged"
 
@@ -754,7 +771,10 @@ PY
     if [[ "$platform" == darwin-* ]]; then
         xattr -d com.apple.quarantine "$staged" 2>/dev/null || true
         codesign --remove-signature "$staged" 2>/dev/null || true
-        codesign --sign - --force "$staged" 2>/dev/null || true
+        # A stable identifier keeps repairs of this pin byte-identical despite
+        # random staging names. Overlapping binary/identity renames can then
+        # finish in either order without leaving a mismatched pair.
+        codesign --sign - --force --identifier codebase-memory-mcp --timestamp=none "$staged" 2>/dev/null || true
     fi
 
     local host_platform
@@ -766,7 +786,15 @@ PY
         expected="${version#v}"
         [[ "$actual" == "$expected" ]] || cbm_die "cbm version mismatch: expected $expected, got ${actual:-no version (it did not run)}; the installed binary at $dest is unchanged"
     fi
+    if [[ "$platform" == darwin-* && -n "$binary_sha256" ]]; then
+        local signed_sha256
+        signed_sha256="$(sha256_file "$staged")" || cbm_die "could not checksum signed cbm at $staged"
+        printf '%s %s %s %s\n' "$platform" "$sha256" "$binary_sha256" "$signed_sha256" > "$staged.sha256"
+    fi
     mv -f "$staged" "$dest"
+    if [[ -f "$staged.sha256" ]]; then
+        mv -f "$staged.sha256" "$identity"
+    fi
 
     log "cbm" "$version -> $dest"
 }

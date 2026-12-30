@@ -65,7 +65,21 @@ curl -fsSL https://raw.githubusercontent.com/coderica-labs/hashd-code/main/insta
 
 `hashd upgrade`: Bring this machine to its server's release, or to the newest
 release when it is its own server (docs/REMOTE.md, "Upgrade a server and its
-runners").
+runners"). For a browser-free upgrade, including installations whose receipts
+record no browser preference, run:
+
+```bash
+hashd upgrade --without-browser --without-service
+```
+
+Both switches work independently and without a terminal. `--without-browser`
+skips browser installation and keeps an existing runtime without upgrading it.
+`--without-service` skips server service registration. On a local server it
+still performs the required migrations and restart; add `--yes` to authorize
+the installer's unattended local setup. Remote upgrades always skip service
+registration and server startup, regardless of this switch. These options apply
+to this manual invocation, including coordinated shared-runner replacement;
+they do not save installation preferences or change runner service management.
 
 On a machine paired with another server, `hashd upgrade` replaces only the
 client installation the installer manages and this `hashd` runs: the launcher
@@ -164,8 +178,8 @@ instead retains and restores the previous runnable build on failure, without
 reversing migrations. To recover a client-only installation, remove or reorder a
 `hashd` that shadows the launcher on PATH, run the installer by hand with the
 command the report shows (it keeps the server, the release,
-`--without-service` and `--without-start`), and run the `hashd upgrade` it
-names again to verify. When no installer ran and a runner runs this
+`--without-service`, `--without-start` and any requested `--without-browser`),
+and run `hashd upgrade` again with the same manual options to verify. When no installer ran and a runner runs this
 installation, the failed check is reported instead as the runner refusal
 above, `upgrade.runner_service`, whose steps stop the runner before the
 installer runs by hand. A failed installer run is reported as
@@ -205,8 +219,12 @@ its own, with no terminal to ask its questions on, so it never runs `sudo`.
 When the browser needs `hashd browser setup` as root, the installer stops before
 replacing anything, and `hashd upgrade` shows the installer command to run by
 hand, which keeps the server, the release, `--without-service` and
-`--without-start`. Answer its setup question, then run `hashd upgrade` again. On a machine that is its own
-server, `hashd upgrade` and `--yes` work as before.
+`--without-start` and any requested `--without-browser`. Answer its setup
+question, then run `hashd upgrade` again with the same manual options. To keep
+a browser-free installation, use `hashd upgrade --without-browser` instead of
+provisioning browser dependencies. On a machine that is its own server,
+`--without-service` skips registration but still requires migrations and restart;
+`--yes` retains its existing local installer authorization.
 
 The system-only `upgrade.auto_match` setting records whether this server's
 paired runners and CLI/TUI clients are to follow its hashd release. It is on by

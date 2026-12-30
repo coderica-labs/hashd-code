@@ -616,7 +616,7 @@ start it through that same supervisor. Preserve the service environment and
 follow the complete recorded Diagnostic. Shared server installations require the
 administrator's server upgrade procedure in [INSTALL.md](INSTALL.md); installer
 consent remains required. Manual maintenance authorization storage remains
-deferred to STORY-1288/1289.
+deferred to the Fleet dispatch story.
 
 Before stopping, an authenticated incompatible runner reconciles its stage
 journal and durably acknowledges validated settlement receipts, including on
@@ -720,6 +720,97 @@ work stream releases the mismatch hold. Other replacement and maintenance
 operations retain their own protection. Queued assignments and saved finished
 results are reconsidered on that attachment, even if an earlier upload is
 still exiting. Finished stages are never executed again.
+
+### Preview Fleet release matching
+
+Administrators can read `GET /runners/maintenance/preview` or
+`hashd runner maintenance preview --json` (the solo user has the same read).
+Both CLI forms work without a terminal through the configured server, whether
+the client is local or remote:
+
+```bash
+hashd runner maintenance preview
+hashd runner maintenance preview --json > fleet-preview.json
+```
+
+Human output groups the complete served evidence under machines, devices and
+client decisions, including nested Diagnostics and their ordered recovery steps.
+JSON retains the complete structured preview; a refused read returns its
+structured Diagnostic as JSON and exits unsuccessfully. Incomplete delivery or
+an output failure is an explicit error, so a partial result is never a successful
+preview. The command performs no maintenance or retries and never automatically
+replaces the invoking client or resumes the command after version matching.
+
+Each machine's `hashd` decision targets only the trusted server's exact running
+release. `match` reuses the server's release comparison and publication checks:
+it never proposes a downgrade, a moving latest release or server replacement.
+The server installation remains operator maintained; its local runner is still
+reported as a separate runner installation on that machine.
+
+`match.eligibility` is technical release eligibility; `match.policy` and
+`match.authorized` describe the effective `upgrade.auto_match` decision for an
+authenticated runner check-in. `manual_authorized` is separate and remains false
+while no independent applicable manual authority is available. Neither a prior
+replacement nor an assessment's historical `replacement_refusal` supplies consent.
+Every preview requires reassessment before execution, including exact target,
+policy, credential standing, ownership, installer consent and work protection.
+This read dispatches nothing and does not authorize replacement.
+Remote runners retained after a switch to Solo remain visible with their historical
+evidence, but both hashd and harness maintenance are unavailable: remote runner
+authentication requires Team. Ask the administrator to enable Team before
+reconnecting and reassessing; restarting or retrying in Solo cannot restore them.
+
+Read `assessment_freshness` beside the retained runner assessment's `observed_at`,
+`build` and `target_release`. A connected runner's earlier-target assessment is
+historical, even if it once supported protected replacement. Missing or legacy
+assessments require a fresh authenticated report; unsupported ownership or
+installation arrangements require manual recovery. An initial check-in without a
+host assessment awaits a fresh assessment, rather than establishing a host refusal.
+`installed` retains installation evidence independently of `last_reported_running`
+and `live_confirmed`; it remains unavailable without an `InstalledBuild` replacement
+report. An assessment's `build` identifies the running executable that assessed
+support, not the installed build. A replacement
+report has no installation observation timestamp, so none is invented. Its installed
+build is historical evidence and may precede restoration or a later installation;
+read its complete Diagnostic and the separate assessment before acting.
+Only a compatible live runner connection populates `live_confirmed`. Offline
+matching reports, an earlier verified replacement and installer success never
+establish a current return. Outstanding replacement evidence stays outstanding
+even after the server moves to another target.
+Failed restoration reports and verified returns with a startup refusal can still
+retain a protected handoff and installation reservation; their report phase does
+not prove recovery completed. A revoked runner retains that evidence, but cannot
+return with its existing credential. Follow its host recovery Diagnostic and
+register a replacement; client sign-in cannot restore revoked runner access.
+
+The runner's installation is represented once, including any clients sharing it;
+those clients remain under the runner's protection and cannot bypass admitted
+work or settlement. Active and queued work remain in the machine's runner facts.
+Read active load, capacity, queue order and withheld-work markers together;
+an unreadable work observation is unknown, not evidence that the machine is idle.
+Waiting conditions describe what must change, such as admitted work settling,
+a current check-in or client sign-in; the preview schedules no wait or retry.
+Follow all `reasons`, `warnings` and retained assessment/replacement Diagnostics,
+including their related reports and ordered recovery steps. Preserve the existing
+supervisor's environment and interrupted replacement handoff. A shared server
+installation requires the administrator's server upgrade procedure.
+
+The policies are independent: `upgrade.auto_match` affects hashd release matching;
+`upgrade.auto_harnesses` controls automatic harness consent. Disabling the latter
+does not remove manual harness eligibility or an authorized individual Update.
+See [Fleet harness guidance](AGENT_TOOLS.md#6-preview-fleet-harness-maintenance)
+for freshness, skip reasons and manual tool recovery, and
+[installation and ownership guidance](INSTALL.md#install) for hashd recovery.
+Follow the reported procedure on the named host with its existing installation
+method and supervisor environment; eligibility in this read grants no authority
+to execute it. Every later operation must recheck its applicable decisions.
+
+`devices` is pairing evidence. Its corresponding `clients` guidance leaves client
+installation and version unknown: pairing, address and recent device activity
+cannot establish them or associate them with a runner. An eligible CLI or TUI
+must sign in on its own machine to obtain a fresh matching decision; an assistant
+pairing is not an eligible client inventory record. Fleet offers no remote client
+dispatch and performs no host probes to infer shared installations.
 
 After trusted identification, the runner also reports `upgrade_installation`
 on check-in. Runner reads (`GET /runners/{id}`) retain its latest installation

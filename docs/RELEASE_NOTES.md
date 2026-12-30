@@ -4,6 +4,34 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.12.1 - 2026-12-30
+
+v0.12.1 fixes seven issues found during the v0.12.0 soak across managed pidfiles, headless upgrades, remote-paired installs, macOS installer and CLI output, and Team setup, and ships per-machine Fleet maintenance previews, PR triage reject prefill with readiness-exempt declined findings, whole-project connector lifecycle events, TUI key and event-text improvements, and upgrade/workflow hardening. This release changes the database schema: upgrade from v0.12.0 (or v0.11.6 / v0.11.7) with `hashd upgrade` or the installer and the first start migrates the database; older installations and backups upgrade through v0.11.6 first.
+
+### What's Changed
+
+- **Persistent pidfiles and orphan service recovery.** Managed service pidfiles now live in persistent storage rather than transient temp directories, and hashd recovers orphaned services after pidfile loss (#5120).
+
+- **Headless `hashd upgrade` flags.** `hashd upgrade` now accepts `--without-browser` and `--without-service` for headless runners and clients (#5113).
+
+- **No local database on `--without-start` or remote-paired installs.** Installing with `--without-start` or pairing with a remote server no longer creates an unused local database, and upgrade recovery messages now distinguish local from remote-only installations (#5110).
+
+- **macOS install/upgrade and CLI output fixes.** macOS installs and upgrades no longer re-download `codebase-memory-mcp` after codesigning (#5109). Fixes the macOS `/proc` orphan-sweep warning and three CLI output defects in `hashd mcp status`, `hashd test`, and `hashd project add --runner local` (#5116).
+
+- **Team administrator runner visibility and Google Workspace setup guidance.** Team administrators now see eligible runners before the first project exists (#5114), and Team setup corrects its Google Workspace sign-in guidance (#5108).
+
+- **Fleet maintenance preview by machine.** Fleet maintenance now previews updates by machine with per-machine eligibility and recovery guidance before applying changes (#5111).
+
+- **PR triage reject prefill and declined findings without a FIX.** Rejecting from PR triage prefills rejection guidance from triage recommendations and records declined findings as readiness-exempt without requiring a `FIX` commit (#5117).
+
+- **Connectors follow the whole project lifecycle.** Connectors can now subscribe to project-wide lifecycle events beyond individually attached items, record which action and actor moved each story or workstream, and run live event listeners for subscribed projects (#5064).
+
+- **Full event text and cleaner TUI keys.** Event text and reasons are no longer truncated at 500 characters, Workstream and Story footer keys are ordered by use (#5105), text dialogs place their keys inside the box, and Split, Unassign, and dependencies appear only where they apply (#5106).
+
+- **Upgrade preservation, transition safety, and workflow cleanup.** Preserves stored v0.12.0 merge assignments across upgrades while retiring pre-v0.11.0 Temporal and runner replay paths (#5104, #5107), and marks internal-only FSM transitions so `POST /workstreams/{id}/transition` refuses moves only hashd makes (#5115).
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.12.0...v0.12.1
+
 ## v0.12.0 - 2026-12-30
 
 v0.12.0 retires UI 1.0 so UI 2.0 is the sole Web design alongside a guided first-run Setup wizard, adds Google Workspace company sign-in and automatic Azure DevOps credentials from company sign-in, ships Fleet runner management with paired-runner self-upgrade and verification/restoration, preserves private connector packages across upgrades, adds manual PR thread triage and existing-PR adoption, introduces named project tracker watches and personal API tokens, and automatically creates standard build-tool cache directories before stages run. This release changes the database schema and sets the direct upgrade floor at v0.11.6: upgrade from v0.11.6 or v0.11.7 with `hashd upgrade` or the installer and the first start migrates the database; older installations and backups upgrade through v0.11.6 first.

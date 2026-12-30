@@ -3943,8 +3943,9 @@ gate whose reject takes no forge findings (a merge-gate stop) gets none. The
 count is of unresolved roots; the findings a reject selects keep their own
 eligibility, so an outdated or empty thread counts in the badge and is not
 offered as a finding. A root its adapter exempts from readiness
-(`ReadinessExempt`) is the badge's alone: no findings list, findings ledger,
-PR panel recommendation or reject selection sees it.
+(`ReadinessExempt`) stays outside ordinary findings and Reject selection.
+The ledger retains it as evidence so a matching saved triage recommendation can
+be edited and submitted through Reject.
 
 **How long a record stands.** Five rules, each a strictly-newer comparison on
 `created_at` -- no timer, no recency window, no run-id match:
@@ -10694,7 +10695,7 @@ Operator guidance -- rejection feedback and replan instructions -- is an append-
 
 PR/MR review threads from the forge are durable external findings. They are not the same thing as the single-shot per-commit concern pool above.
 
-`GET /workstreams/{id}/pr/threads` calls `forge.ListReviewThreads`, serves the threads to its caller, and folds the same fetch into `pr_review_findings`, deduped by the forge-stable thread ID. A root its adapter exempts from readiness (`ReadinessExempt`) is the attention badge's alone (**The attention total** above): it is neither folded into the ledger nor served as a finding. The forge owns resolution: hashd writes `resolved_by_forge` only when the forge reports `IsResolved`, and writes `outdated` only when the forge reports `IsOutdated`. Hashd does not close or self-resolve review findings -- an operator editing or excluding a finding in the rejection draft changes that one FIX's selected findings; it does not settle the thread. A reject that folds forge threads into its FIX records each one's `folded_into_fix` and `folded_at` in the FIX's own transaction, which the PR panel's `presentation` reads to tell a thread already handed to FIX work from a new one.
+`GET /workstreams/{id}/pr/threads` calls `forge.ListReviewThreads`, serves the threads to its caller, and folds the same fetch into `pr_review_findings`, deduped by the forge-stable thread ID. A root its adapter exempts from readiness (`ReadinessExempt`) is retained in the ledger with its exemption, but stays outside ordinary findings and Markdown replacement folding. Matching saved triage may select it explicitly. The forge owns resolution: hashd writes `resolved_by_forge` only when the forge reports `IsResolved`, and writes `outdated` only when the forge reports `IsOutdated`. Hashd does not close or self-resolve review findings -- an operator editing or excluding a finding in the rejection draft changes that one FIX's selected findings; it does not settle the thread. A reject that folds forge threads into its FIX records each one's `folded_into_fix` and `folded_at` in the FIX's own transaction, which the PR panel's `presentation` reads to tell a thread already handed to FIX work from a new one.
 
 Reconciliation runs when the operator reads threads, including when a rejection draft loads its optional forge section through `GET /workstreams/{id}/review/findings?include_forge=true`. Loading a section does not select it for submission. Both routes share the thread reader and ledger reconciliation; only Reject withholds forge findings when local work is ahead of the PR head. Upserts preserve `first_seen_sha` / `first_seen_at`, so a finding keeps the commit it first appeared at even as GitHub re-anchors the underlying comment to each new head on push. A ledger write never costs the caller its threads: the forge round-trip has already succeeded, so a failed reconcile is logged and the threads are served anyway.
 
@@ -10752,6 +10753,8 @@ Falls back to human decisions when: no prior final review, prior is v1 (no struc
 
 The verification checklist (loaded from `prompts/review_verification_section.md`) instructs the LLM to verify each item against the diff, mark resolved items, and only re-raise what is demonstrably unfixed.
 
+When Reject loads forge findings, saved triage for the same PR at a different published head produces a stale-triage warning, including an examination with no recommendations. Current triage, another PR’s triage, and no saved examination do not produce that warning. The warning leaves manual Reject and source selection available and stays outside exported findings Markdown. CLI, Web, and TUI offer manual Triage findings again only when the server’s `available_actions` offers `pr_triage`; no retriage is automatic. Unpublished-work withholding remains separate and keeps its existing refusal for explicit forge selection.
+
 ### Operator rulings
 
 An operator ruling dismisses a finding for the rest of the workstream. Rulings are ACK-NNN entries in `workstreams.acknowledged_concerns`, appended by any of three paths:
@@ -10767,8 +10770,14 @@ stored body and file location, including evidence for resolved or absent threads
 they require no forge refresh and never resolve threads. Every dismissal is
 validated before side effects, including withdrawing auto-merge. Explicit
 dismissals also work with replacement findings, including an empty file or stdin.
-A refused FIX records no rulings; a successful FIX records them atomically with
-its plan change. Repeating the same covered text and reason keeps the standing
+At an open PR, explicit valid dismissals with empty final findings and no guidance
+record only standing rulings, including manual dismissals without triage. This
+succeeds without a FIX, plan or stage change, PR mutation (including auto-merge
+withdrawal), implementation dispatch or instruction to resume implementation.
+The selection used before auto-merge withdrawal also supplies the final decision;
+any unpublished-work warning is returned for declines-only submissions too.
+An empty submission with no dismissals still refuses. A refused FIX records no
+rulings; a successful FIX records them atomically with its plan change. Repeating the same covered text and reason keeps the standing
 ruling rather than adding another entry.
 
 Every reviewer round that can raise findings receives the whole list, read from the workstream row when that round loads its context, so a ruling recorded between rounds reaches the next one: the per-commit stage review (fresh, closed-list or resumed session), the final review's full round and its delta round, and the within-round repair redraft (the verifier redraft and the format retry). Implementers receive the same list as accepted concerns to preserve. A project `review_repair.md` override that renders without the rulings fails the redraft rather than running it blind.
@@ -10797,7 +10806,7 @@ Principle: agent evaluation artifacts are current; answered operator clarificati
 | pr_open | Latest internal findings plus open forge threads and current changes-requested review bodies by default, or a complete override, with separate human guidance | Keep PR open; append FIX commit |
 | pr_approved | Latest internal findings plus open forge threads and current changes-requested review bodies by default, or a complete override, with separate human guidance | Keep PR open; append FIX commit |
 
-**Durable PR:** rejecting a PR never closes it. At `pr_open` and `pr_approved` the server folds, by default, the latest applicable internal findings, the PR's open forge threads and the bodies of current changes-requested reviews -- those submitted against the PR head, or undatable -- whether or not `-f` guidance is given; other gates keep internal-only defaults and fetch forge findings only when requested. A failed default forge read refuses the reject before anything changes; `--no-forge-findings` rejects without forge findings, skipping the read of both threads and review-level requests. When local work is ahead of the PR head, the default read is withheld: the reject carries on with the internal findings and guidance and returns the withhold as a warning (an explicit `--include-forge` refuses instead), and with nothing else to fold it refuses, naming the withhold and `hashd pr push`. A reject names its sources: internal findings by default, forge findings by default at the PR gates, either left out, or a complete replacement; human guidance is separate. Replacement findings, including empty files/stdin, refuse source selection flags; `--include-forge` refuses `--no-forge-findings`. Omissions never enable a source. Explicit dismissals remain usable with replacements. Empty selections never restore defaults; a new FIX needs findings or guidance. The same PR gains the FIX and is reused after implementation. Exclusion does not resolve a forge thread; resolution remains with its reviewer.
+**Durable PR:** rejecting a PR never closes it. At `pr_open` and `pr_approved` the server folds, by default, the latest applicable internal findings, the PR's open forge threads and the bodies of current changes-requested reviews -- those submitted against the PR head, or undatable -- whether or not `-f` guidance is given; other gates keep internal-only defaults and fetch forge findings only when requested. A failed default forge read refuses the reject before anything changes; `--no-forge-findings` rejects without forge findings, skipping the read of both threads and review-level requests. When local work is ahead of the PR head, the default read is withheld: the reject carries on with the internal findings and guidance and returns the withhold as a warning (an explicit `--include-forge` refuses instead), and with nothing else to fold it refuses, naming the withhold and `hashd pr push`. A reject names its sources: internal findings by default, forge findings by default at the PR gates, either left out, or a complete replacement; human guidance is separate. Replacement findings, including empty files/stdin, refuse source selection flags; `--include-forge` refuses `--no-forge-findings`. Omissions never enable a source. Explicit dismissals remain usable with replacements. Empty selections never restore defaults; a new FIX needs findings or guidance. With neither, explicit valid dismissals record only rulings and keep the PR in review; with no dismissals, the submission refuses. The same PR gains the FIX and is reused after implementation. Exclusion does not resolve a forge thread; resolution remains with its reviewer.
 
 #### Low-touch finding disposition: FIX completion is authoritative
 
@@ -10824,6 +10833,38 @@ records the current design; this section does not declare those paths delivered.
 
 #### Reject Fold Loop
 
+Saved triage prefills Reject only for the same PR key, exact published head SHA,
+and unresolved stable forge thread ID. Matching outdated threads are an explicit
+exception to ordinary `currentForgeThread` selection; unmatched threads, internal
+findings and review-level requests retain their existing rules. Unpublished-work
+withholding and source exclusions apply as before. Closed-PR Rework and
+merge-gate rejection keep their existing requirements.
+
+Readiness-exempt discussions also retain ledger references for submission; their
+exemption still excludes them from ordinary Reject and Markdown replacement folding.
+Fix guidance and Decline reasons are loaded whole as editable defaults. CLI,
+Web and TUI allow reversal, text editing and omission before submission. The CLI
+exports matching defaults as a JSON draft through `hashd review findings ID
+--include-forge`; `--findings-file` accepts that edited draft without a TTY and
+without reading the forge. Malformed recognizable triage drafts are refused before
+submission. Ordinary Markdown replacement remains supported.
+Telegram retains ordinary current-thread and review-level selection, including
+threads with saved recommendations, without triage controls or automatic dismissals.
+Explicit triage decisions determine carried identities; equal evidence bodies do
+not fold declined or omitted recommendations into the FIX. A loaded draft sends
+`triage_submitted: true` even when every decision is omitted or the forge source
+is excluded, preserving that distinction from ordinary Markdown replacement.
+Forge source summaries count recommended unresolved discussions too.
+Automatic Reject submits the matched default Declines as dismissals, atomically
+with any FIX, including at completed-plan gates with explicit forge selection,
+or through the existing declines-only outcome at PR gates.
+
+Loading and editing create no standing rulings. Only submitted declines record
+rulings. A mixed submission appends one FIX with the final selections and
+guidance and writes its rulings and carried thread identities atomically. An
+all-decline submission with no selected findings or guidance records only its
+rulings, leaving the PR, stage and plan intact and dispatching no implementation.
+
 ```mermaid
 flowchart TD
     IG[Internal gate: final_review_with_concerns / ready_to_merge] -->|hashd reject| F["Latest internal findings + optional forge findings<br/>or complete submitted override"]
@@ -10832,7 +10873,8 @@ flowchart TD
     PF -->|local work ahead of PR head| WH["forge findings withheld;<br/>warning names the withhold"] --> CONTENT
     PF --> CONTENT
     F --> CONTENT{Findings or human guidance?}
-    CONTENT -->|none| REFUSE["Refuse without mutation"]
+    CONTENT -->|none, no dismissals| REFUSE["Refuse without mutation"]
+    CONTENT -->|none, explicit dismissals at open PR| DECLINES["Record rulings only; remain in PR review"]
     CONTENT -->|present| M["FIX-N from selected findings + separate guidance<br/>(HUMAN INPUT takes precedence; PR preserved)"]
     M --> IMPL[FIX-N implement pass] --> REV[review]
     REV -->|approved| DONE[proceed]

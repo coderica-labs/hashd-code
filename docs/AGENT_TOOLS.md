@@ -1,8 +1,8 @@
 # Keep agent tools current
 
 Each runner reports the agent tools it would run: their versions, whether a
-newer release exists, and which installer owns each one. hashd does not install or update
-them; this page says where to read the report and how to act on it.
+newer release exists, and which installer owns each one. hashd updates an outdated tool only through its proven installer, or installs its
+own copy of a missing tool on request; this page explains the evidence and actions.
 
 ## 1. See what each runner reports
 
@@ -177,3 +177,52 @@ In both settings runners keep reporting on connection,
 periodically and on request (steps 1 and 2), and an owner or admin can still
 update by hand (step 3). Automatic execution, its waiting
 periods and retries belong to STORY-1283.
+
+## 6. Preview Fleet harness maintenance
+
+`hashd runner maintenance preview --json` (GET `/runners/maintenance/preview`)
+is a read-only server decision for the solo user or a Team administrator. Each
+runner is a separate machine installation, including the server's local runner.
+The preview uses stored setup evidence and current operation liveness; it does
+not request observations, run new harness-version or latest-release probes, run
+installers or dispatch maintenance. hashd release matching separately checks
+publication of the server's exact release through its existing publication callback.
+
+Each harness retains its installed version, exact checked release, observation
+start time (before reading versions or installer facts), installer ownership, pin
+and writability evidence. Freshness distinguishes
+current, historical and unavailable evidence. Eligibility distinguishes current,
+eligible, waiting, manual, unavailable and excluded installations. Disconnection,
+a live operation or active work can require waiting. The server records the first
+receipt of each harness observation and retains it across repeated check-ins;
+runner-supplied receipt values are ignored. After an installer outcome, freshness
+requires a server acknowledgement that follows operation completion and was
+received before observation launch (`agent_tools_started_after`). Receipt after
+completion alone leaves a delayed observation historical. The runner's clock and
+network-check timestamps cannot establish that causal ordering. Reports without the
+harness observation boundary provide unavailable freshness. Unreadable work
+impact also prevents eligibility.
+Failed version or release checks
+cannot establish that a tool is current. Prior outcomes remain evidence, never
+verification. Operations and recovery remain visible if an update leaves a tool
+missing even when no project now names it. Every applicable refusal and complete
+ordered recovery Diagnostic
+is retained, alongside prior failure warnings and the machine's work facts.
+
+A revoked registration cannot check in or receive another join link. Its retained
+harness evidence is historical and installed harnesses are unavailable for Fleet
+updates. Recovery registers a replacement with a new name first, then connects
+it on the runner machine with the new join link supplied on stdin.
+
+Fleet updates exclude missing binaries, even when an individual **Install** is
+offered. `hashd runner tool install <runner> <agent>` uses the existing relevance
+and declared hashd installer checks. Unsupported tools, including Antigravity,
+retain their vendor's manual guidance. An individual **Update** remains offered
+to an authorized manager of a connected runner with an outdated tool, a proven
+usable installer and no running operation. Fleet can describe waiting or manual
+conditions alongside that evidence; it grants no execution authorization.
+
+`upgrade.auto_harnesses=false` withdraws automatic consent. It changes neither
+this preview's manual eligibility nor an authorized individual Update. Any
+subsequent maintenance operation must recheck the applicable decisions before
+execution.

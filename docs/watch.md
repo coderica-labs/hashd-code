@@ -299,7 +299,9 @@ common path. For the complete, state-by-state tables, see
 The `hashd watch` TUI provides context-sensitive keybindings based on workstream status.
 Every screen's footer ends the same way, after a `|`: `/` (command palette), `?` (help)
 and `q` (back, or quit on the first screen).
-A footer too crowded for its line drops the screen's own keys first, never these.
+Before it, Workstream Detail and Story Detail list what moves the story on now (Create PR, then Merge), what
+sends it back or changes it, the views, and last what is rarely pressed.
+A footer too crowded for its line drops the screen's own keys from the end, never these.
 
 ### Dashboard
 
@@ -440,6 +442,8 @@ and cannot be selected. Reaching the last row loads the next page.
 |-----|--------|
 | `A` | Approve story (Shift+A, draft -> approved) |
 | `a` | Answer open questions |
+| `S` | Split: decide the split proposed for the story, or take the one the planner recommends |
+| `i` / `u` | Assign the story to yourself / unassign it |
 | `E` | Edit story with AI (Shift+E) |
 | `e` | Edit selected acceptance criterion |
 | `d` | Delete selected criterion |

@@ -36,6 +36,8 @@ ITEM_REFERENCE = item_reference_fn                # (project_dir, text: str) -> 
 
 EVENT_HANDLER = handler_factory                    # (project_dir) -> object with handle(event) -> None
 EVENT_TYPES = ("workstream_ready_to_merge",)       # the connector event types it takes
+PROJECT_EVENTS = True                              # take each event once for the project, not once per attached item
+EVENT_LISTENER = listener_factory                  # (project_dir) -> object with on_event(event) -> None; every live event
 
 CONFIG_FIELDS = (                                  # project settings `hashd connector <name>` shows and writes
     ConfigField(key="url", label="Site URL", type="string", sensitive=False, required=True, destination=True,
@@ -816,7 +818,8 @@ distribution that provides the entry point.
 
 ### Connector events (opt-in)
 
-A connector can act on committed Hashd facts about a story it is attached to.
+A connector can act on committed Hashd facts about a story it is attached to,
+or about the whole project.
 It declares `EVENT_HANDLER` and `EVENT_TYPES`. A project then subscribes the
 connector by name, in the connector's own section:
 
@@ -840,8 +843,8 @@ note, unless notes are switched off.
 
 **Types.** These are the note milestones: `requirements_approved`,
 `story_edited`, `clarification_answered`, `workstream_ready_to_merge`,
-`workstream_changes_requested`, `workstream_merged`, `workstream_pr_link` and
-`gate_age_crossed`.
+`workstream_changes_requested`, `workstream_merged`, `workstream_pr_link`,
+`workstream_plan` and `gate_age_crossed`.
 `workstream_changes_requested` is a note as well as an event, subscribed under
 `workstream_changes_requested`; it is in the default note kinds, and
 `outbound_notes.events` and `outbound_notes.enabled: false` govern its note
@@ -853,16 +856,15 @@ operator reject, a failed internal review or another merge blocker announces
 nothing, and announcing does not move the workstream. Each occurrence is keyed
 by the recorded request (PR, head and requesting reviewers), so it is delivered
 once per attachment per recorded request: a re-observation or replay delivers
-nothing new, while a new head or a different reviewer set delivers again. `workstream_plan` is a note
-only, never an event: the plan a workstream's breakdown wrote, its
+nothing new, while a new head or a different reviewer set delivers again. `workstream_plan`,
+whose event carries the plan as `plan`, is the plan a workstream's breakdown wrote, its
 micro-commits as stored, posted when it is made and again only when a later
 breakdown, whole or partial, replaces it, marked replacing.
-`gate_age_crossed` is a note only, never an event: it is triggered by each
+`gate_age_crossed`, whose event carries `gate`, `level` and `wait`, is triggered by each
 amber or red crossing the housekeeping sweep records for a story waiting at a
-hashd gate, and names the story, the gate, the level and the wait at the
-crossing in days and hours, ending with the story's Web page when
+hashd gate, and its note names the story, the gate, the level and the wait at the crossing in days and hours, ending with the story's Web page when
 `web.public_url` is a non-loopback address, else the story and project in
-plain text. It is posted only to linked items of connectors that can write and
+plain text. The note is posted only to linked items of connectors that can write and
 declare `CanCreateStory` (Jira, Linear, GitHub Issues, Azure Boards and
 ClickUp today), written with the story owner's account, and keyed by the gate
 occurrence and level, so amber and red are two notes and neither is posted
@@ -892,7 +894,33 @@ only, never notes:
 terminal, so each happens at most once per story. Unlike the workstream
 milestones, they speak for the whole story. An unknown name is
 ignored with a warning. A type the connector's `EVENT_TYPES` does not declare is refused at
-delivery, and the refusal is recorded on the story.
+delivery, and the refusal goes to the server's log.
+
+**Lifecycle events.** A connector can also subscribe to these. Each comes from the state change or record hashd just committed, and none is a note.
+
+| Event | When | Facts besides `title` |
+| --- | --- | --- |
+| `suggestions_found` | a discovery finished | `count` |
+| `suggestion_changed` | a suggestion was claimed, dismissed, restored, done or deleted | `suggestion_id`, `status` |
+| `story_created` | a story was created, by a split too | `status` |
+| `story_drafted` | its draft is ready to approve | `status` |
+| `story_planning_failed` | planning or an edit failed | `status`, `reason` |
+| `question_asked` | an agent asked a question | `question_id`, `question_kind` |
+| `story_arc_proposed`, `story_arc_approved` | an Arc proposal waits for a person; it was approved | `summary`; `status` |
+| `story_split` | the story was split | `reason` |
+| `story_replanned`, `story_reopened` | it went back to planning; it was reopened | `status`, `reason` |
+| `commit_landed` | a micro-commit was committed | `commit`, `summary` |
+| `review_finished` | the final review ended | `verdict`, `summary` |
+| `workstream_waiting` | it waits for a person's review or a decision on concerns | `from`, `status`, `reason` |
+| `run_failed`, `run_stopped` | a run failed; it was cancelled or interrupted | `run_id`, `stage`, `reason` |
+| `workstream_merge_gate_failed`, `workstream_merge_conflict` | the merge gate failed; the branch conflicts | `from`, `status`, `reason` |
+| `workstream_pr_approved`, `workstream_pr_closed` | the PR was approved; it was closed unmerged | `from`, `status`, `reason` |
+| `workstream_reset`, `workstream_replanned`, `workstream_reopened` | the work was reset, replanned or reopened | `from`, `status`, `reason` |
+| `repository_added`, `repository_removed` | the project's repositories changed | `repository` |
+
+**The whole project.** A connector that declares `PROJECT_EVENTS = True` gets each subscribed event once for the project, whether or not the story has an attached item. `external_id` is then empty, `connection_id` is the project's configured destination, and `story_id` is empty for an event of no story. Any other connector gets an event once per attached item, so suggestion and repository events never reach it.
+
+**Live events.** A connector that declares `EVENT_LISTENER = factory`, `(project_dir)` returning an object with `on_event(event)`, can be subscribed to `live`. Hashd then runs it in one long-lived process and hands it every event `/events/stream` sends for the project, except those meant for one person. It starts at the project's next event, and starts again after it stops. It is given no account: act on a tracker from `EVENT_HANDLER`. A live event lost to a slow or stopped listener is not sent again. What the listener prints goes to the server's log.
 
 **Default tracker behavior.** Subscription is still required. The default
 work-start milestone is `requirements_approved`. Existing `workstream_started`
@@ -922,22 +950,21 @@ current states, matched exactly against the item as read for that delivery
 (`[]` allows none; without `from`, any state); any other state is refused,
 naming the item, its current state and every configured source, with no move
 attempted, so a card moved by hand is left where it is and the refusal is
-recorded. For example, `workstream_ready_to_merge: {to: [Code review], from: [Doing]}`
+logged. For example, `workstream_ready_to_merge: {to: [Code review], from: [Doing]}`
 moves within InProgress and `workstream_changes_requested: {to: [Doing], from: [Code review]}`
 moves back. Azure moves set work-item states, not board columns.
 
 Azure moves go forward across state categories, and finished items
 (`Completed` or `Removed`) are never edited or reopened by any rule; Azure
 explicit `to` moves may also move within a category, but leave an item in a
-state mapped to a later milestone alone successfully, without a write or refusal
-record. The order is `requirements_approved` < `workstream_started` <
+state mapped to a later milestone alone successfully, without a write or a refusal. The order is `requirements_approved` < `workstream_started` <
 `workstream_ready_to_merge` < `workstream_pr_link` < `workstream_merged` <
 `story_implemented` = `story_abandoned` = `story_closed_by_person`. The map uses
 configured moves or their defaults to select targets for the item's type,
 ignoring each milestone's `from`; a shared state counts for the latest milestone,
 and a state no milestone selects is not judged. For unfinished items, the
 delivery's own explicit `from` precondition is checked before target selection
-and the milestone check: an excluded current state is refused and recorded,
+and the milestone check: an excluded current state is refused and logged,
 even at a later milestone. `workstream_changes_requested` is the only exception:
 its move may go back within or across categories, as `from` allows.
 Azure ranks state categories for every other move; configured ClickUp and Jira moves rely on the operator's
@@ -1001,8 +1028,8 @@ these defaults instead of refusing**, with no subscription changes.
 
 **Actor and credential are separate.**
 
-- `actor` is a Hashd user (`kind: user` with `user_id`) or `kind: system`.
-  It is never a guess. A user is the authenticated Hashd account that
+- `actor` is a Hashd user (`kind: user` with `user_id`), `kind: system`, or `kind: unknown` when nobody can
+  be named. It is never a guess. A user is the authenticated Hashd account that
   requested the action. It is not an independently verified person: a client
   that sends one shared account's token is reported as that account.
 - A workstream reaching ready to merge is caused by the system, and acted on
@@ -1026,11 +1053,13 @@ these defaults instead of refusing**, with no subscription changes.
   owner's id) and acted on with the owner's account (`credential.kind:
   owner`). This records who is responsible for the story. It does not claim
   the owner performed any merge; each merge keeps its own attribution above.
-  An unassigned story's event is withheld.
-- When nobody can be named as the cause, the event is withheld and the note
-  still goes out. That covers:
+  An unassigned story's event has an
+  `unknown` actor, and a personal connector is refused it: there is no account
+  to act with.
+- `unknown` covers:
   - a request with no authenticated account, including solo-mode loopback
     requests;
+  - a cancelled run (`run_stopped`), whose record does not say who cancelled it;
   - a merge or PR link from an execution started before the requester was
     recorded;
   - a merge Hashd only found done: a PR merged on the forge by somebody
@@ -1061,8 +1090,8 @@ prevent it.
 - Events are unordered: two facts about one story can arrive in either
   order, so a handler that changes state should be safe to apply in either
   order.
-- A delivery that fails is recorded on the story. It is recorded as
-  "not sent" when it was refused before the connector was reached, and as
+- A delivery that fails is written to the server's log and not to the story:
+  "not sent" when it was refused before the connector was reached, and
   "not confirmed" when the connector may have acted.
 - Hashd does not record what a connector did with an event.
 

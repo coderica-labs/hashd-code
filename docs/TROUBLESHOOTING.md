@@ -281,6 +281,22 @@ genuinely could not read -- a project whose database would not open, one the
 check ran out of budget before reaching -- is listed under "Not checked" on
 that stop, and is never the same thing as nothing running.
 
+Managed server, web and Temporal PID records live under `<ops>/server/`.
+Transient logs remain under `$XDG_RUNTIME_DIR/hashd/` or `/tmp/hashd-<uid>/`.
+Stop and restart also recognize legacy PID records. If those records were
+purged, they recover web and Temporal listeners only after verifying the user,
+executable and installation launch evidence. There is no need to remove these
+listeners manually before retrying `hashd restart`.
+
+An unrelated or unverifiable web or Temporal listener is left untouched. The
+command fails with the endpoint and inspection commands; identify its owning
+application and stop it through its own service manager before retrying. Stop,
+restart and installer replacement require confirmed process-group shutdown and
+released endpoints. A failure before the server stops releases the restart
+hold; a failure after confirmed server shutdown leaves the hold for the next
+successful start. Keep any retained installer build and backup until replacement
+startup and release are confirmed.
+
 ## Server and runner services
 
 `hashd status` shows whether the server and the runner are installed as
