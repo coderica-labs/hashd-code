@@ -1,6 +1,6 @@
 # Connect an assistant to hashd
 
-The Claude Desktop extension serves conversations. Code sessions and Claude Code keep their own server list. For those clients and Codex, use [Connect by URL](#connect-by-url). Either way, the connected assistant gets hashd's skills from the server through the `skill` tool; the plugin in [Install hashd's skills](#install-hashds-skills) is optional.
+The Claude Desktop extension serves conversations. Claude Code, Code sessions and Codex keep their own server list: on a computer where hashd is signed in, add hashd with [one line](#on-a-computer-where-hashd-is-signed-in); from another computer, [Connect by URL](#connect-by-url). Either way, the connected assistant gets hashd's skills from the server through the `skill` tool; the plugin in [Install hashd's skills](#install-hashds-skills) is optional.
 
 Claude Desktop can read your hashd server: stories, diffs, reviews and logs, in every project you can see.
 
@@ -16,7 +16,7 @@ You add the hashd extension to Claude Desktop by dragging in `hashd.mcpb`. Nothi
 Use whichever of the three you have at hand. Each gives you `hashd.mcpb`. Like a join link, it contains the one-time key. Keep it private and install it within 10 minutes. On POSIX, the CLI and TUI save it readable only by you, including when replacing a download. Your browser sets its own download permissions.
 
 **From the Web**
-1. Open **Settings → Server → Network access**.
+1. Open **Settings → Integrations → MCP (AI Assistants)** (in the classic Web, **Settings → Server → Network access**).
 2. In the **Claude Desktop** block, check the **Address Claude Desktop uses**. Change it if Claude Desktop reaches this server at another address.
 3. Choose **Connect Claude Desktop**, then **Download hashd.mcpb**.
 
@@ -34,7 +34,7 @@ hashd shows where it saved the extension and which address it reaches:
 - **hashd in WSL:** the output also shows where Windows finds hashd.mcpb.
 
 **From the TUI**
-1. Open the **Network access** screen and choose the Claude Desktop action.
+1. Open **Settings → Integrations → MCP (AI Assistants)** and choose the Claude Desktop action.
 2. Confirm or change the address.
 3. The dialog shows where `hashd.mcpb` was saved and which address it reaches.
 
@@ -46,7 +46,7 @@ hashd shows where it saved the extension and which address it reaches:
 
 ## Step 3: Allow the tools
 
-The first time Claude uses a hashd tool, it asks for permission. Allow the hashd tools. Claude can ask you before it calls `answer`, which answers a story's open questions as you, `approve`, which approves a story or decides its gate as you, with your feedback, `reject`, which rejects a story's work at its gate with your feedback as you, and can also set findings aside with their reasons, as `hashd reject --dismiss` does, `acknowledge`, which records a finding as set aside with your reason as you, as `hashd workstream acknowledge` does, `story_edit`, which sends a drafted story back to its planner with your feedback as you as `hashd story edit -f` does and answers once the edit is dispatched, `run`, which starts or continues a story's work as you as `hashd run` does and answers once the work is dispatched, `plan`, which files a story or bug as you as `hashd plan story` / `hashd plan bug` do, with a title and text, and answers once planning is dispatched, `merge`, which merges a story's workstream into its target branch as you as `hashd merge` does, directly or through its PR, once you set its `confirm` input, takes `fix` and `strategy`, and answers once the merge is dispatched, and without `confirm` aborts a dead merge with `abort` or resolves a merge conflict with `ai_resolve`, as `hashd merge --abort` and `--ai-resolve` do, `pr_create`, which opens a story's PR as you as `hashd pr create` does and answers once creation is dispatched, `rebase`, which rebases a story's branch onto its recorded base as you as `hashd rebase` does, rewriting its history and force-pushing it when it is published, once you set its `confirm` input, and answers once the rebase is dispatched, `reset`, which redoes a story's implementation from a clean base as you as `hashd reset` does, dropping its committed micro-commit code and uncommitted edits and closing its open PR, once you set its `confirm` input, and takes `feedback` for the implementer, `replan`, which discards a story's implementation and returns it to planning as you as `hashd replan` does, once you set its `confirm` input, and takes `feedback` for its planner, `plan_discover`, which starts a project's discovery as you as `hashd plan discover` does and answers once discovery is dispatched, `plan_claim`, which files a story from a suggestion as you as `hashd plan claim` does, given its S-<id> label, and answers once planning is dispatched, or `close`, which abandons a story as you as `hashd close` does, closing its workstream and removing its worktree, once you set its `confirm` input, and takes `force` to close a story whose PR is open along with that PR; approving a story whose size estimate recommends a split or an Arc, or over a final review's open findings, takes its `confirm` input.
+The first time Claude uses a hashd tool, it asks for permission. Allow the hashd tools. Claude can ask you before it calls `answer`, which answers a story's open questions as you, `approve`, which approves a story or decides its gate as you, with your feedback, `reject`, which rejects a story's work at its gate with your feedback as you, and can also set findings aside with their reasons, as `hashd reject --dismiss` does, `acknowledge`, which records a finding as set aside with your reason as you, as `hashd workstream acknowledge` does, `story_edit`, which sends a drafted story back to its planner with your feedback as you as `hashd story edit -f` does and answers once the edit is dispatched, `story_split`, which asks a story's planner as you for a proposal splitting it into smaller stories, as `hashd story split` does without criteria, with your optional feedback as guidance, and answers once the request is dispatched without splitting anything: Claude reads the proposal and its progress with `show`, and accepts, declines or revises a waiting proposal with `answer`, as you decide, `story_arc`, which asks a draft or approved story's planner as you for an Arc proposal, as `hashd story arc` does, with your optional guidance, or, once a proposal waits for review, for a revised proposal, as `hashd story arc revise` does, with guidance it then requires; it is refused for anyone but the story's owner and wherever `hashd story arc` refuses, changing nothing, and answers once the request or revision is dispatched without approving anything: Claude follows its progress and reads the whole proposal, its children by key in order and the keys each depends on, with `show`, and never calls `story_arc` again to learn whether a request took effect, `run`, which starts or continues a story's work as you as `hashd run` does and answers once the work is dispatched, `plan`, which files a story or bug as you as `hashd plan story` / `hashd plan bug` do, with a title and text, and answers once planning is dispatched, `merge`, which merges a story's workstream into its target branch as you as `hashd merge` does, directly or through its PR, once you set its `confirm` input, takes `fix` and `strategy`, and answers once the merge is dispatched, and without `confirm` aborts a dead merge with `abort` or resolves a merge conflict with `ai_resolve`, as `hashd merge --abort` and `--ai-resolve` do, `pr_create`, which opens a story's PR as you as `hashd pr create` does and answers once creation is dispatched, `rebase`, which rebases a story's branch onto its recorded base as you as `hashd rebase` does, rewriting its history and force-pushing it when it is published, once you set its `confirm` input, and answers once the rebase is dispatched, `reset`, which redoes a story's implementation from a clean base as you as `hashd reset` does, dropping its committed micro-commit code and uncommitted edits and closing its open PR, once you set its `confirm` input, and takes `feedback` for the implementer, `replan`, which discards a story's implementation and returns it to planning as you as `hashd replan` does, once you set its `confirm` input, and takes `feedback` for its planner, `plan_discover`, which starts a project's discovery as you as `hashd plan discover` does and answers once discovery is dispatched, `plan_claim`, which files a story from a suggestion as you as `hashd plan claim` does, given its S-<id> label, and answers once planning is dispatched, or `close`, which abandons a story as you as `hashd close` does, closing its workstream and removing its worktree, once you set its `confirm` input, and takes `force` to close a story whose PR is open along with that PR; approving a story whose size estimate recommends a split or an Arc, or over a final review's open findings, takes its `confirm` input.
 
 ## Step 4: Try it
 
@@ -80,28 +80,33 @@ Removing it ends Claude's access at once. Otherwise the connection stays until y
 
 | What you see | What to do |
 |---|---|
-| "The Claude Desktop extension was not accepted" | Get a fresh extension in hashd Settings, Network access, and install it within 10 minutes. |
+| "The Claude Desktop extension was not accepted" | Get a fresh extension in hashd **Settings → Integrations → MCP (AI Assistants)**, and install it within 10 minutes. |
 | Claude cannot reach hashd | The extension points at an address this computer cannot reach. Get the extension again with an address it can reach. |
 | "MCP refused Host …" | The address is not one this server lists. In **Settings → Network access**, use the Public URL or one of the listed addresses. |
 | "hashd.mcpb could not be saved" | Choose another place with `--out <path>`. |
 
 
-## Connect by URL
-
-On the server’s computer, use `https://localhost:1337/mcp` (substitute your server’s port). From another computer, copy a reachable HTTPS address from **Settings → Network access** and append `/mcp`. Use that same address for sign-in and subsequent connections.
-
-If hashd uses its own certificate, get the installation’s public CA certificate from the server owner (`~/.hashd/tls/ca.crt` by default). Trust it in the browser used for approval. Before launching Claude Code, set `NODE_EXTRA_CA_CERTS` to that file. For Codex, set `SSL_CERT_FILE` to a CA bundle containing that certificate and your usual trusted roots. A certificate already trusted by the client and browser needs no extra setup.
-
-On the Web, **Settings → Network access** shows each line below with the address filled in and, when hashd uses its own certificate, the certificate to download and the setting that trusts it.
-
-In `hashd watch`, **Settings → Network access** has a **Connect by URL** row: it shows each line below with the address filled in, copies each one and, when hashd uses its own certificate, saves it as `hashd-ca.crt` in `~/Downloads` (else your home folder) and shows each setting with its path.
-
-From the command line, `hashd mcp setup` asks which way your assistant connects. `hashd mcp setup --http` prints each line below with the address filled in and, when hashd uses its own certificate, saves it (`--out` chooses where) and prints each setting with its path; `--mcpb` makes the Claude Desktop extension instead.
+## On a computer where hashd is signed in
 
 | Client | Connect |
 |---|---|
-| Claude Code or a Code session | Run `claude mcp add --transport http --scope user hashd https://localhost:1337/mcp` with your chosen URL. Open a new Code session. In `/mcp`, select **hashd** and authenticate if asked. |
-| Codex | Run `codex mcp add hashd --url https://localhost:1337/mcp` with your chosen URL. If sign-in is required, run `codex mcp login hashd`. |
+| Claude Code | `claude mcp add --scope user hashd -- hashd mcp serve` |
+| Codex | `codex mcp add hashd -- hashd mcp serve` |
+
+The assistant starts `hashd mcp serve`, which passes its requests to the server you are signed in to, as you. No address, certificate or browser sign-in. `hashd mcp setup --http` and **Settings → Integrations → MCP (AI Assistants)** (Web and `hashd watch`) show these lines too.
+
+## Connect by URL
+
+From another computer, copy a reachable HTTPS address from **Settings → Network access** and append `/mcp`. Use that same address for sign-in and later connections.
+
+If hashd uses its own certificate, trust its CA certificate (`~/.hashd/tls/ca.crt` by default) in the browser used for approval, and set `NODE_EXTRA_CA_CERTS` to it before launching Claude Code, or `SSL_CERT_FILE` to a CA bundle containing it and your usual roots for Codex.
+
+`hashd mcp setup --http`, and **Settings → Integrations → MCP (AI Assistants)** on the Web and in `hashd watch`, show each line below with the address filled in and, when hashd uses its own certificate, the certificate to save and each setting with its path.
+
+| Client | Connect |
+|---|---|
+| Claude Code or a Code session | `claude mcp add --transport http --scope user hashd https://<host>:<port>/mcp`, then open a new session; in `/mcp`, select **hashd** and authenticate if asked. |
+| Codex | `codex mcp add hashd --url https://<host>:<port>/mcp`; if sign-in is required, `codex mcp login hashd`. |
 
 Solo on loopback can connect immediately. When sign-in is required, the browser opens hashd. Sign in, check the assistant and return address on **Connect an assistant?**, then choose **Allow** to grant access to projects you can see. **Cancel** returns to the assistant without granting access.
 
@@ -121,7 +126,7 @@ hashd's skills tell your assistant how to drive a story with the hashd tools:
 - `plan`: files new work as a story or bug, after checking that no story already covers it.
 - `discover`: finds the next work from the project's suggestions and claims one as a story.
 
-An assistant connected to your server, through the Claude Desktop extension or [Connect by URL](#connect-by-url), already has them: the server's `skill` tool lists hashd's skills and serves each one whole, as the server you connect to carries it. The plugin, published in `coderica-labs/hashd-code`, is optional: it installs the same skills in Claude Code, Codex or agy.
+An assistant connected to your server, by any of the ways above, already has them: the server's `skill` tool lists hashd's skills and serves each one whole, as the server you connect to carries it. The plugin, published in `coderica-labs/hashd-code`, is optional: it installs the same skills in Claude Code, Codex or agy.
 
 The plugin takes your server's address from `HASHD_MCP_URL`, the full address from [Connect by URL](#connect-by-url), for example `https://localhost:1337/mcp`. Trust hashd's certificate the same way as there (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`).
 
@@ -131,4 +136,4 @@ The plugin takes your server's address from `HASHD_MCP_URL`, the full address fr
 | Codex | Run `codex plugin marketplace add coderica-labs/hashd-code`, then `codex plugin add hashd@hashd`. Codex cannot take the server's address from a variable, so its plugin holds the skills only: connect the server with `codex mcp add hashd --url https://<host>:<port>/mcp`, as in [Connect by URL](#connect-by-url). |
 | agy | Run `agy plugin install https://github.com/coderica-labs/hashd-code/tree/main/plugins/agy/hashd`. agy does not read `HASHD_MCP_URL` from the environment: open `/plugin`, fill in `HASHD_MCP_URL` on the hashd plugin's page, then turn the plugin on. |
 
-The Claude Code and agy plugins carry the `hashd` server entry, so use either the plugin or the `mcp add` line from [Connect by URL](#connect-by-url), not both: both register a server named `hashd`. For Codex, use both lines: the plugin for the skills, `codex mcp add` for the server.
+The Claude Code and agy plugins carry the `hashd` server entry, so use either the plugin or an `mcp add` line from above, not both: both register a server named `hashd`. For Codex, use both lines: the plugin for the skills, `codex mcp add` for the server.

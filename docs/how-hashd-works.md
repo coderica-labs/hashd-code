@@ -102,7 +102,7 @@ The project's **autonomy mode** governs gate behavior:
 |------|-----------------|------------|
 | `supervised` | human approves each commit | human approves merge |
 | `gatekeeper` (default) | auto-continue if AI review confidence clears the threshold | human approves merge |
-| `autonomous` | auto-continue when confident | a person still runs `hashd merge`; a local merge needs no `--confirm` |
+| `autonomous` | auto-continue when confident | a person still runs `hashd merge`; a local merge needs no `--yes` |
 
 All three modes still **block to a human on failures**. Autonomy decides how much
 *clean* work flows through unattended; it never suppresses an escalation. This is
@@ -261,4 +261,3 @@ trustworthy enough to ship.
 - [provenance.md](provenance.md) — the audit/lineage story in depth.
 - [glossary.md](glossary.md) — every term defined.
 - **[WF.md](../WF.md)** — the canonical state machines, transitions, guards and recovery; [command reference](walkthrough.md#command-reference) for interface usage.
-- **PRD.md** — the full living product specification.

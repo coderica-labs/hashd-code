@@ -356,12 +356,12 @@ was taken from.
 | Baseline commit associations of verdict records | `<project dir>/gate-receipts/` index | while baseline retention holds the commit | none | `EvictVerdictBaselines` (`server/internal/mergeflow/verdict_cache.go`), each sweep |
 | Retained test-execution console logs | on the server, `retained-logs/` in the run directory (`server/internal/runflow/testexecution.go`); on a runner, `retained-logs/` in its state directory (`runnerlayout.RunnerStateDir`) | until the story closes | none | `pruneStoryExecutionLogs` (`server/internal/api/execution_log_cleanup.go`), on the story's close path and in the sweep's execution-log leg; a runner's copy goes when the runner acknowledges the deletion |
 | Story evidence bodies | `<project dir>/story-evidence/<digest>` (`evidencefile.Directory`, `server/internal/evidencefile/file.go`) | until the story closes and no other story's citation (`story_evidence_uses`) holds them | none | `RetireClosedStoryEvidence` (`server/internal/db/evidence_migration.go`) at story close marks the story's references retired (`RetireStoryEvidence`, `server/queries/story_evidence.sql`); `CollectEvidence` (`server/internal/db/evidence.go`) then removes each file no retained reference names, each sweep |
-| Story evidence references | `story_evidence` rows in the project's `hashd.db` (digest, byte offset and item count) | for the life of the project; retirement sets `retained=0` and keeps the row | none | nothing at story close; a row goes when the record it points at is deleted (`transcript_evidence_deleted`, `event_evidence_deleted` in `server/contracts/schema.sql`), so `transcript_data` rows go through transcript expiry |
+| Story evidence references | `story_evidence` rows in the project's `hashd.db` (digest, byte offset and item count) | for the life of the project; retirement sets `retained=0` and keeps the row | none | nothing at story close; a row goes when the record it points at is deleted (`transcript_evidence_deleted`, `event_evidence_deleted` in `server/contracts/schema_project.sql`), so `transcript_data` rows go through transcript expiry |
 | Upgrade backup archives | `backups/` | the newest 2 retention-eligible archives; protected and manual archives are never removed | `upgrade.backup.keep` (`config.UpgradeBackupKeepKey`, default 2) | restart's retention: see [Upgrade backup retention](#upgrade-backup-retention) |
 | Story run directories (run-output files) | `runs/<project>/<run_id>/` | until the story closes; blobs of shortened transcript rows stay, as in the next row | none | `PruneStoryRunDirs` (`server/internal/api/run_dir_prune.go`) on the story's close path or in the sweep's run-dir leg, recording `run_logs_retired` (docs/ARCHITECTURE.md "Logging And Transcripts") |
 | Story transcripts | `transcripts` rows in the project's `hashd.db`; their blobs in the run directory or `<project dir>/transcripts/<uuid>.txt` | for the life of the project (`0` = forever); with N > 0, until N days after the story's recorded end (`stories.ended_at_ns`) | `retention.archived_transcript_days: 0` (`config.ArchivedTranscriptDaysKey`, `server/internal/config/defaults.yaml`), system or project scope | the sweep's transcript expiry leg, `expireArchivedTranscripts` (`server/internal/api/transcript_expiry.go`), for ended stories whose workstreams have no workflow in flight. It keeps rows lineage links (`intent_capture_links`) and rows another story cites while the citation stands. A story with no recorded end never expires. The deleted rows' evidence files go through the `transcript_evidence_deleted` trigger and `CollectEvidence`. An expired story's transcript reads return the rows that remain |
 | Story-less transcripts and shared planning stage logs | `transcripts` rows with no story (project chat, discovery); `<project dir>/runs/<family>/` | for the life of the project | none | nothing: they cannot be attributed to a story, so transcript expiry does not reach them |
-| Cost records | `agent_calls` and `agent_call_costs*` tables in the project's `hashd.db` (`server/contracts/schema.sql`) | for the life of the project | none | nothing; they do not reference `transcripts`, so transcript expiry does not change cost |
+| Cost records | `agent_calls` and `agent_call_costs*` tables in the project's `hashd.db` (`server/contracts/schema_project.sql`) | for the life of the project | none | nothing; they do not reference `transcripts`, so transcript expiry does not change cost |
 | Kept agent sessions on runners: claude | `projects` in each owner's agent home under the runner's `agent-homes/` (`runnerlayout.AgentHomesRoot`), and in the owner's sign-in home there (`logins/<owner>/claude`) | kept for good by default (`0`); with N > 0, until N days after anything last wrote the session | `retention.agent_session_days: 0` (`config.AgentSessionDaysKey`), system scope; the kept paths are `run_home.keep: [projects]` (claude, `server/internal/config/defaults.yaml`) | the runner's ownership exchange, through `credinject.Service.ExpireSessions`; an idle runner expires them at its next clean-up, with no separate timer |
 | Kept agent sessions on runners: codex | `sessions` in the owner's agent home and sign-in home (`logins/<owner>/codex`) | as above | as above; `run_home.keep: [sessions]` (codex) | as above |
 | Kept agent sessions on runners: kimi | `sessions` in the owner's agent home | as above | as above; `run_home.keep: [sessions]` (kimi) | as above |
@@ -491,7 +491,9 @@ failed restore leaves nothing behind.
 ### Project clones
 
 `repos/` is not in a backup. The backup records each project repository
-instead: where it was, and its fetch remote with any credentials removed.
+instead -- its `repo_path` and each repository row's path besides (a
+one-repository project's row at `.` is its `repo_path`), each repository
+once -- where it was, and its fetch remote with any credentials removed.
 The fetch remote is `origin`, or the clone's only remote under another name;
 a local path relative to the clone is recorded as the absolute path it named,
 and a URL with a query, which can carry a token under any name, is not
@@ -539,23 +541,31 @@ Work committed only in a clone and never pushed is not recovered:
 
 ### Versions
 
-A backup written by the same hashd build, by its version stamp, is restored. A backup from an older
-release is restored too: the restore migrates its stores to this hashd's
-schema, wherever it is restored, and the next `hashd start` runs the rest of
-the upgrade, as it does for any older install. A backup written by a newer hashd is refused, as
+Backups from v0.11.6 onward restore directly into the same or a newer release.
+Restore migrates the stores and the next `hashd start` finishes the upgrade.
+
+For a published release before v0.11.6, use a clean machine with no previous installation.
+
+1. Install the release that made the backup with `--without-start`. For a
+   v0.10.0 backup, use v0.11.0 instead. The refusal gives the command.
+2. Repeat the restore. If it reports conflicts, move aside only the listed
+   files and directories just created by the installer and repeat the restore.
+3. Run `hashd start`.
+4. If you restored with v0.11.0 or v0.11.1, run the installer with
+   `--version v0.11.2` first. Earlier installations cannot reach that step
+   automatically.
+5. Run the normal installer and confirm its upgrade plan.
+
+A backup written by a newer hashd is refused, as
 is one where either version cannot be placed in release order (a `dev`
 build, for example, even onto a `dev` build), or where the two are different
 builds the same number of commits past one release, or the same dirty build
 stamp: on the host the backup came from, take a new backup with a release
 build, then restore it here with that release or a later one.
 
-A backup from a hashd whose backups did not yet record their ops directory
-(format version 1) is restored only when its project data holds no stored
-path that may name that directory: an absolute path in a project config, a
-`repos/` link or a project's repository list, or a path in a project
-database's runs, clarifications or open workstreams. One that does, or that
-holds a project config as a symlink, is refused (`backup.restore.format`),
-with each such path named: take a new backup on the host it came from.
+A backup file of a format version this hashd does not read is refused as
+"Backup file format version is not supported", naming both versions: inspect
+it with the hashd version that wrote it.
 
 Once the restore is published it is complete, and the command succeeds: a
 staging directory it could not remove, or a report standard output could

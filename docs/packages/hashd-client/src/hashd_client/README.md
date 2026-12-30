@@ -95,11 +95,8 @@ Core interacts with connectors only through `discover_connectors()`. The hook si
 - `ToolSpec` -- tool exposed to agents (name, description, handler, stage scoping)
 - `ResolvedArtifact` -- result of artifact resolution (file refs, source, error)
 - `ArtifactRef` -- reference to a cached file (path, format, size, description)
-- `RefError` -- failed resolution (ref, connector, error message)
-- `SyncBackend` -- Protocol for sync backends (fetch, create, update, close, etc.)
 - `IssueData` -- backend-agnostic issue representation
-- `RemoteState` -- current state of an external issue
-- `DiagnosticResult` -- health check result (name, passed, message)
+- `DiagnosticResult` -- health check result (name, passed, message, and the declared setting a confirmed refusal is about)
 
 These are optional. A connector that only adds artifacts doesn't need them.
 
@@ -114,7 +111,6 @@ packages/hashd-connector-my/
     __init__.py      # Module contract declarations
     config.py        # Config struct, load/save, is_configured
     backend.py       # External API wrapper
-    engine.py        # Reference parsing and transforms
 ```
 
 `pyproject.toml` registers the connector:

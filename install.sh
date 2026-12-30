@@ -105,7 +105,14 @@ hashd_install_check() {
         :
     else
         rc=$?
-        if [ "$rc" = 1 ]; then
+        # The CLI bootstrap puts the package's own bin directory on PATH: its
+        # hashd has no receipt beside it, but when the receipted launcher
+        # resolves to that same executable it is that installation.
+        local own="${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
+        if [ "$rc" = 1 ] && [ "$(hashd_install_path "$own" 2>/dev/null)" = "$target" ] &&
+            current="$(hashd_install_receipt_root "$own")"; then
+            :
+        elif [ "$rc" = 1 ]; then
             current="$(hashd_install_legacy_root "$launcher")" || current=""
         fi
         [ -n "$current" ] || current="unknown (installation could not be identified)"
@@ -125,7 +132,15 @@ hashd_install_check() {
             'Existing data is not deleted or moved. Its projects, settings and' \
             'authentication do not carry over automatically. A fresh installation' \
             'uses solo mode; do not assume the existing team-mode authentication remains.'
-        if [ "$replacement" != 1 ]; then
+        if [ "$replacement" != 1 ] && [ -n "${HASHD_OPS_ROOT:-}" ] &&
+            [ "$(hashd_install_path "$HASHD_OPS_ROOT")" = "$proposed" ]; then
+            printf '\n%s\n' \
+                'No installation changes have been made.' \
+                "The proposed operations root comes from the exported HASHD_OPS_ROOT ($HASHD_OPS_ROOT)." \
+                'To update the existing installation and keep its operations root, unset HASHD_OPS_ROOT,' \
+                'remove it from your shell profile, and run the same command again.' \
+                "To make $proposed this installation's operations root, rerun this installer with --replace-install${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN --replace-install)}."
+        elif [ "$replacement" != 1 ]; then
             printf '\n%s\n' \
                 'No installation changes have been made.' \
                 'To update normally, use the existing installation and operations root.' \
@@ -312,13 +327,7 @@ CONNECTION
     for item in prompts templates schemas agent_policies docs; do
         [ -d "$data/$item" ] || hashd_install_preserve_error "$data/$item" 'Required runtime resource directory is missing.'
     done
-    if command -v sha256sum >/dev/null 2>&1; then
-        digest=sha256sum
-    elif command -v shasum >/dev/null 2>&1; then
-        digest='shasum -a 256'
-    else
-        hashd_install_preserve_error 'SHA-256 tool' 'Neither sha256sum nor shasum is available; install one with the system package manager.'
-    fi
+    digest="$(hashd_install_sha256_tool)" || hashd_install_preserve_error 'SHA-256 tool' "$digest"
     cause="$(mkdir -p "$store" 2>&1)" || hashd_install_preserve_error "$store" "$cause"
     staged="$(mktemp -d "$store/build.XXXXXX" 2>&1)" || hashd_install_preserve_error "$store" "$staged"
     local retained_data="$staged/lib/python3.11/site-packages/hashd_data"
@@ -326,7 +335,7 @@ CONNECTION
     # Dereference links: wheel managers and source builds may remove or overwrite
     # their targets. Never retain hard links to mutable installation bytes.
     hashd_install_preserve_copy "$target" "$staged/bin/hashd"
-    for item in hashd-server hashd-web codebase-memory-mcp; do
+    for item in hashd-server hashd-fence hashd-web codebase-memory-mcp; do
         if [ -e "$bin/$item" ]; then
             hashd_install_preserve_copy "$bin/$item" "$staged/bin/$item"
         fi
@@ -375,6 +384,19 @@ CONNECTION
     published=1
     printf '%s\n' "$staged"
 )
+
+# hashd_install_sha256_tool: print the command that computes a SHA-256 here, or
+# why there is none.
+hashd_install_sha256_tool() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        echo sha256sum
+    elif command -v shasum >/dev/null 2>&1; then
+        echo 'shasum -a 256'
+    else
+        echo 'Neither sha256sum nor shasum is available; install one with the system package manager.'
+        return 1
+    fi
+}
 
 hashd_install_preserve_copy() {
     local cause
@@ -523,7 +545,7 @@ hashd_install_preserved_outcome() {
 # Keep wheel cleanup independent of retained payloads and the attempt's status.
 hashd_install_packaged_outcome() {
     local status=$?
-    rm -rf "$WORK_DIR"
+    cleanup_release_preparation
     hashd_install_preserved_outcome "$status" || status=$?
     upgrade_step_outcome "$status"
 }
@@ -703,31 +725,105 @@ move_pipx_hashd() {
 # works even when the host has no system Python. When the release publishes a
 # constraints file, --constraints pins its lock-resolved dependency versions in
 # that environment; a release that predates the file is installed without one.
+# The operator's own connector packages (load_connector_packages) go in with it:
+# --force rebuilds the environment, so a package not named here is gone.
 install_via_uv() {
-    local constraints=()
-    [ -z "$CONSTRAINTS" ] || constraints=(--constraints "$CONSTRAINTS")
     HASHD_BIN="${UV_TOOL_BIN_DIR:-$HOME/.local/bin}/hashd"
     step "Installing hashd via uv (Python 3.11 managed by uv)"
-    "$UV_BIN" tool install --force --python 3.11 \
-        "${constraints[@]}" \
-        --with "$CLIENT_WHEEL" \
-        --with "$BOT_WHEEL" \
-        --with "$FIGMA_WHEEL" \
-        --with "$GITHUB_CONNECTOR_WHEEL" \
-        --with "$JIRA_WHEEL" \
-        --with "$CONFLUENCE_WHEEL" \
-        --with "$AZURE_WHEEL" \
-        --with "$CLICKUP_WHEEL" \
-        --with "$LINEAR_WHEEL" \
-        --with "$NOTION_WHEEL" \
-        --with "$TUI_WHEEL" \
-        "$WHEEL"
+    uv_tool_install
     # The installed hashd is now this release's (upgrade_step_outcome).
     UPGRADE_REPLACING=replaced
     # uv tool installs land in ~/.local/bin by default; make sure it's wired up.
     "$UV_BIN" tool update-shell >/dev/null 2>&1 || true
     export PATH="$HOME/.local/bin:$PATH"
 }
+
+# uv_tool_install: the one `uv tool install` of the staged release, which
+# install_via_uv runs for real and try_connector_packages in a scratch directory.
+uv_tool_install() {
+    local constraints=() connectors=() wheel
+    for wheel in "${CONNECTORS[@]}"; do connectors+=(--with "$WORK_DIR/$wheel"); done
+    for wheel in ${CONNECTOR_PACKAGES[@]+"${CONNECTOR_PACKAGES[@]}"}; do connectors+=(--with "$wheel"); done
+    [ -z "$CONSTRAINTS" ] || constraints=(--constraints "$CONSTRAINTS")
+    "$UV_BIN" tool install --force --python 3.11 \
+        "${constraints[@]}" \
+        --with "$CLIENT_WHEEL" \
+        --with "$BOT_WHEEL" \
+        "${connectors[@]}" \
+        --with "$TUI_WHEEL" \
+        "$WHEEL"
+}
+
+# The operator's own connector packages: wheels this installation has beside the
+# release's, listed in $OPS_ROOT/config/connector-packages.sha256 in the format
+# `sha256sum` writes ("<sha256>  <path>"). Blank lines and lines starting with #
+# are skipped, and a relative path is relative to the list. No list, no
+# packages. Shared by install.sh and setup.sh.
+CONNECTOR_PACKAGES=()
+
+# connector_packages_refused <title> <explanation>: stop before anything is
+# replaced.
+connector_packages_refused() {
+    die "$1" "install.connector_packages" \
+        "${2//\\/\\\\}\nNothing was replaced: an installed hashd, its tools and its running server are as they were." \
+        "Correct $OPS_ROOT/config/connector-packages.sha256 or the package it names (docs/CONNECTORS.md, \"Install a private connector\")." \
+        "Then re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)}."
+}
+
+# load_connector_packages: set CONNECTOR_PACKAGES to the listed wheels, or stop
+# naming the one that is missing or changed. Each is copied into $WORK_DIR and
+# the copy is what is checked and installed, so the file may change afterwards.
+load_connector_packages() {
+    local list="$OPS_ROOT/config/connector-packages.sha256" line path tool digest copy number=0
+    local entry='^([[:xdigit:]]{64}) [ *](.+\.whl)$'
+    CONNECTOR_PACKAGES=()
+    [ -e "$list" ] || [ -L "$list" ] || return 0
+    [ -f "$list" ] && [ -r "$list" ] || connector_packages_refused "Could not read the connector package list" "Path: $list"
+    tool="$(hashd_install_sha256_tool)" || connector_packages_refused "Could not check your connector packages" "$tool"
+    step "Checking your connector packages"
+    while IFS= read -r line || [ -n "$line" ]; do
+        number=$((number + 1))
+        case "$line" in ''|'#'*) continue ;; esac
+        [[ "$line" =~ $entry ]] ||
+            connector_packages_refused "Could not read the connector package list" \
+                "Line $number of $list is not \"<sha256>  <path to a .whl file>\": $line"
+        digest="$(tr A-F a-f <<<"${BASH_REMATCH[1]}")"
+        path="${BASH_REMATCH[2]}"
+        case "$path" in /*) ;; *) path="$OPS_ROOT/config/$path" ;; esac
+        # uv reads the package's name and version from the file name, so the copy keeps it.
+        copy="$WORK_DIR/connector-packages/$number/$(basename "$path")"
+        mkdir -p "$(dirname "$copy")"
+        [ -f "$path" ] && cp "$path" "$copy" ||
+            connector_packages_refused "Connector package $(basename "$path") is missing" \
+                "$list lists it, but $path could not be read."
+        [ "$($tool <"$copy" | cut -d ' ' -f1)" = "$digest" ] ||
+            connector_packages_refused "Connector package $(basename "$path") has changed" \
+                "The SHA-256 of $path is not the one $list records."
+        ok "$(basename "$path")"
+        CONNECTOR_PACKAGES+=("$copy")
+    done < "$list"
+}
+
+# try_connector_packages <release> <command...>: run the install <command> of
+# <release> with the listed packages in $CONNECTOR_TRIAL, a scratch directory,
+# and stop when they cannot be installed together. Does nothing without any.
+try_connector_packages() {
+    local release="$1" out names
+    shift
+    [ "${#CONNECTOR_PACKAGES[@]}" -gt 0 ] || return 0
+    step "Checking that your connector packages install beside $release"
+    names="$(printf '%s\n' "${CONNECTOR_PACKAGES[@]##*/}")"
+    CONNECTOR_TRIAL="$WORK_DIR/connector-trial"
+    out="$("$@" 2>&1)" || connector_packages_refused "Your connector packages could not be installed beside $release" \
+        "Packages:"$'\n'"$names"$'\n'"Cause:"$'\n'"$out"
+    rm -rf "$CONNECTOR_TRIAL"
+}
+
+# trial_uv_tool_install: uv_tool_install into $CONNECTOR_TRIAL.
+trial_uv_tool_install() (
+    export UV_TOOL_DIR="$CONNECTOR_TRIAL/tools" UV_TOOL_BIN_DIR="$CONNECTOR_TRIAL/bin"
+    uv_tool_install
+)
 
 # git_install_hint: the OS-correct commands, one per line, that install git
 # 2.46 or newer. git is a system prerequisite hashd shells out to for every
@@ -881,10 +977,8 @@ ensure_tools_dir_on_path() {
 # interactive zsh reads ~/.zshrc, and a login shell that also sources
 # ~/.zprofile would run compinit and the three completion commands twice in
 # each new window. A ~/.zprofile that does not exist is not created just to be
-# stripped. Idempotent: the prior managed block and any legacy hand-written
-# wf-completion lines are stripped before the current block is appended, so
-# re-runs don't stack -- including the wrong bash block an older installer
-# wrote into ~/.zprofile, which is removed, not rewritten.
+# stripped. Replace the managed block on each run and remove the bash
+# block an older installer wrote into ~/.zprofile.
 # Each source line is guarded by `command -v` so a login shell never errors when
 # the binary is transiently absent (mid-upgrade, cleaned build, moved checkout):
 # the completion is skipped, not shouted about on every prompt.
@@ -899,17 +993,13 @@ install_completions() {
         touch "$rc"
         tmp="$(mktemp)"
 
-        # Strip the prior managed block + any legacy hashd/wf completion lines.
+        # Strip the prior managed block.
         # Use grep, not awk: minimal images ship coreutils (grep) but not always
         # gawk. grep -v exits 1 when every line is filtered out, which is not an
         # error here, so guard with `|| true`.
         grep -vE \
-            -e '^[[:space:]]*# hashd/wf shell completions[[:space:]]*$' \
             -e '^[[:space:]]*# hashd/wf completions \(managed by .* drop after v1\.0 once everyone has migrated\)[[:space:]]*$' \
-            -e '^[[:space:]]*source[[:space:]]+["]?[^"]*wf-completion\.bash["]?[[:space:]]*$' \
-            -e '^[[:space:]]*\[\[[^]]*wf-completion\.bash[^]]*\]\][[:space:]]*&&[[:space:]]*source[[:space:]]+["]?[^"]*wf-completion\.bash["]?[[:space:]]*$' \
             -e '^[[:space:]]*autoload -Uz compinit && compinit -u[[:space:]]*$' \
-            -e '^[[:space:]]*source[[:space:]]+<\((hashd|wf|ha) completion (bash|zsh)\)[[:space:]]*$' \
             -e '^[[:space:]]*command -v (hashd|wf|ha) >/dev/null 2>&1 && source[[:space:]]+<\((hashd|wf|ha) completion (bash|zsh)\)[[:space:]]*$' \
             -e '^[[:space:]]*\[ -n "\$\{BASH_VERSION:-\}" \] && command -v (hashd|wf|ha) >/dev/null 2>&1 && eval "\$\((hashd|wf|ha) completion bash\)"[[:space:]]*$' \
             "$rc" > "$tmp" || true
@@ -955,11 +1045,78 @@ warn_external_tools() {
     echo "      Fix: re-run this installer${INSTALL_RERUN_ARGS:+ ($INSTALL_RERUN)} once the fetch succeeds."
 }
 
+# url_host <url>: the host of a URL's authority -- after the scheme, before
+# any path, query or fragment, without user info, port or IPv6 brackets.
+url_host() {
+    local authority="${1#*://}"
+    authority="${authority%%[/?#]*}"
+    authority="${authority##*@}"
+    case "$authority" in
+        \[*\]*) authority="${authority#\[}"; printf '%s' "${authority%%\]*}" ;;
+        *) printf '%s' "${authority%%:*}" ;;
+    esac
+}
+
+# loopback_url <url>: true when the URL's host (url_host) is a loopback name
+# or address: localhost, ::1, or any IPv4 address in 127.0.0.0/8.
+loopback_url() {
+    local host
+    host="$(url_host "$1")"
+    case "$host" in
+        localhost | ::1) return 0 ;;
+        127.*) [ -z "${host//[0-9.]/}" ] && return 0 ;;
+    esac
+    return 1
+}
+
 # remote_server_paired: true when HASHD_SERVER_URL names a non-loopback server.
 # Such a client has no local server to own, so it gets no local owner. It still
 # gets the browser runtime, like every other machine.
 remote_server_paired() {
-    [ -n "${HASHD_SERVER_URL:-}" ] && ! printf '%s' "$HASHD_SERVER_URL" | grep -qE '://(127\.0\.0\.1|localhost|\[::1\])'
+    [ -n "${HASHD_SERVER_URL:-}" ] && ! loopback_url "$HASHD_SERVER_URL"
+}
+
+# OWNER_BOOTSTRAP_SERVER: the target both installers give their owner add
+# (--server, which outranks HASHD_SERVER_URL and the saved connection). Port 0
+# is a local address no server can listen at, so `admin user add` writes the
+# owner into the fresh $OPS_ROOT without asking any server, even one that is
+# running (the installation being replaced) or starts meanwhile; if that root
+# already has a user, the add is refused. It never creates an ordinary user
+# anywhere.
+OWNER_BOOTSTRAP_SERVER=http://127.0.0.1:0
+
+# provision_local_owner <hashd> <email> [name]: create the first owner of
+# $OPS_ROOT's fresh server database with `admin user add`, pinned to
+# OWNER_BOOTSTRAP_SERVER, leaving its output in OWNER_OUTPUT. It runs before
+# the replacement listener starts: a server still running from another root
+# keeps running until the later restart stops it, and is never asked.
+provision_local_owner() {
+    local bin="$1" email="$2" name="${3:-}"
+    if [ -n "$name" ]; then
+        OWNER_OUTPUT="$(HASHD_OPS_ROOT="$OPS_ROOT" "$bin" admin user add "$email" --name "$name" --server "$OWNER_BOOTSTRAP_SERVER" </dev/null 2>&1)"
+    else
+        OWNER_OUTPUT="$(HASHD_OPS_ROOT="$OPS_ROOT" "$bin" admin user add "$email" --server "$OWNER_BOOTSTRAP_SERVER" </dev/null 2>&1)"
+    fi
+}
+
+# client_match_gate: under a remote upgrade or automatic client match, hashd
+# runs with HASHD_CLIENT_MATCH_GATE naming the descriptor it asks on and the
+# one it answers on, ask that hashd to read the server's authorization again
+# now that preparation is done, before anything is replaced. Stop, with
+# nothing replaced, unless it answers go: it reports the refusal itself.
+client_match_gate() {
+    [ -n "${HASHD_CLIENT_MATCH_GATE:-}" ] || return 0
+    local ask reply answer=""
+    read -r ask reply <<<"$HASHD_CLIENT_MATCH_GATE"
+    printf 'ready\n' >&"$ask"
+    read -r answer <&"$reply" || true
+    if [ "$answer" != go ]; then
+        # Nothing is replaced, so this attempt's snapshot of the previous
+        # build (hashd_install_preserve) is not needed.
+        [ -z "${PREVIOUS_LOCATION:-}" ] || rm -rf "$PREVIOUS_LOCATION"
+        printf '\nNothing was replaced: the server no longer authorizes this match.\n' >&2
+        exit 1
+    fi
 }
 
 # verify_release_tag <tag>: return when <tag> is a published release of $REPO;
@@ -1024,21 +1181,23 @@ verify_release_tag() {
     esac
 }
 
-# release_publishes_constraints <version>: succeed when the release numbered
-# <version> (the tag without its "v") publishes hashd-constraints-<version>.txt.
-# v0.11.1 is the first release that does, so this is a fact of the release and
-# never inferred from a failed download. Compared field by field as integers:
-# sort -V is not guaranteed on macOS.
-release_publishes_constraints() {
-    local major minor patch
-    IFS=. read -r major minor patch _ <<<"$1"
-    major="${major%%[!0-9]*}"
-    minor="${minor%%[!0-9]*}"
-    patch="${patch%%[!0-9]*}"
-    major="${major:-0}" minor="${minor:-0}" patch="${patch:-0}"
-    if [ "$major" -ne 0 ]; then [ "$major" -gt 0 ]; return; fi
-    if [ "$minor" -ne 11 ]; then [ "$minor" -gt 11 ]; return; fi
-    [ "$patch" -ge 1 ]
+# Use the release's inventory. A failed download never makes a listed wheel optional.
+release_extras() {
+    local digest name rest tui=""
+    CONNECTORS=()
+    CONSTRAINTS=""
+    while read -r digest name rest; do
+        [[ "$digest" =~ ^[[:xdigit:]]{64}$ && -z "$rest" ]] || return 1
+        case "$name" in
+            "$TUI_WHEEL") tui=listed ;;
+            "hashd-constraints-$VERSION.txt") CONSTRAINTS="$name" ;;
+            hashd_connector_*-"$VERSION"-py3-none-any.whl)
+                [[ "$name" =~ ^hashd_connector_[a-z0-9_]+-[a-zA-Z0-9.-]+-py3-none-any.whl$ ]] || return 1
+                CONNECTORS+=("$name") ;;
+        esac
+    done < "$WORK_DIR/SHA256SUMS.txt"
+    # Reject an empty, truncated or wrong release list.
+    [ -n "$tui" ] && [ "${#CONNECTORS[@]}" -gt 0 ]
 }
 
 # hashd_install_service <hashd>: register this machine's server as its user
@@ -1189,6 +1348,11 @@ install_browser() {
     [ "${WITHOUT_BROWSER:-0}" != 1 ] || return 0
     step "Installing the browser runtime"
     fetch_install_tools "$base_url"
+    if [ "${REMOTE_TOOLS_PREPARED:-0}" = 1 ] && ! grep -q HASHD_BROWSER_PREPARE_DIR "$WORK_DIR/scripts/install-tools.sh"; then
+        die "Use a release that supports protected browser preparation" install.browser_start \
+            "This release's browser installer cannot prepare without changing the live runtime. Nothing was replaced." \
+            "Ask the server operator to publish a release with protected browser preparation, then retry hashd upgrade."
+    fi
     mkdir -p "$WORK_DIR/vendor/playwright"
     for browser_lock in package.json package-lock.json; do
         if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
@@ -1200,6 +1364,12 @@ install_browser() {
     done
     install_browser_leg "$tools_os" "$tools_arch"
     browser_start_check "$tools_os" "$tools_arch"
+    if [ "${REMOTE_TOOLS_PREPARED:-0}" = 1 ] && { [ ! -f "$BROWSER_INSTALL_RESULT" ] ||
+        [ "$(browser_install_status "$BROWSER_INSTALL_RESULT" outcome)" != succeeded ]; }; then
+        die "Prepare the browser before replacing hashd" install.browser_start \
+            "${BROWSER_INSTALL_FAILURE:-The staged browser did not pass its installation and start checks.} Nothing was replaced." \
+            "Resolve the browser installer failure above, then retry hashd upgrade."
+    fi
 }
 
 # install_browser_leg <os> <arch>: one run of the fetched install-tools.sh's
@@ -1210,7 +1380,7 @@ install_browser_leg() {
     # The setup hint names the entry point the wheel install is about to write.
     # Its link is deliberately not followed: before the install it may point
     # into a previous uv/pipx environment.
-    HASHD_PACKAGE_BIN_DIR="$(dirname "$(hashd_launcher)")" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_INSTALL_RESULT" HASHD_TOOLS_OS="$1" HASHD_TOOLS_ARCH="$2" bash "$WORK_DIR/scripts/install-tools.sh" browser || status=$?
+    HASHD_BROWSER_PREPARE_DIR="${REMOTE_BROWSER_PREPARE_DIR:-}" HASHD_PACKAGE_BIN_DIR="$(dirname "$(hashd_launcher)")" HASHD_BROWSER_INSTALL_RESULT="$BROWSER_INSTALL_RESULT" HASHD_TOOLS_OS="$1" HASHD_TOOLS_ARCH="$2" bash "$WORK_DIR/scripts/install-tools.sh" browser || status=$?
     if [ "$status" = 2 ] && [ ! -f "$BROWSER_INSTALL_RESULT" ]; then
         BROWSER_LEG_DEFERRED=1
     elif [ "$status" != 0 ]; then
@@ -1438,6 +1608,22 @@ browser_start_check() {
 # which install_browser has already handled, unless it deferred it.
 install_external_tools() {
     local base_url="$1" tools_os="$2" tools_arch="$3" cbm_bin_dir tools_args=(--without-browser)
+    if [ "${REMOTE_TOOLS_PREPARED:-0}" = 1 ]; then
+        local tools="${HASHD_TOOLS_DIR:-$HOME/.hashd/tools/bin}" staged entry
+        mkdir -p "$tools"
+        staged="$(mktemp -d "$tools/.release.XXXXXX")"
+        cp -Rp "$WORK_DIR/remote-tools/." "$staged/"
+        rm -f "$staged/.browser-prepared-runtime"
+        # Destination-local copies and rename preserve running executable
+        # inodes (and macOS's fresh-inode signature-cache behaviour).
+        for entry in "$staged"/* "$staged"/.[!.]*; do
+            [ -e "$entry" ] || [ -L "$entry" ] || continue
+            mv -f "$entry" "$tools/${entry##*/}"
+        done
+        rmdir "$staged"
+        rm -f "$WORK_DIR/remote-tools/.browser-prepared-runtime"
+        return
+    fi
     mkdir -p "$WORK_DIR/vendor"
     fetch_install_tools "$base_url"
     if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
@@ -1448,38 +1634,6 @@ install_external_tools() {
     # The wheel already carries CBM beside hashd. Verify/repair that copy,
     # without downloading a second binary into the shared tools directory.
     cbm_bin_dir="$(dirname "$(hashd_install_path "$HASHD_BIN")")"
-    # v0.9.29's tagged lock pins a glibc-2.38 Linux build. Remove this repair
-    # when installs/upgrades from that published release are no longer supported.
-    if [ "$tools_os" = linux ]; then
-        PATH="$cbm_bin_dir:$PATH" python3 - "$WORK_DIR/vendor/cbm.lock" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-lock = json.loads(path.read_text(encoding="utf-8"))
-if lock.get("version") == "v0.8.1":
-    hashes = {
-        "linux-amd64": (
-            "dbd3b92ea870ef240b63059f26bda15015f76ef9978931bebc3a0f9d09470973",
-            "6ab87a6c05d049dde57700803ca0ab4199fcf25973a0606618af0fcee73f5abd",
-        ),
-        "linux-arm64": (
-            "d2f842d1365da5c35d9c5796f57a821c9745267350994346735e1e6e04d46091",
-            "13526acc2a6a0697dff3c763fb443a416589bc10ad8b12015b63d87e515dd72b",
-        ),
-    }
-    changed = False
-    for platform, (regular_sha, portable_sha) in hashes.items():
-        url = f"https://github.com/codr1/codebase-memory-mcp/releases/download/v0.8.1/codebase-memory-mcp-{platform}"
-        entry = lock.get("platforms", {}).get(platform)
-        if entry == {"url": f"{url}.tar.gz", "sha256": regular_sha}:
-            entry.update(url=f"{url}-portable.tar.gz", sha256=portable_sha)
-            changed = True
-    if changed:
-        path.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-    fi
     # uv/pipx supply Python beside hashd; a bare host need not have python3.
     if ! PATH="$cbm_bin_dir:$PATH" bash "$WORK_DIR/scripts/install-tools.sh" cbm --dest "$cbm_bin_dir/codebase-memory-mcp"; then
         die "Code tools could not be installed" "install.cbm" \
@@ -1572,6 +1726,140 @@ download_release_asset() {
     fi
 }
 
+# The same inventory verifies the planning probe and every payload actually
+# installed. Never execute a downloaded wheel before checking its digest.
+release_inventory() {
+    if [ "${INVENTORY_TAG:-}" != "$1" ]; then
+        rm -f "$WORK_DIR/SHA256SUMS.txt"
+        download_release_asset "$1" SHA256SUMS.txt install.wheel_download ""
+        INVENTORY_TAG="$1"
+    fi
+}
+
+verify_release_assets() {
+    local tag="$1" cause
+    shift
+    release_inventory "$tag"
+    if ! cause="$("$UV_BIN" run --no-project --python 3.11 python - "$WORK_DIR" "$@" <<'PY' 2>&1
+import hashlib
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+pins = {}
+for line in (root / 'SHA256SUMS.txt').read_text().splitlines():
+    match = re.fullmatch(r'([a-fA-F0-9]{64})\s+([^/\s]+)', line)
+    if not match or match[2] in pins:
+        sys.exit('The release inventory is malformed or contains duplicate assets.')
+    pins[match[2]] = match[1].lower()
+for name in sys.argv[2:]:
+    with (root / name).open('rb') as asset:
+        actual = hashlib.file_digest(asset, 'sha256').hexdigest()
+    if pins.get(name) != actual:
+        sys.exit(f'{name}: SHA-256 does not match the published release inventory.')
+PY
+    )"; then
+        die "Verify the release bundle before installing it" install.release_integrity \
+            "$cause\nNothing was replaced." \
+            "Check the assets at https://github.com/$REPO/releases/tag/$tag, then re-run: $INSTALL_RERUN"
+    fi
+}
+
+# Remote installs must prove their companions without repairing the live copy.
+# This checks wheel payloads, unlike the CLI's independent check of the receipt,
+# effective launcher, PATH and companions after replacement.
+prepare_remote_release() {
+    REMOTE_TOOLS_PREPARED=0
+    REMOTE_BROWSER_PREPARE_DIR=
+    if ! remote_server_paired && [ -z "${HASHD_CLIENT_MATCH_GATE:-}" ]; then
+        return 0
+    fi
+    local cause base_url="https://raw.githubusercontent.com/$REPO/$RELEASE_TAG"
+    # Fetch failures can record a browser outcome; keep even that evidence
+    # private until preparation and the mutation gate have succeeded.
+    HASHD_TOOLS_DIR="$WORK_DIR/remote-tools" fetch_install_tools "$base_url"
+    mkdir -p "$WORK_DIR/vendor"
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
+        "$base_url/vendor/cbm.lock" -o "$WORK_DIR/vendor/cbm.lock" ||
+        die "Read the release's companion pins" install.release_integrity \
+            "vendor/cbm.lock could not be downloaded. Nothing was replaced." "Restore access to the release, then re-run: $INSTALL_RERUN"
+    if ! cause="$("$UV_BIN" run --no-project --python 3.11 python - "$WHEEL" "$VERSION" "$WORK_DIR" "$PLATFORM" "$MACHINE" <<'PY' 2>&1
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import zipfile
+
+wheel, version, work, system, arch = sys.argv[1:]
+root = Path(work)
+stage = root / 'remote-bin'
+stage.mkdir()
+lock = json.loads((root / 'vendor/cbm.lock').read_text())
+platform = ('darwin' if system == 'macosx' else system) + '-' + {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(arch, arch)
+pin = lock['platforms'][platform].get('binary_sha256', '')
+with zipfile.ZipFile(wheel) as bundle:
+    for name, pattern, wanted in (
+        ('hashd', r'hashd version (\S+)', version),
+        ('hashd-web', r'hashd-web (\S+) \(go, [^)]+\)', version),
+        ('codebase-memory-mcp', r'codebase-memory-mcp (\S+)', lock['version']),
+    ):
+        target = stage / name
+        content = bundle.read(f'hashd-{version}.data/data/bin/{name}')
+        # The macOS wheel is re-signed after the packaging checksum check;
+        # its published wheel digest and the version remain verifiable here.
+        if name == 'codebase-memory-mcp' and system != 'macosx' and pin and hashlib.sha256(content).hexdigest() != pin:
+            sys.exit(f'{name}: binary SHA-256 does not match vendor/cbm.lock.')
+        target.write_bytes(content)
+        target.chmod(0o755)
+        output = subprocess.check_output([str(target), '--version'], text=True).splitlines()[0]
+        match = re.fullmatch(pattern, output)
+        if not match or match[1].removeprefix('v') != wanted.removeprefix('v'):
+            sys.exit(f'{name}: expected {wanted}, observed {output!r}.')
+(stage / 'python3').symlink_to(sys.executable)
+PY
+    )"; then
+        die "Verify the staged release companions" install.release_integrity \
+            "$cause\nNothing was replaced." "Correct the release assets, then re-run: $INSTALL_RERUN"
+    fi
+    # Reuse the release's installer and its archive checks, with private
+    # destinations. No live tool is displaced by this preparation.
+    if ! grep -q HASHD_TOOLS_REQUIRE_ALL "$WORK_DIR/scripts/install-tools.sh"; then
+        die "Use a release that supports protected companion preparation" install.release_integrity \
+            "This release's tool installer cannot report every preparation failure. Nothing was replaced." \
+            "Ask the server operator to publish a release with protected companion preparation, then retry hashd upgrade."
+    fi
+    if ! PATH="$WORK_DIR/remote-bin:$PATH" HASHD_TOOLS_DIR="$WORK_DIR/remote-tools" \
+        HASHD_PACKAGE_BIN_DIR="$WORK_DIR/remote-bin" HASHD_RELEASE_TAG="$RELEASE_TAG" \
+        HASHD_TOOLS_OS="$PLATFORM" HASHD_TOOLS_ARCH="$MACHINE" HASHD_TOOLS_REQUIRE_ALL=1 \
+        bash "$WORK_DIR/scripts/install-tools.sh" --without-browser; then
+        die "Prepare the release's companion tools" install.release_integrity \
+            "Companion preparation failed. Nothing was replaced." "Resolve the installer failure above, then re-run: $INSTALL_RERUN"
+    fi
+    local expected observed
+    expected="$(sed -n 's/^DELTA_VERSION="\([0-9][0-9.]*\)".*/\1/p' "$WORK_DIR/scripts/install-tools.sh")"
+    observed="$("$WORK_DIR/remote-tools/delta" --version)" || observed=""
+    if [ -z "$expected" ] || [ "$observed" != "delta $expected" ]; then
+        die "Verify the staged delta companion" install.release_integrity \
+            "Expected delta $expected, observed $observed. Nothing was replaced." "Correct the release's tool pins or download failure, then re-run: $INSTALL_RERUN"
+    fi
+    REMOTE_TOOLS_PREPARED=1
+    REMOTE_BROWSER_PREPARE_DIR="$WORK_DIR/remote-tools"
+}
+
+# A candidate browser lives in the authorized tools scope, but belongs to this
+# attempt until its launcher is published. Reused live runtimes have no marker.
+cleanup_release_preparation() {
+    if [ -f "$WORK_DIR/remote-tools/.browser-prepared-runtime" ]; then
+        local runtime
+        IFS= read -r runtime < "$WORK_DIR/remote-tools/.browser-prepared-runtime"
+        rm -rf "$runtime"
+    fi
+    rm -rf "$WORK_DIR"
+}
+
 # plan_upgrade <tag>: before anything is replaced, work out the releases this
 # machine must install before release <tag>. Ask <tag>, through
 # check_release_upgrade on its core wheel, whether it can upgrade the
@@ -1605,6 +1893,7 @@ plan_upgrade() {
         wheel="$(core_wheel_name "${tag#v}")"
         download_release_asset "$tag" "$wheel" install.wheel_download \
             ", or no wheel was published for this platform ($PLATFORM/$MACHINE)"
+        verify_release_assets "$tag" "$wheel"
         status=0
         check_release_upgrade "$WORK_DIR/$wheel" "${tag#v}" "$out" "$err" || status=$?
         [ "$status" -ne 0 ] || return 0
@@ -1662,7 +1951,11 @@ confirm_upgrade_chain() {
     for tag in $UPGRADE_NO_SKIP_BACKUP; do
         plan+=$'\n'"hashd $tag has no way to skip its backup: its step takes its own archive, as a single install of it does."
     done
-    if [ "${WITHOUT_START:-0}" = 1 ]; then
+    if remote_server_paired || [ -n "${HASHD_CLIENT_MATCH_GATE:-}" ]; then
+        die "Upgrade the databases on their server" install.upgrade_chain \
+            "$plan\nA remote client or runner cannot start a local server or migrate databases. Nothing was replaced." \
+            "Ask the server operator to complete its intermediate-release procedure, then retry this remote installation."
+    elif [ "${WITHOUT_START:-0}" = 1 ]; then
         plan+=$'\n'"A multi-step upgrade cannot run with --without-start: each intermediate release must restart the server to migrate the databases before the next release installs."
     elif [ "${ASSUME_YES:-0}" = 1 ]; then
         answer=yes
@@ -1842,8 +2135,9 @@ fi
 # Refuse before dependency installation, downloads, migrations, or service changes.
 OPS_ROOT="${HASHD_OPS_ROOT:-$(hashd_install_default_root '' "$(hashd_install_path "$HOME/.hashd")")}"
 OPS_ROOT="$(hashd_install_path "$OPS_ROOT")"
-export HASHD_OPS_ROOT="$OPS_ROOT"
+# Export only after the preflight, which tells an exported root from a chosen one.
 hashd_install_preflight "$OPS_ROOT" "$REPLACE_INSTALL" 'packaged hashd (uv/pipx managed)'
+export HASHD_OPS_ROOT="$OPS_ROOT"
 check_without_start_upgrade
 
 # --- Detect platform ---
@@ -1945,7 +2239,46 @@ fi
 bootstrap_uv
 
 WORK_DIR=$(mktemp -d)
-trap 'rm -rf "$WORK_DIR"' EXIT
+trap cleanup_release_preparation EXIT
+
+# stage_release <tag>: download release <tag>'s wheels into $WORK_DIR, those
+# already there excepted, and set RELEASE_TAG, VERSION, WHEEL and the other
+# per-release globals to it.
+stage_release() {
+    RELEASE_TAG="$1"
+    # --- Resolve wheel names (downloaded via direct release-asset CDN URLs) ---
+    VERSION="${RELEASE_TAG#v}"
+    WHEEL="$(core_wheel_name "$VERSION")"
+    BOT_WHEEL="hashd_bot_telegram-${VERSION}-py3-none-any.whl"
+    TUI_WHEEL="hashd_tui-${VERSION}-py3-none-any.whl"
+    CLIENT_WHEEL="hashd_client-${VERSION}-py3-none-any.whl"
+    step "Downloading wheels"
+    # The inventory has the same filename at every step of a multi-release upgrade.
+    release_inventory "$RELEASE_TAG"
+    release_extras || die "Invalid release inventory for $RELEASE_TAG" install.wheel_download \
+        "SHA256SUMS.txt is incomplete or malformed." "Check the release assets: https://github.com/$REPO/releases/tag/$RELEASE_TAG"
+    for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "${CONNECTORS[@]}" "$TUI_WHEEL" ${CONSTRAINTS:+"$CONSTRAINTS"}; do
+        _download_source="install.wheel_download"
+        _download_cause=", or no wheel was published for this platform ($PLATFORM/$MACHINE)"
+        case "$_wheel" in
+            "$CONSTRAINTS")
+                _download_source="install.constraints_download"
+                _download_cause=""
+                ;;
+        esac
+        download_release_asset "$RELEASE_TAG" "$_wheel" "$_download_source" "$_download_cause"
+    done
+    verify_release_assets "$RELEASE_TAG" "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "${CONNECTORS[@]}" "$TUI_WHEEL" ${CONSTRAINTS:+"$CONSTRAINTS"}
+
+    # Resolve to absolute paths for the install step (the loop verified each download).
+    WHEEL="$WORK_DIR/$WHEEL"
+    BOT_WHEEL="$WORK_DIR/$BOT_WHEEL"
+    TUI_WHEEL="$WORK_DIR/$TUI_WHEEL"
+    CLIENT_WHEEL="$WORK_DIR/$CLIENT_WHEEL"
+    CONSTRAINTS="${CONSTRAINTS:+$WORK_DIR/$CONSTRAINTS}"
+
+    ok "Downloaded wheels" "CLI + server + client SDK + bot + connectors + TUI"
+}
 
 # install_release <tag>: install one release over this machine, from its
 # wheels through the restart that migrates and starts it: derive the wheel
@@ -1968,66 +2301,7 @@ install_release() {
     # Each release installs with its own install-tools.sh and vendor locks, not
     # those an earlier step of a multi-step upgrade fetched into $WORK_DIR.
     rm -rf "$WORK_DIR/scripts" "$WORK_DIR/vendor"
-    # --- Resolve wheel names (downloaded via direct release-asset CDN URLs) ---
-    VERSION="${RELEASE_TAG#v}"
-    WHEEL="$(core_wheel_name "$VERSION")"
-    BOT_WHEEL="hashd_bot_telegram-${VERSION}-py3-none-any.whl"
-    FIGMA_WHEEL="hashd_connector_figma-${VERSION}-py3-none-any.whl"
-    GITHUB_CONNECTOR_WHEEL="hashd_connector_github-${VERSION}-py3-none-any.whl"
-    JIRA_WHEEL="hashd_connector_jira-${VERSION}-py3-none-any.whl"
-    CONFLUENCE_WHEEL="hashd_connector_confluence-${VERSION}-py3-none-any.whl"
-    AZURE_WHEEL="hashd_connector_azure_devops-${VERSION}-py3-none-any.whl"
-    CLICKUP_WHEEL="hashd_connector_clickup-${VERSION}-py3-none-any.whl"
-    LINEAR_WHEEL="hashd_connector_linear-${VERSION}-py3-none-any.whl"
-    NOTION_WHEEL="hashd_connector_notion-${VERSION}-py3-none-any.whl"
-    TUI_WHEEL="hashd_tui-${VERSION}-py3-none-any.whl"
-    CLIENT_WHEEL="hashd_client-${VERSION}-py3-none-any.whl"
-    # The release's lock-resolved dependency versions, published from v0.11.1 on.
-    # When the release publishes them, both install paths apply them (uv
-    # --constraints, pip --constraint) so a fresh install never substitutes a newer
-    # dependency release the candidate was not tested with. An older release has
-    # no constraints file: CONSTRAINTS stays empty, the file is not downloaded and
-    # the release installs as its own installer installed it.
-    CONSTRAINTS=""
-    if release_publishes_constraints "$VERSION"; then
-        CONSTRAINTS="hashd-constraints-${VERSION}.txt"
-    fi
-
-    # Download via direct release-asset CDN URLs (download_release_asset); the
-    # core wheel is already here from plan_upgrade.
-    step "Downloading wheels"
-    # The constraints file, when the release publishes one, rides the same loop,
-    # CDN base and retry policy as the wheels. Only its failure diagnostic is
-    # distinct, so the report names the asset that actually failed to download. It
-    # is in the loop only for a release that has it, so its failure is a network one.
-    for _wheel in "$WHEEL" "$CLIENT_WHEEL" "$BOT_WHEEL" "$FIGMA_WHEEL" "$GITHUB_CONNECTOR_WHEEL" "$JIRA_WHEEL" "$CONFLUENCE_WHEEL" "$AZURE_WHEEL" "$CLICKUP_WHEEL" "$LINEAR_WHEEL" "$NOTION_WHEEL" "$TUI_WHEEL" ${CONSTRAINTS:+"$CONSTRAINTS"}; do
-        _download_source="install.wheel_download"
-        _download_cause=", or no wheel was published for this platform ($PLATFORM/$MACHINE)"
-        case "$_wheel" in
-            "$CONSTRAINTS")
-                _download_source="install.constraints_download"
-                _download_cause=""
-                ;;
-        esac
-        download_release_asset "$RELEASE_TAG" "$_wheel" "$_download_source" "$_download_cause"
-    done
-
-    # Resolve to absolute paths for the install step (the loop verified each download).
-    WHEEL="$WORK_DIR/$WHEEL"
-    BOT_WHEEL="$WORK_DIR/$BOT_WHEEL"
-    FIGMA_WHEEL="$WORK_DIR/$FIGMA_WHEEL"
-    GITHUB_CONNECTOR_WHEEL="$WORK_DIR/$GITHUB_CONNECTOR_WHEEL"
-    JIRA_WHEEL="$WORK_DIR/$JIRA_WHEEL"
-    CONFLUENCE_WHEEL="$WORK_DIR/$CONFLUENCE_WHEEL"
-    AZURE_WHEEL="$WORK_DIR/$AZURE_WHEEL"
-    CLICKUP_WHEEL="$WORK_DIR/$CLICKUP_WHEEL"
-    LINEAR_WHEEL="$WORK_DIR/$LINEAR_WHEEL"
-    NOTION_WHEEL="$WORK_DIR/$NOTION_WHEEL"
-    TUI_WHEEL="$WORK_DIR/$TUI_WHEEL"
-    CLIENT_WHEEL="$WORK_DIR/$CLIENT_WHEEL"
-    CONSTRAINTS="${CONSTRAINTS:+$WORK_DIR/$CONSTRAINTS}"
-
-    ok "Downloaded wheels" "CLI + server + client SDK + bot + figma/github/jira/confluence/azure/clickup/linear/notion connectors + TUI"
+    stage_release "$RELEASE_TAG"
 
     # Forge CLIs (gh, glab, bkt, tea) are installed further down by
     # scripts/install-tools.sh, which owns every vendored tool and its pin.
@@ -2041,6 +2315,7 @@ install_release() {
         exit "$upgrade_check_status"
     fi
     check_without_start_upgrade
+    prepare_remote_release
 
     # --- Install the browser runtime ---
     # Against the staged release, before the wheels and the other tools replace
@@ -2067,6 +2342,11 @@ install_release() {
     # restart (skip_backup) never selects a recovery build, so it preserves none.
     previous_launcher="$(hashd_launcher)"
     PREVIOUS_LOCATION="$([ -n "$skip_backup" ] || hashd_install_preserve "$previous_launcher")"
+    # The last step before anything is replaced: a client match's
+    # authorization is read again here, after every preparation.
+    check_without_start_upgrade
+    hashd_install_preflight "$OPS_ROOT" "$REPLACE_INSTALL" "$HASHD_BIN" || return
+    client_match_gate
     trap hashd_install_packaged_outcome EXIT
     # install_via_* sets it to "replaced" once the core wheel is installed.
     UPGRADE_REPLACING=installing
@@ -2111,6 +2391,9 @@ install_release() {
     # user's shell and any subprocess), not just via hashd's tools-dir-aware code.
     ensure_tools_dir_on_path
     install_external_tools "$TOOLS_BASE_URL" "$TOOLS_OS" "$TOOLS_ARCH"
+    # The core receipt is written before companions. Recovery may accept this
+    # release only after every prepared companion has been published.
+    printf '%s\n' "$RELEASE_TAG" > "$(dirname "$(hashd_install_path "$HASHD_BIN")")/.hashd-companions"
 
     # Existing databases stay untouched until restart has passed its read-only
     # prechecks and stopped the old server. Fresh owner bootstrap creates its DB.
@@ -2119,15 +2402,21 @@ install_release() {
     # hashd-server fails closed when no user is configured, so the first user -- the
     # active, keyless owner (the solo default identity) -- is created before the
     # server starts. This installer is non-interactive (curl | bash), so the owner is
-    # derived from git config, falling back to $USER@host. Idempotent: skip if any
-    # user already exists.
+    # derived from git config, falling back to $USER@host. Only a fresh install
+    # runs it, before restart starts the new listener: pinned to
+    # OWNER_BOOTSTRAP_SERVER, `admin user add` writes the owner directly and
+    # never sends the add to a server, a previous installation's included.
     #
     # A machine paired to a REMOTE server has no local server to own: its ops dir
-    # is inert, the owner would be created in a database nothing reads, and a
-    # failure here would abort an install that is otherwise complete. Skip it and
-    # say why.
+    # is inert and the owner would be created in a database nothing reads. Skip
+    # it and say why. The add itself is pinned to OWNER_BOOTSTRAP_SERVER, so it
+    # never adds a user on a server it is paired with.
     if remote_server_paired; then
         ok "Paired to a remote server ($HASHD_SERVER_URL) -- no local owner needed"
+    elif [ -n "${HASHD_CLIENT_MATCH_GATE:-}" ]; then
+        # A client match replaces a client installation, whose server may be
+        # on loopback but is never this installation's: it provisions none.
+        ok "Matched a client to its server ($HASHD_SERVER_URL) -- no local owner needed"
     elif [ -f "$OPS_ROOT/hashd.db" ]; then
         EXISTING_SERVER_DB=1
         ok "Existing server database -- restart checks and migrates it after stopping the old server"
@@ -2136,20 +2425,15 @@ install_release() {
         OWNER_EMAIL="$(git config --global user.email 2>/dev/null || true)"
         [ -n "$OWNER_EMAIL" ] || OWNER_EMAIL="${USER:-hashd}@$(hostname -s 2>/dev/null || echo localhost)"
         [ -n "$OWNER_NAME" ] || OWNER_NAME="${USER:-hashd}"
-        OWNER_ERR=""
-        if [ -n "$OWNER_NAME" ]; then
-            OWNER_ERR="$("$HASHD_BIN" admin user add "$OWNER_EMAIL" --name "$OWNER_NAME" 2>&1)" || OWNER_ADD_FAILED=1
-        else
-            OWNER_ERR="$("$HASHD_BIN" admin user add "$OWNER_EMAIL" 2>&1)" || OWNER_ADD_FAILED=1
-        fi
+        provision_local_owner "$HASHD_BIN" "$OWNER_EMAIL" "$OWNER_NAME" || OWNER_ADD_FAILED=1
         if [ -n "${OWNER_ADD_FAILED:-}" ]; then
             # Hard-fail: hashd-server fails closed without an owner, so a swallowed
             # failure here just surfaces later as a dead server. Better to abort the
             # install loudly with the exact recovery command.
             die "could not provision the hashd owner" \
                 "install.owner" \
-                "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_ERR}" \
-                "Create it manually, then re-run the installer: $HASHD_BIN admin user add $OWNER_EMAIL" \
+                "hashd-server fails closed until an active owner exists, so the install is not usable without one.\n${OWNER_OUTPUT}" \
+                "Create it manually, then re-run the installer: HASHD_OPS_ROOT=$OPS_ROOT $HASHD_BIN admin user add $OWNER_EMAIL --server $OWNER_BOOTSTRAP_SERVER" \
                 ${INSTALL_RERUN_ARGS:+"Then re-run: $INSTALL_RERUN"}
         fi
         ok "Owner: $OWNER_EMAIL"
@@ -2287,6 +2571,16 @@ if [ "$UPGRADE_TOTAL" -gt 1 ]; then
     # A step that stops before it replaces anything reports where the upgrade
     # stopped too (upgrade_step_outcome).
     trap hashd_install_packaged_outcome EXIT
+fi
+
+# --- Check the operator's connector packages ---
+# Against every release to install, before the first one replaces anything.
+load_connector_packages
+if [ "${#CONNECTOR_PACKAGES[@]}" -gt 0 ]; then
+    for _tag in ${UPGRADE_STEPS[@]+"${UPGRADE_STEPS[@]}"} "$WANTED_TAG"; do
+        stage_release "$_tag"
+        try_connector_packages "hashd $_tag" trial_uv_tool_install
+    done
 fi
 
 # --- Install each release in order ---

@@ -49,13 +49,20 @@ See the endpoint and permission audit.
 
 | Boards operation | Required resource-prefixed permission | Retained grant satisfying it |
 | --- | --- | --- |
-| Item/reference reads; fields, types, states and team settings; saved-query definition/execution; WIQL, batch and search POSTs; story-stamp lookup | `499b84ac-1321-427f-aa17-267ca6975798/vso.work` | `499b84ac-1321-427f-aa17-267ca6975798/vso.work_write` inherits Work read |
+| Item/reference reads; fields, types, states, tags and team settings; saved-query definition/execution; WIQL, batch and search POSTs; story-stamp lookup | `499b84ac-1321-427f-aa17-267ca6975798/vso.work` | `499b84ac-1321-427f-aa17-267ca6975798/vso.work_write` inherits Work read |
 | Work-item creation/updates, comments, PR relations and lifecycle state changes | `499b84ac-1321-427f-aa17-267ca6975798/vso.work_write` | Work write directly |
 | Azure Repos PR lookup before adding an artifact relation | `499b84ac-1321-427f-aa17-267ca6975798/vso.code` | `499b84ac-1321-427f-aa17-267ca6975798/vso.code_write` inherits Code read |
+| Live choice lookup for `projects` and `teams` (`configure --list`) | `499b84ac-1321-427f-aa17-267ca6975798/vso.project` | None in renewable Entra login (not requested or inherited by `vso.work_write`; requires a PAT or external Entra token with Project and Team read, or manual entry) |
 
 For renewable access, configure `vso.work_write` and `vso.code` in the app's
 Azure DevOps delegated permissions and have a tenant administrator grant consent
-when required. Establish your organization binding, then select the Boards method:
+when required. Renewable access does not request `vso.project` and therefore
+cannot run `projects` or `teams` lookups (`configure --list projects` /
+`configure --list teams`), though `configure --list tags` works under
+`vso.work_write`; with renewable login, enter project and team names manually or
+use a PAT with `vso.project` (Project and Team read) when you want live
+project/team lookups. Establish your organization binding, then select the
+Boards method:
 
 ```sh
 hashd forge login --host dev.azure.com --scope your-organization --device-code
@@ -102,9 +109,50 @@ hashd connector login azure --destination https://dev.azure.com/your-organizatio
 
 Choose renewable access above, or sign in with an externally supplied Entra access token (`--method "Entra access token"`, sent as Bearer) **or** a personal access token (`--method "Personal access token"`, sent as Basic). Signing in again replaces the stored account. `AZURE_DEVOPS_ORGANIZATION_URL` and `AZURE_DEVOPS_PROJECT` on the server override their nonempty configured counterparts. A variable that displaces a value the config did set is logged by name at load and named in a 401/403 read failure, so a shadowed organization or project does not report as an expired token; values are never logged. Credentials need work-item **read** access; where OAuth/PAT scopes apply, `vso.work` is sufficient for reading. Outbound notes additionally need **write** access (`vso.work_write`, Work Items Read & write); with a read-only credential reads keep working and each note is refused with a write-access message. Linking an Azure Repos pull request also needs **Code (Read)** (`vso.code`), to read the pull request's repository and project ids; an explicit delegated-scope rejection names Code read and its inherited write grant, while other failures retain their own diagnosis. Microsoft recommends Entra for new integrations; PAT remains a compatibility option. Hashd renews tokens only for the renewable method; pasted tokens remain externally managed. Expired or refused credentials produce a read failure without fallback to another credential.
 
-**Tracker stories (#2918).** `hashd story link STORY-x` with no id finds the work item tagged `hashd:<project>:<STORY-x>` in `project` (WIQL `[System.Tags] CONTAINS`), else creates one of type `work_item_type` (required for this, no default): `System.Title` is the story's title, `System.Description` (HTML, every value escaped) holds the problem, the acceptance criteria and a line naming the hashd story, a link to it unless `link_back: "false"` or hashd's `web.public_url` is localhost, and `System.Tags` is the stamp. Two or more tagged work items are refused, each named; link one by its id. Creating needs **write** access, as notes do.
+**Tracker stories (#2918).** `hashd story link STORY-x` with no id finds the work item tagged `hashd:<project>:<STORY-x>` in `project` (WIQL `[System.Tags] CONTAINS`), else creates one of type `work_item_type` (required for this, no default): `System.Title` is the story's title, `System.Description` (HTML, every value escaped) holds the problem, the acceptance criteria and a line naming the hashd story, a link to it unless `link_back: "false"` or hashd's `web.public_url` is localhost, and `System.Tags` is the stamp. Two or more tagged work items are refused, each named; link one by its id. Creating needs **write** access, as notes do. With **Create child work items** on (`create_children: "true"`, off by default), an approved Arc's stories are linked under the work item the Arc is linked to (`System.LinkTypes.Hierarchy-Reverse`), and a story that depends on another gets a `System.LinkTypes.Dependency-Reverse` relation to that story's work item, once both are linked (#4417). Each relation is added only when the work item does not already have it; a work item already under a different parent is refused, naming both. When creating a new work item for an Arc's child, it also inherits the parent work item's tags beside its own stamp (excluding any `hashd:` stamps and deduplicating case-insensitively); existing work items found by tag lookup and parent relation linking (`link_parent`) do not modify tags.
 
 Your account is encrypted at rest, scoped to you and never shown again; the settings stay readable through the existing authorized configuration APIs.
+
+### Listing projects, teams and tags
+
+The connector declares three read-only live choice sources for `hashd connector azure configure --list <source>`:
+
+- `projects` (for the `project` setting): lists projects from the bound `organization_url` (`_apis/projects`, api-version 7.1, following `x-ms-continuationtoken`), usable before `azure.project` is configured.
+- `teams` (for the single-value `team` watch filter): lists teams from the configured `azure.project` (`_apis/projects/{project}/teams`, api-version 7.1, following `$top`/`$skip` pagination).
+- `tags` (shared by both multiple-value `tags_all` and `tags_any` watch filters): lists active work-item tags from the configured `azure.project` (`{project}/_apis/wit/tags`, api-version 7.1).
+
+Each lookup fetches fresh, complete plain names with your account, never caches results, and returns no tag counts or repository annotations. Renewable Entra sign-in (`--method "Use my Entra sign-in"`) requests only `vso.work_write` and `vso.code`, not `vso.project`, so it can run `--list tags` but cannot run `--list projects` or `--list teams`; for live `projects` and `teams` lookups, use a PAT with Project and Team (Read) (`vso.project`) or enter names manually:
+
+```bash
+# 1. Bind the organization and sign in with a PAT that has Project and Team
+# (Read) (`vso.project`) and Work Items (Read), then list and pick a project.
+# With `--method "Use my Entra sign-in"`, skip `--list projects` and set
+# `project` directly.
+hashd connector azure configure --set organization_url=https://dev.azure.com/your-organization
+hashd connector login azure --destination https://dev.azure.com/your-organization \
+    --method "Personal access token"
+hashd connector azure configure --list projects
+hashd connector azure configure --set "project=Your Project"
+
+# 2. List teams (requires `vso.project`) and tags (`vso.work` / renewable
+# Entra sign-in) in the configured project for watch filters.
+hashd connector azure configure --list teams
+hashd connector azure watch preview --filter "team=Your Team"
+hashd connector azure watch on --filter "team=Your Team"
+
+hashd connector azure configure --list tags
+hashd connector azure watch preview --filter "tags_any=backend" --filter "tags_any=urgent"
+hashd connector azure watch preview --filter "tags_all=backend" --filter "tags_all=ready"
+hashd connector azure watch on --filter "tags_all=backend" --filter "tags_all=ready"
+```
+
+Lookups are optional and advisory: renewable Entra sign-in does not request `vso.project` (so `projects` and `teams` lookups are unavailable with it), and if a lookup fails (for example, when a credential lacks `vso.project` for `projects`/`teams`, or Azure DevOps is unreachable), enter the project, team or tag name directly with the existing configure and watch commands above (or use a PAT with `vso.project`):
+
+```bash
+hashd connector azure configure --set "project=Your Project"
+hashd connector azure watch preview --filter "team=Your Team" --filter "tags_any=backend"
+hashd connector azure watch on --filter "team=Your Team" --filter "tags_any=backend"
+```
 
 Search is scoped to the configured organization/project (or the projects `azure.intake.sources` names, below), except a native query (below). Optional state, assignee and work-item-type filters use exact native Azure values; assignee `me` is `[System.AssignedTo] = @Me`, which Azure resolves for the account the search is read with, and it lists through WIQL even beside search text. Native paging is explicit; indexing, trimming and inaccessible-result notices remain visible.
 
@@ -177,7 +225,7 @@ azure:
 
 Each fetch reads every configured field's definition (`_apis/wit/fields/{name}`). Azure leaves an empty field out of a work item response, so a configured field the item lacks is read as empty only because the organization defines it; a name the organization does not define fails the read naming the setting, rather than reading as "no acceptance criteria". `hashd doctor` checks every configured field the same way. The definition also gives the field's declared type: only an HTML field is converted to Markdown, and any other text field, such as a plain-text one, is kept as written, angle brackets and entities included. A cache-only read re-projects the cached JSON without asking, with the types its fetch recorded, and writes the Markdown projection when it is missing; a cache written before the types were recorded serves its JSON alone until the next fetch. `target_repo`, when set, names a text field whose value is returned as the projection's `target_repo_hint`, trimmed and otherwise as the item holds it; the server takes it as the story's target only when it is exactly the name of a primary or active repo, and otherwise a story with no target stops for a person to correct the field or register the repo, rather than being routed (docs/ARCHITECTURE.md).
 
-Credentials go only to the configured organization's fixed `dev.azure.com` work-item (including, for `hashd doctor`, state moves and state-category listing, the work-item types and work-item type states, and for a `team` filter its team settings, and for projection and `hashd doctor`, the field definitions) and `almsearch.dev.azure.com` search API paths. Redirects are not followed. Cached reads preserve producer-recorded evidence; failed refreshes do not silently use an old successful response. Browse/preview/cancel never creates a story or link; typed and picked sources share the existing nonexclusive attachment path.
+Credentials go only to the configured organization's fixed `dev.azure.com` work-item (including, for `hashd doctor`, state moves and state-category listing, the work-item types and work-item type states, for `configure --list tags` the project's tags, for a `team` filter its team settings, and for projection and `hashd doctor`, the field definitions), Core project/team listing (`_apis/projects` and `_apis/projects/{project}/teams` for `configure --list projects|teams`) and `almsearch.dev.azure.com` search API paths. Redirects are not followed. Cached reads preserve producer-recorded evidence; failed refreshes do not silently use an old successful response. Browse/preview/cancel never creates a story or link; typed and picked sources share the existing nonexclusive attachment path.
 
 Provider HTTP calls use the shared 130-second API failsafe for each network phase, not a total elapsed-time guarantee. Managed calls also inherit caller cancellation and the 130-second bound on the whole connector host process; the per-phase provider bound does not extend that enclosing bound, so a slow multi-phase call can end at the host bound first. Standalone provider calls retain the network-phase bound.
 
@@ -237,7 +285,7 @@ Lifecycle refusals use `HashdError(Diagnostic(...))` with source `azure.lifecycl
 
 A move reads the item and its type's states from the project the item reports for itself, then updates it (`_apis/wit/workitems/{id}`, api-version 7.1, `application/json-patch+json`), which needs Work Items (Read & write). It acts with the account Hashd supplied for the delivery, through the same credential loading as every other call here. The request shapes follow Microsoft's reference.
 
-`hashd doctor` reports the `azure` configuration as the connector loads it, then one authenticated read of the project's work-item types (`_apis/wit/workitemtypes`, api-version 7.1), which needs the same Work Items read scope as references and search, checks every configured `azure.fields` definition, and checks `azure.lifecycle` per-type mappings against the configured project (`azure.project`). Mapped type names are found in that same `workitemtypes` read, and `_apis/wit/workitemtypes/{type}/states` (api-version 7.1) is read once per distinct mapped type that exists. It reports missing types, missing states in `to`/`from`/`states`, `states` lists outside their category, and `to` states outside the event's allowed categories; `from` is checked for existence only, and shared event-level state names are not checked against a type. The request shape follows Microsoft's reference.
+`hashd doctor` reports the `azure` configuration as the connector loads it, then one authenticated read of the project's work-item types (`_apis/wit/workitemtypes`, api-version 7.1), which needs the same Work Items read scope as references and search, and reports the types it read. Azure's own does-not-exist answer for the project refuses `azure.project` and lists the organization's projects (`_apis/projects`, read only then); a configured `azure.work_item_type` the project lacks is refused with its types. It then checks every configured `azure.fields` definition, and checks `azure.lifecycle` per-type mappings against the configured project (`azure.project`). Mapped type names are found in that same `workitemtypes` read, and `_apis/wit/workitemtypes/{type}/states` (api-version 7.1) is read once per distinct mapped type that exists. It reports missing types, missing states in `to`/`from`/`states`, `states` lists outside their category, and `to` states outside the event's allowed categories; `from` is checked for existence only, and shared event-level state names are not checked against a type. The request shape follows Microsoft's reference.
 
 Provider contracts: [Microsoft authentication guidance](https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/authentication-guidance?view=azure-devops), [work-item read API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/get-work-item?view=azure-devops-rest-7.1), [work-item search API](https://learn.microsoft.com/en-us/rest/api/azure/devops/search/work-item-search-results/fetch-work-item-search-results?view=azure-devops-rest-7.1), [work-item comments API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/comments/add-work-item-comment?view=azure-devops-rest-7.1), [pull-request read API](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-request?view=azure-devops-rest-7.1), [work-item update API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/update?view=azure-devops-rest-7.1), [work-item type states API](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-item-type-states/list?view=azure-devops-rest-7.1), [workflow state categories](https://learn.microsoft.com/en-us/azure/devops/boards/work-items/workflow-and-state-categories?view=azure-devops).
 

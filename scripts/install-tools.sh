@@ -76,10 +76,10 @@ TEA_VERSION="0.14.1"
 
 # Refreshed together with vendor/playwright by refresh-browser-deps.py before
 # minor/major release candidates. Installers never resolve a floating latest.
-BROWSER_NODE_VERSION="26.14.0"
-BROWSER_NODE_SHA_LINUX_X64="a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c"
-BROWSER_NODE_SHA_LINUX_ARM64="206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7"
-BROWSER_NODE_SHA_DARWIN_ARM64="1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe"
+BROWSER_NODE_VERSION="26.15.1"
+BROWSER_NODE_SHA_LINUX_X64="1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
+BROWSER_NODE_SHA_LINUX_ARM64="445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5"
+BROWSER_NODE_SHA_DARWIN_ARM64="61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"
 # Node's Linux builds link libatomic.so.1, which minimal images (Ubuntu's
 # among them) do not ship; the runtime carries its own copy in node/lib-hashd.
 # Julia's CompilerSupportLibraries_jll publishes it, built against glibc 2.17,
@@ -101,29 +101,52 @@ warn_gitleaks_install_failed() {
     echo "WARN: gitleaks install failed ($reason). Pre-commit secret-scanning will be skipped."
     echo "      Fix: re-run this script, or place a gitleaks binary at $TOOLS_DIR/gitleaks"
     echo "      (hashd only runs the copy in its tools dir; a system install is not used)."
+    # Protected preparation must stop; standalone installation remains soft.
+    [ "${HASHD_TOOLS_REQUIRE_ALL:-0}" != 1 ] || exit 1
 }
 
 warn_temporal_install_failed() {
-    local reason="$1"
-    echo "WARN: temporal install failed ($reason). hashd runs its workflows on the"
-    echo "      temporal sidecar, so it will not start until this succeeds."
+    local reason="$1" server_replaced="${2:-}"
+    echo "WARN: temporal install failed ($reason)."
+    if [ -n "$server_replaced" ]; then
+        echo "      temporal-server in $TOOLS_DIR was replaced, but temporal-sql-tool was not."
+    elif [ -x "$TOOLS_DIR/temporal-server" ] && [ -x "$TOOLS_DIR/temporal-sql-tool" ]; then
+        echo "      The installed temporal-server/temporal-sql-tool in $TOOLS_DIR are unchanged."
+    else
+        echo "      hashd runs its workflows on the temporal sidecar, so it will not start until this succeeds."
+    fi
     echo "      Fix: re-run this script, or place temporal-server/temporal-sql-tool"
     echo "      in $TOOLS_DIR (hashd only runs the copies in its tools dir)."
+    # Protected preparation must stop; standalone installation remains soft.
+    [ "${HASHD_TOOLS_REQUIRE_ALL:-0}" != 1 ] || exit 1
 }
 
 warn_ripgrep_install_failed() {
     local reason="$1"
-    echo "WARN: ripgrep install failed ($reason). The mcp__code__rg search tool will"
-    echo "      fall back to grep, and the grep-hook oracle test will skip its rg rows."
+    echo "WARN: ripgrep install failed ($reason)."
+    if [ -x "$TOOLS_DIR/rg" ]; then
+        echo "      The installed $TOOLS_DIR/rg is unchanged."
+    else
+        echo "      The mcp__code__rg search tool will fall back to grep, and the grep-hook oracle test will skip its rg rows."
+    fi
     echo "      Fix: re-run this script, or place an rg binary at $TOOLS_DIR/rg"
     echo "      (hashd prefers the copy in its tools dir over any system rg)."
+    # Protected preparation must stop; standalone installation remains soft.
+    [ "${HASHD_TOOLS_REQUIRE_ALL:-0}" != 1 ] || exit 1
 }
 
 warn_delta_install_failed() {
     local reason="$1"
-    echo "WARN: git-delta install failed ($reason). TUI diffs will use the built-in renderer."
+    echo "WARN: git-delta install failed ($reason)."
+    if [ -x "$TOOLS_DIR/delta" ]; then
+        echo "      The installed $TOOLS_DIR/delta is unchanged."
+    else
+        echo "      TUI diffs will use the built-in renderer."
+    fi
     echo "      Fix: re-run this script, or place a delta binary at $TOOLS_DIR/delta"
     echo "      (hashd only runs the copy in its tools dir; a system install is not used)."
+    # Protected preparation must stop; standalone installation remains soft.
+    [ "${HASHD_TOOLS_REQUIRE_ALL:-0}" != 1 ] || exit 1
 }
 
 # First semver in the input. Anchored to the FIRST match: a tool prints its own
@@ -142,6 +165,82 @@ sha256_file() {
         shasum -a 256 "$file" | cut -d ' ' -f1
     else
         return 1
+    fi
+}
+
+# Each caller owns its staging directory and final binary checks.
+download_tool_archive() {
+    local warn="$1" url="$2" tmp="$3" asset="$4" expected_sha="$5" max_time="$6"
+    shift 6
+    if ! curl --fail --silent --location \
+        --retry 3 --retry-delay 2 \
+        --connect-timeout 10 --max-time "$max_time" \
+        "$url" -o "$tmp/$asset" 2>/dev/null; then
+        "$warn" "download failed"
+        return 1
+    fi
+
+    local actual_sha
+    if ! actual_sha="$(sha256_file "$tmp/$asset")"; then
+        "$warn" "no SHA256 tool available"
+        return 1
+    fi
+    if [ "$actual_sha" != "$expected_sha" ]; then
+        "$warn" "checksum mismatch for $asset"
+        return 1
+    fi
+
+    if ! tar -xzf "$tmp/$asset" -C "$tmp" "$@"; then
+        "$warn" "archive extraction failed"
+        return 1
+    fi
+}
+
+install_single_binary() {
+    local name="$1" bin="$2" version="$3" url="$4" expected_sha="$5" warn="$6"
+    local asset="${url##*/}" tool="${bin##*/}"
+    if [ -x "$bin" ]; then
+        local installed
+        installed="$("$bin" --version 2>/dev/null | extract_semver || true)"
+        if [ "$installed" = "$version" ]; then
+            log "$name" "$version (ok)"
+            return 0
+        fi
+        log "$name" "replacing stale ${installed:-unknown} with $version"
+    fi
+
+    local tmp
+    if ! tmp="$(mktemp -d "$TOOLS_DIR/.${tool}.XXXXXX")"; then
+        "$warn" "could not stage in $TOOLS_DIR"
+        return 0
+    fi
+    # shellcheck disable=SC2064
+    trap "rm -rf $(printf '%q' "$tmp")" RETURN
+
+    download_tool_archive "$warn" "$url" "$tmp" "$asset" "$expected_sha" 120 || return 0
+    local extracted
+    extracted="$(find "$tmp" -name "$tool" -type f -perm -u+x | head -1)"
+    if [ -z "$extracted" ]; then
+        extracted="$(find "$tmp" -name "$tool" -type f | head -1)"
+    fi
+    if [ -z "$extracted" ]; then
+        "$warn" "archive did not contain $tool"
+        return 0
+    fi
+
+    prepare_tool_binary "$warn" "$extracted" "$version" || return 0
+    if ! mv -f "$extracted" "$bin"; then
+        if [ "$tool" = rg ]; then
+            "$warn" "could not install to $bin"
+        else
+            "$warn" "could not write $bin"
+        fi
+        return 0
+    fi
+    if [ "$tool" = rg ]; then
+        log "$name" "$version (installed)"
+    else
+        log "$name" "$version -> $bin"
     fi
 }
 
@@ -170,66 +269,9 @@ install_ripgrep() {
             ;;
     esac
 
-    if [ -x "$bin" ]; then
-        local installed
-        installed="$("$bin" --version 2>/dev/null | extract_semver || true)"
-        if [ "$installed" = "$version" ]; then
-            log "ripgrep" "$version (ok)"
-            return 0
-        fi
-        log "ripgrep" "replacing stale ${installed:-unknown} with $version"
-        if ! rm -f "$bin"; then
-            warn_ripgrep_install_failed "could not remove stale $bin"
-            return 0
-        fi
-    fi
-
     local asset="ripgrep-${version}-${target}.tar.gz"
     local url="https://github.com/BurntSushi/ripgrep/releases/download/${version}/${asset}"
-    local tmp
-    tmp="$(mktemp -d)"
-    # shellcheck disable=SC2064
-    trap "rm -rf '$tmp'" RETURN
-
-    if ! curl --fail --silent --location \
-        --retry 3 --retry-delay 2 \
-        --connect-timeout 10 --max-time 120 \
-        "$url" -o "$tmp/$asset" 2>/dev/null; then
-        warn_ripgrep_install_failed "download failed"
-        return 0
-    fi
-
-    local actual_sha
-    if ! actual_sha="$(sha256_file "$tmp/$asset")"; then
-        warn_ripgrep_install_failed "no SHA256 tool available"
-        return 0
-    fi
-    if [ "$actual_sha" != "$expected_sha" ]; then
-        warn_ripgrep_install_failed "checksum mismatch for $asset"
-        return 0
-    fi
-
-    if ! tar -xzf "$tmp/$asset" -C "$tmp"; then
-        warn_ripgrep_install_failed "archive extraction failed"
-        return 0
-    fi
-
-    local extracted
-    extracted="$(find "$tmp" -name rg -type f -perm -u+x | head -1)"
-    if [ -z "$extracted" ]; then
-        extracted="$(find "$tmp" -name rg -type f | head -1)"
-    fi
-    if [ -z "$extracted" ]; then
-        warn_ripgrep_install_failed "archive did not contain rg"
-        return 0
-    fi
-
-    if ! install -m 755 "$extracted" "$bin"; then
-        warn_ripgrep_install_failed "could not install to $bin"
-        return 0
-    fi
-    harden_darwin_binary "$bin"
-    log "ripgrep" "$version (installed)"
+    install_single_binary "ripgrep" "$bin" "$version" "$url" "$expected_sha" warn_ripgrep_install_failed
 }
 
 # harden_darwin_binary: on macOS a freshly-downloaded binary pays a one-time
@@ -253,6 +295,29 @@ harden_darwin_binary() {
 # discarded; this is a warm-up, not a gate.
 warm_tool() {
     "$@" >/dev/null 2>&1 || true
+}
+
+# prepare_tool_binary <warn-fn> <path> [version]: readies a binary extracted into a download
+# directory under $TOOLS_DIR to replace an installed one: executable, hardened and, given a
+# version, run for it -- the run doubles as the warm-up (install_gitleaks says more). The caller
+# moves every binary it replaces over the installed one with mv -f only once all are ready, so a
+# failure leaves the installed ones in place; the same-filesystem rename gives a fresh inode. On
+# failure it calls the warn function with the reason and returns 1.
+prepare_tool_binary() {
+    local warn="$1" bin="$2" version="${3:-}"
+    if ! chmod 755 "$bin"; then
+        "$warn" "could not make $(basename "$bin") executable"
+        return 1
+    fi
+    harden_darwin_binary "$bin"
+    [ -n "$version" ] || return 0
+    local got
+    # A nonzero exit fails the check even when the right version was printed (pipefail).
+    got="$("$bin" --version 2>/dev/null | extract_semver)" || got=""
+    if [ "$got" != "$version" ]; then
+        "$warn" "version check of $(basename "$bin") returned '${got:-nothing}', expected $version"
+        return 1
+    fi
 }
 
 # ---------------------------------------------------------------------
@@ -297,57 +362,37 @@ install_temporal() {
             return 0
         fi
         log "temporal" "replacing stale ${installed:-unknown} with $version"
-        if ! rm -f "$server_bin" "$sql_bin"; then
-            warn_temporal_install_failed "could not remove stale binaries"
-            return 0
-        fi
     fi
 
     local asset="temporal_${version}_${target}.tar.gz"
     local url="https://github.com/temporalio/temporal/releases/download/v${version}/${asset}"
     local tmp
-    tmp="$(mktemp -d)"
+    if ! tmp="$(mktemp -d "$TOOLS_DIR/.temporal.XXXXXX")"; then
+        warn_temporal_install_failed "could not stage in $TOOLS_DIR"
+        return 0
+    fi
     # shellcheck disable=SC2064
-    trap "rm -rf '$tmp'" RETURN
+    trap "rm -rf $(printf '%q' "$tmp")" RETURN
 
-    if ! curl --fail --silent --location \
-        --retry 3 --retry-delay 2 \
-        --connect-timeout 10 --max-time 300 \
-        "$url" -o "$tmp/$asset" 2>/dev/null; then
-        warn_temporal_install_failed "download failed"
+    download_tool_archive warn_temporal_install_failed "$url" "$tmp" "$asset" "$expected_sha" 300 || return 0
+
+    local server_new sql_new
+    server_new="$(find "$tmp" -name temporal-server -type f | head -1)"
+    sql_new="$(find "$tmp" -name temporal-sql-tool -type f | head -1)"
+    if [ -z "$server_new" ] || [ -z "$sql_new" ]; then
+        warn_temporal_install_failed "$([ -n "$server_new" ] && echo temporal-sql-tool || echo temporal-server) missing from $asset"
         return 0
     fi
-
-    local actual_sha
-    if ! actual_sha="$(sha256_file "$tmp/$asset")"; then
-        warn_temporal_install_failed "no SHA256 tool available"
+    prepare_tool_binary warn_temporal_install_failed "$server_new" "$version" || return 0
+    prepare_tool_binary warn_temporal_install_failed "$sql_new" || return 0
+    if ! mv -f "$server_new" "$server_bin"; then
+        warn_temporal_install_failed "could not install to $server_bin"
         return 0
     fi
-    if [ "$actual_sha" != "$expected_sha" ]; then
-        warn_temporal_install_failed "checksum mismatch for $asset"
+    if ! mv -f "$sql_new" "$sql_bin"; then
+        warn_temporal_install_failed "could not install to $sql_bin" server_replaced
         return 0
     fi
-
-    if ! tar -xzf "$tmp/$asset" -C "$tmp"; then
-        warn_temporal_install_failed "archive extraction failed"
-        return 0
-    fi
-
-    mkdir -p "$TOOLS_DIR"
-    local name
-    for name in temporal-server temporal-sql-tool; do
-        local extracted
-        extracted="$(find "$tmp" -name "$name" -type f | head -1)"
-        if [ -z "$extracted" ]; then
-            warn_temporal_install_failed "$name missing from $asset"
-            return 0
-        fi
-        if ! install -m 755 "$extracted" "$TOOLS_DIR/$name"; then
-            warn_temporal_install_failed "could not install $name"
-            return 0
-        fi
-        harden_darwin_binary "$TOOLS_DIR/$name"
-    done
     log "temporal" "$version -> $server_bin"
 }
 
@@ -409,33 +454,7 @@ install_gitleaks() {
     # shellcheck disable=SC2064
     trap "rm -rf '$tmp'" RETURN
 
-    # --retry 3 + --retry-delay covers transient GitHub release blips.
-    # --connect-timeout bounds stalled DNS/TCP handshake.
-    # --max-time 120 bounds the whole transfer: gitleaks is ~10 MB; at
-    # 100 KB/s (a genuinely bad link) that's ~100s, so 120s gives
-    # breathing room without masking a pathological hang as "slow
-    # but OK." Revisit per-tool if a future tool is meaningfully
-    # larger.
-    if ! curl --fail --silent --location \
-        --retry 3 --retry-delay 2 \
-        --connect-timeout 10 --max-time 120 \
-        "$(gitleaks_release_url)/$asset" -o "$tmp/$asset" 2>/dev/null; then
-        warn_gitleaks_install_failed "download failed"
-        return 0
-    fi
-    local actual_sha
-    if ! actual_sha="$(sha256_file "$tmp/$asset")"; then
-        warn_gitleaks_install_failed "no SHA256 tool available"
-        return 0
-    fi
-    if [ "$actual_sha" != "$archive_sha" ]; then
-        warn_gitleaks_install_failed "checksum mismatch for $asset"
-        return 0
-    fi
-    if ! tar -xzf "$tmp/$asset" -C "$tmp" gitleaks; then
-        warn_gitleaks_install_failed "archive extraction failed"
-        return 0
-    fi
+    download_tool_archive warn_gitleaks_install_failed "$(gitleaks_release_url)/$asset" "$tmp" "$asset" "$archive_sha" 120 gitleaks || return 0
     if [ "$(sha256_file "$tmp/gitleaks")" != "$binary_sha" ]; then
         warn_gitleaks_install_failed "checksum mismatch for the gitleaks binary in $asset"
         return 0
@@ -506,76 +525,9 @@ install_delta() {
             ;;
     esac
 
-    if [ -x "$bin" ]; then
-        local installed
-        installed="$("$bin" --version 2>/dev/null | extract_semver || true)"
-        if [ "$installed" = "$version" ]; then
-            log "git-delta" "$version (ok)"
-            return 0
-        fi
-        log "git-delta" "replacing stale ${installed:-unknown} with $version"
-        if ! rm -f "$bin"; then
-            warn_delta_install_failed "could not remove stale $bin"
-            return 0
-        fi
-    fi
-
     local asset="delta-${version}-${target}.tar.gz"
     local url="https://github.com/dandavison/delta/releases/download/${version}/${asset}"
-    local tmp
-    tmp="$(mktemp -d)"
-    # shellcheck disable=SC2064
-    trap "rm -rf '$tmp'" RETURN
-
-    if ! curl --fail --silent --location \
-        --retry 3 --retry-delay 2 \
-        --connect-timeout 10 --max-time 120 \
-        "$url" -o "$tmp/$asset" 2>/dev/null; then
-        warn_delta_install_failed "download failed"
-        return 0
-    fi
-
-    local actual_sha
-    if ! actual_sha="$(sha256_file "$tmp/$asset")"; then
-        warn_delta_install_failed "no SHA256 tool available"
-        return 0
-    fi
-    if [ "$actual_sha" != "$expected_sha" ]; then
-        warn_delta_install_failed "checksum mismatch for $asset"
-        return 0
-    fi
-
-    if ! tar -xzf "$tmp/$asset" -C "$tmp"; then
-        warn_delta_install_failed "archive extraction failed"
-        return 0
-    fi
-
-    local extracted
-    extracted="$(find "$tmp" -name delta -type f -perm -u+x | head -1)"
-    if [ -z "$extracted" ]; then
-        extracted="$(find "$tmp" -name delta -type f | head -1)"
-    fi
-    if [ -z "$extracted" ]; then
-        warn_delta_install_failed "archive did not contain delta"
-        return 0
-    fi
-
-    if ! install -m 755 "$extracted" "$bin"; then
-        warn_delta_install_failed "could not write $bin"
-        return 0
-    fi
-
-    # Harden before the version check below, which doubles as the warm-up run.
-    harden_darwin_binary "$bin"
-
-    local installed_after
-    installed_after="$("$bin" --version 2>/dev/null | extract_semver || true)"
-    if [ "$installed_after" != "$version" ]; then
-        warn_delta_install_failed "version check returned '${installed_after:-unknown}', expected $version"
-        return 0
-    fi
-
-    log "git-delta" "$version -> $bin"
+    install_single_binary "git-delta" "$bin" "$version" "$url" "$expected_sha" warn_delta_install_failed
 }
 
 
@@ -968,6 +920,8 @@ warn_forge_install_failed() {
     echo "      ${display} features will not work until this is fixed; other forges are unaffected."
     echo "      Fix: re-run this script, or place a ${name} binary in ${TOOLS_DIR}"
     echo "      (hashd only runs the copies in its tools dir)."
+    # Protected preparation must stop; standalone installation remains soft.
+    [ "${HASHD_TOOLS_REQUIRE_ALL:-0}" != 1 ] || exit 1
 }
 
 # install_forge_cli <name> -- vendors the pinned CLI. Returns non-zero on
@@ -1383,7 +1337,7 @@ BROWSER_INSTALL_STATUS=".browser-install-status"
 # own attempt names a private file in HASHD_BROWSER_INSTALL_RESULT, which gets
 # a copy of this attempt's record (dist/install.sh does).
 write_browser_install_status() {
-    local file="$TOOLS_DIR/$BROWSER_INSTALL_STATUS" reason="${2:-}" command="${3:-}" kind="${4:-}" output="${5:-}" nl=$'\n' staged
+    local file="${HASHD_BROWSER_PREPARE_DIR:-$TOOLS_DIR}/$BROWSER_INSTALL_STATUS" reason="${2:-}" command="${3:-}" kind="${4:-}" output="${5:-}" nl=$'\n' staged
     output="${output//\\/\\\\}"
     output="${output//$nl/\\n}"
     if ! staged="$(mktemp "$file.XXXXXX")"; then
@@ -1597,10 +1551,20 @@ BROWSER_WRAPPER
         # Each successful install has its own directory. Switching a symlink
         # is atomic even with concurrent installers; existing sessions retain
         # their resolved executable and old runtime until they finish.
-        link="$(mktemp "$TOOLS_DIR/.playwright-link.XXXXXX")"
+        link="$(mktemp "${HASHD_BROWSER_PREPARE_DIR:-$TOOLS_DIR}/.playwright-link.XXXXXX")"
         rm "$link"
-        ln -s "$(basename "$runtime")/playwright-cli" "$link"
-        mv -f "$link" "$TOOLS_DIR/playwright-cli"
+        if [ -n "${HASHD_BROWSER_PREPARE_DIR:-}" ]; then
+            # Keep the executable under the live tools dir's AppArmor scope,
+            # but leave its launcher and outcome untouched until admission.
+            printf '%s\n' "$runtime" > "$HASHD_BROWSER_PREPARE_DIR/.browser-prepared-runtime"
+            # The launcher is published into TOOLS_DIR after admission;
+            # both its wrapper and reuse check resolve this relative target there.
+            ln -s "$(basename "$runtime")/playwright-cli" "$link"
+            mv -f "$link" "$HASHD_BROWSER_PREPARE_DIR/playwright-cli"
+        else
+            ln -s "$(basename "$runtime")/playwright-cli" "$link"
+            mv -f "$link" "$TOOLS_DIR/playwright-cli"
+        fi
         # Published: the staging dir is now the runtime, not a leftover.
         tmp=
         log "playwright" "installed and browser verified -> $TOOLS_DIR/playwright-cli"

@@ -29,9 +29,10 @@ TOOLS = [                                          # list of ToolSpec
              parameters={"query": "..."}, handler=fn),
 ]
 
-AUTOCOMPLETE = autocomplete_fn                     # (project_dir, partial) -> list[(value, description)]; only without LOGIN_METHODS
+LIST_CHOICES = list_choices_fn                     # (project_dir, source: str) -> list[AutocompleteEntry]; live choices for declared list_source names
 
 READ_VERSIONS = read_versions_fn                  # (project_dir, items: list[StoredItem]) -> dict[StoredItemKey, ItemVersion]
+ITEM_REFERENCE = item_reference_fn                # (project_dir, text: str) -> str; the ARTIFACT_RESOLVER argument for a typed id or web address
 
 EVENT_HANDLER = handler_factory                    # (project_dir) -> object with handle(event) -> None
 EVENT_TYPES = ("workstream_ready_to_merge",)       # the connector event types it takes
@@ -78,7 +79,34 @@ server's one-word state. Each connector's page edits its declared settings
 (`PUT /connectors/config`), stores your own account from its `LOGIN_METHODS`
 for the destination the server resolved (`PUT /connectors/accounts`), shows
 what it does, and runs its checks as you (`GET /connectors/check`). Nothing in
-the Web module names a connector.
+the Web module names a connector. Editable settings that declare a `list_source`
+offer a **Choices** control that requests the complete, fresh list on demand
+(`GET /connectors/autocomplete?list=<source>`) as the signed-in caller without
+caching. Selecting a choice updates the field in place without submitting the
+form; if the tracker returns no choices or the lookup fails (rendered as a
+Diagnostic), the form draft is preserved and operators can enter a value
+manually and save through the existing configuration validation path.
+
+In the TUI (`hashd watch`), **Settings → Connectors → Declared settings** lists
+the same declared settings with their effective values and where each comes
+from. Enter changes one through `PUT /connectors/config` (an empty value
+saved with ctrl-s unsets this project's value), and **Test connection** runs
+`GET /connectors/check` on the saved settings. A refused save keeps what was typed beside the full Diagnostic; a
+save that landed shows the server's `warnings` and re-reads the values, so an
+inherited one shows.
+
+In the **Watch** section on a story-source connector's page, declared filters
+carrying a `list_source` offer the same on-demand **Choices** control (leaving
+undeclared filters, watch defaults, native queries and the import picker
+unchanged). Requesting or selecting a choice never previews or mutates the
+watch: picking replaces the value of a single-value filter (even when an
+existing multi-line saved filter opened in a textarea) or appends a
+multiple-value choice on its own line without losing typed or previously picked
+entries, so picked and typed values combine one per line. When the tracker
+returns no choices, omits a needed value, or the lookup fails (rendered as the
+full shared Diagnostic), the active filter mode and current draft stay intact
+so operators can continue entering values manually and submit explicitly with
+**Preview**, **Turn on**, or **Save filter**.
 
 Under **Advanced** on that page, and in the TUI **Project Configuration**, one
 explicit setting key can be written under the connector's `CONFIG_SECTION`
@@ -102,6 +130,175 @@ and resets use the same declarations. Schema-based completion/diff/reset-all do
 not enumerate free-form connector leaves; address a known leaf or section
 explicitly. Host discovery failures are reported instead of claiming a key is
 unknown. Ordinary schema settings do not require a connector-host lookup.
+
+### Named project watches: identity, previews and permissions
+
+Besides each person's private watch, a project can hold named watches of a
+connector: the project's own rules. The watch REST resource takes the name as
+its `watch` query parameter (`GET`, `PUT` and `DELETE
+/connectors/{name}/watch?project=<p>&watch=<watch>`, and `POST
+/connectors/{name}/watch/preview?project=<p>&watch=<watch>`); without it,
+each is the requester's personal watch, unchanged, and `DELETE` needs one.
+`GET /connectors/{name}/watches?project=<p>` lists the project's named
+watches of the connector, by name, each as `GET` of it reads it. A name is
+lowercase letters, digits, `-` and `_`, starting with a letter or digit, at
+most 64 characters, and a rule is identified by its project, connector and
+name, never by whose account reads it: its saved state and its scan record
+stay the rule's own whoever holds it.
+
+- **Who.** Anyone who can see the project may read and list named watches.
+  Only a server owner or admin previews, saves or removes one, anyone's rule
+  included, in solo mode the one user; anyone else is refused
+  (`connectors.watch.named.forbidden`) before anything is read. Project
+  visibility applies first, as for every project route. No named-watch
+  request reaches anyone's personal watch.
+- **Holder and assignee.** A named watch records two people independently:
+  its credential holder (`owner`), whose own tracker account its scans read
+  with, and its `assignee`, whose the Suggestions or Stories it creates are.
+  A new rule's are both its creator. A save naming `assign` (a user handle,
+  resolved and checked as a story's assignee is) changes only the assignee;
+  naming none keeps it. Choosing an assignee never chooses their account.
+  A read reports the holder's account state, and its `refusal` is the
+  requester's own, the one their preview or edit meets.
+- **Edits move the account; turning off does not.** Any save but turning a
+  saved rule off -- creating it, turning it on, naming a filter, an
+  assignee or an intake -- is an edit: it is checked with the editor's own account, and
+  makes the editor its holder. An edit of a rule another person holds is
+  refused (`connectors.watch.transfer`, 409), naming whose account scans use
+  now and that the editor's will replace it, until the same save names that
+  holder's user id as `transfer_from`; one naming anyone else is refused the
+  same way, so the save that lands is the transfer that was warned of. The
+  assignee and the intake stay unless the save names them. Previews, refused or abandoned
+  saves, turning a rule off and removing it never change its holder.
+  Turning a saved rule off, and removing it with every editor's preview of
+  it, need no account, no preview and no tracker read.
+- **On only with the editor's own preview.** As for a personal watch, every
+  save as on needs exactly the filter of the editor's own last successful
+  preview of that rule, read where the connector points now, and the intake
+  that preview ran for; another editor's preview never counts. A save starts no scan and creates no
+  intake.
+- **Whose account.** A named preview reads the tracker with the editor's own
+  account for the connector's configured destination, through the same
+  declarations, eligibility, declared and typed filters, native queries,
+  watch defaults and unfiltered reads as a personal preview. Nothing falls
+  back to another editor's, the project's or the host's account.
+- **Each editor's own preview.** A successful preview is kept as that
+  editor's last preview of that named watch (`connector_watch_previews`),
+  with the filter it ran with, where it read, when, and every item in
+  tracker order with its outcome or skip reason. It never replaces another
+  editor's preview, another name's, or the editor's personal watch, and a
+  failed preview leaves the last successful one as it was. Reading a named
+  watch returns the requester's own last preview of it, never another
+  editor's.
+- **Intake choice.** A named watch creates Suggestions unless a save names
+  `create: "story"`; `create: "suggestion"` turns it back. A preview names
+  the intake it runs for the same way, or without one previews the rule's
+  own (Suggestions for a rule not yet saved), and reports it as `create`, as
+  does every read of the rule and its `last_preview`. Saved on, the intake
+  must be the one the editor's last preview ran for (`connectors.watch`,
+  409); any other value is refused (422), and so is `create` on a personal
+  watch, which always creates stories. A rule creating Stories warns of the
+  stories its preview would create and that planning does not sequence
+  them, as a personal watch does.
+- **Nothing else.** A named preview creates no suggestion, story or link,
+  changes no saved watch or credentials, and starts no scan.
+- **Intake.** A named watch that is on is scanned with the sweep's other
+  watches (every named watch of the project first; see
+  docs/ARCHITECTURE.md, **Watch scans run one project at a time**), reading
+  with its holder's account as the rule then stands; a holder with no usable
+  account fails the read, which imports nothing. Each item it marks create
+  becomes an available Suggestion assigned to its assignee, one write each,
+  listed with its source item in the rule's `last_scan.suggestions`; an item
+  that fails does not undo the others. A rule creating Stories instead pulls
+  each item in as a personal watch does (`PullInWatchItem`): resolved and
+  captured with the holder's account, it becomes a queued feature Story
+  owned by the assignee, placed on a runner as theirs and linked to the
+  item, listed in `last_scan.stories`, and its planning is dispatched as the
+  assignee with the captured item as its planning input. The same live-link
+  re-check, retry reconciliation and capture cleanup apply, and a retry
+  after the write dispatches the Story it created even once the rule is
+  saved, removed or recreated since, such a Story then found by its link. Such a Story is marked `human_approval_required` and stops at
+  `draft` for a person's approval after every planning round, on automatic
+  projects too (WF.md, **Named-watch Stories stop for human approval**). That write re-checks that the rule is
+  still on, so turning it off or removing it stops further imports. Nothing
+  accepts the Suggestions it creates, approves the Stories it creates or
+  starts their implementation. Each scan is of the rule's version the
+  sweep listed: once the rule is saved again or removed, that scan reads,
+  imports and reports nothing, and the next sweep scans the version that
+  stands.
+- **Scan failures.** Every read of a watch, personal or named, reports its
+  last scan whole: `last_scan.account`, whose tracker account the scan read
+  with, its stories or Suggestions, and `last_scan.failures`, every item it
+  marked create and could not pull in, each with its source reference and
+  its leg's complete Diagnostic; one item's failure keeps every other item
+  the scan pulled in. `scan_failure` is the last reported scan's failure,
+  with the account it read with: a failed tracker read, which imports
+  nothing and leaves `last_scan` as it was, or a summary naming every failed
+  item. It stays until a scan of the watch succeeds. A named rule's is
+  visible to everyone who may read the rule; a personal watch's only to its
+  owner. A scan reports once per run, whatever its activity retries, and a
+  scan of a version saved since, onto another holder's account or not,
+  reports nothing, except the items its record holds as failed -- a Story
+  it committed whose planning then failed to start -- which it reports, and
+  alerts, to the account it read with.
+- **Scan alerts.** A failed scan alerts the rule's credential holder, the
+  account it read with, under the rule's own alert, keyed by project,
+  connector and name (`watch:@<name>:"<connector>"`) and not by whose account
+  it read with: apart from the holder's personal watch's and every other
+  rule's, and merged across repeated failures. A holder who cannot view the
+  project gets none, and no administrator does instead. After a credential
+  transfer, the rule's next failure ends the former holder's alert and goes
+  to the new holder only. The rule's next clean scan clears only its own.
+- **Overlapping watches: the first live import wins.** A watch skips an item
+  that already has a live record in the project: an open or dismissed
+  suggestion, a story created from it, or a story that links it (an unlinked
+  link does not count). A watch applies that rule when it reads and again
+  inside the write that creates its suggestion or story, so of competing
+  intakes, retries and overlapping watches the first to commit wins. Later
+  ones are answered with that record, and its kind (suggestion or story) and
+  owner stay as they are. An attempt that is refused or fails leaves nothing
+  behind, so the item stays eligible. An ordinary `hashd plan import` still
+  ignores links: it refuses only an item with an open or dismissed suggestion
+  or a story created from it.
+
+**From the CLI.** `hashd connector <tracker> watch` names a rule after its
+verb; with no name, every verb is the person's own watch, as before, and
+sends the same request. There is no `--name` flag.
+
+```
+hashd connector jira watch list -p app
+hashd connector jira watch show triage -p app
+hashd connector jira watch preview triage --filter status_category="To Do" --create story -p app
+hashd connector jira watch on triage --filter status_category="To Do" --create story --assign bob -y -p app
+hashd connector jira watch off triage -p app
+hashd connector jira watch remove triage -p app
+```
+
+- `list` and `show` are open to every project member; `preview`, `on`,
+  `off` and `remove` of a rule to a server owner or admin, as above, and a
+  refusal prints whole. `remove` needs a name; `list` takes none.
+- `preview` and `on` take `--filter`, `--query` or `--default`, as for a
+  personal watch, and `--create suggestion|story`; `on` turns the rule on
+  only with exactly the filter and intake of your own last preview of it,
+  and the refusal names the preview to run. `--assign HANDLE` on `on`
+  changes whom its Suggestions or Stories are for, never whose account it
+  reads with. `--create` and `--assign` are refused on a personal watch
+  before anything is sent.
+- `on` of a rule another person holds prints the server's transfer
+  warning, naming whose account its scans read with and that yours replaces
+  it, before anything is saved; at a terminal it then asks, and `-y` confirms
+  without asking. Without a terminal and without `-y` the command fails with
+  that warning and every help line the server gave, then how to confirm, and
+  nothing is saved. `off` and `remove` never move the account.
+- `show` and `list` print what the server reports: on or off, the filter in
+  force, the credential holder and their account state, the assignee, what
+  the rule creates, whether a scan is running, the last scan with whose
+  account it read and every Story, Suggestion and failed item with the
+  tracker item each came from, each failure's whole Diagnostic, the scan
+  failure the holder was alerted to, your own last preview, and every
+  warning. Ordering (every named rule of the project before any personal
+  watch) and the first-live-import-wins rule are the server's, as described
+  above; the CLI decides none of them.
 
 ### Declared settings: `hashd connector <name> configure|status|check`
 
@@ -133,10 +330,50 @@ declared and stay on `hashd project config set`, except `events.subscribe`.
   whole request against the declaration, then writes it in one rewrite of the
   project's `config.yaml` under the project lock. `--unset` removes this
   project's value; a value inherited from system configuration still applies.
-  With no flags it lists the settings, and `events.subscribe` with the event
+  With no flags it lists the settings (including any declared `list_source`
+  lookup command without fetching values), and `events.subscribe` with the event
   types it accepts for a connector that declares any. It also accepts
   `events.subscribe`, the connector's event subscription
   ([Connector events](#connector-events-opt-in)).
+
+  **Checked before it is written.** When the request sets or unsets a declared
+  setting of a connector with `DOCTOR_CHECKS`, the server runs `check` on the
+  settings the whole request would produce, before writing anything: an unset
+  shows the inherited value that would apply, or none. The account is chosen
+  as `check` chooses it -- yours, or the project's for a `"project"`
+  connector, in solo and team mode -- for the destination those settings
+  give, and the host is pinned there; the proposed values reach the
+  connector's checks in the host request (`settings`) and are never written
+  to try them. The whole check shares `timeouts.external_service_check`.
+
+  | Check outcome                                                                                   | Save                                                                                                     |
+  | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+  | every check passed                                                                              | written                                                                                                  |
+  | a failed check names a declared setting (`DiagnosticResult.setting`)                           | refused whole, `events.subscribe` included: the setting, the connector's report, "Nothing was written." |
+  | anything else: a missing account, unreachable tracker, the deadline, a setting it needs unset  | written, and a Diagnostic in the response's `warnings` says it was saved without verification, and why |
+
+  A request that changes only `events.subscribe`, or a connector without
+  checks, is written without contacting the tracker.
+- `configure --list <source>` (`GET /connectors/autocomplete?project=<p>&connector=<name>&list=<source>`)
+  is the read-only lookup for live tracker choices declared by either a setting
+  (`ConfigField.list_source`) or a watch/reference filter
+  (`ReferenceFilter.list_source`). It cannot be combined with `--set` or
+  `--unset`, and `--list` is not a `watch` or `status` flag. Multiple fields or
+  filters may share one source name (for example, `tags_any` and `tags_all`
+  sharing `tags`), independently of fixed `enum` `choices` and filter
+  multiplicity. Settings discovery (`GET /connectors/status`) and watch
+  capabilities (`GET /connectors/capabilities`) expose `list_source` metadata
+  without calling the tracker. On explicit lookup, the connector's
+  `LIST_CHOICES(project_dir, source) -> list[AutocompleteEntry]` runs under the
+  acting account (personal or project, pinned to the project's destination in
+  solo and team modes) and dispatches before the ordinary `IS_CONFIGURED` /
+  search gate so a setting can be discovered before it is filled. Undeclared
+  sources and refused connectors are refused before any tracker read, and
+  Diagnostics propagate whole. Results are fetched fresh and complete with no
+  ordinary search limits and are never persisted or cached. Live choices are
+  advisory only: they do not restrict accepted values or alter fixed-enum /
+  pattern validation, and manual entry (`--set KEY=VALUE`, `--filter KEY=VALUE`)
+  always remains available if a source is unavailable or lookup fails.
 - `status` (`GET /connectors/status`) reads only local facts: the declarations
   (asked with no project directory, so no connector code runs against the
   project), the configuration files, and whether **you** have an account for
@@ -156,6 +393,23 @@ declared and stay on `hashd project config set`, except `events.subscribe`.
   only read; GitHub's reads the credential and the repository on the
   repository's own host (`gh api --hostname`), never `gh auth status`, which
   tests every account on every host.
+
+  Each check reports what it read: a passed check says what it found (Azure
+  Boards lists the project's work item types). A failed check names the
+  declared setting (the connector's `DiagnosticResult.setting`) only when the tracker's answer
+  confirms that value is refused or not visible to the account, and gives the
+  complete values the account can see wherever the connector can list them.
+  Any other failure (unreachable tracker, rejected sign-in, unreadable answer)
+  names no setting: it leaves the settings unverified.
+
+  | Connector     | A failed check names                                                                                                                       |
+  | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Azure Boards  | `project` on Azure's own does-not-exist answer, with the organization's projects; `work_item_type` when the project lacks it, with its types |
+  | ClickUp       | `workspace_id` when the credential's Workspace list lacks it, with the Workspaces it lists                                                 |
+  | Linear        | `team_key` when the workspace has no team the key can see by that key                                                                      |
+  | Jira          | `project_key` on Jira's own 404 answer for the project                                                                                     |
+  | GitHub issues | `repo` when GitHub answers 404 for the repository                                                                                          |
+  | Figma         | `file_id` on Figma's own 404 answer for the file                                                                                           |
 
 | Connector     | Your account                                                                                                                                                              | Destination                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
@@ -218,7 +472,12 @@ project's `.private-reads/`: nothing is read from or written to a cache other
 users share, a returned file is read only from that request's cache (a regular
 file, of its stated size and SHA-256), and the cache is removed when the
 request ends. Autocomplete is never answered from a shared cache: a connector
-that takes your own account completes from its `SEARCH_REFERENCES` (Step 7). A
+that takes your own account completes from its `SEARCH_REFERENCES` (Step 7).
+When `GET /connectors/autocomplete` carries the optional `list=<source>` query
+parameter, it instead fetches complete, fresh choices from the connector's
+`LIST_CHOICES` for that declared setting or watch-filter source (without using
+the shared cache or applying ordinary search limits), leaving ordinary
+reference autocomplete unchanged. A
 cached listing (`@jira:issues`, `@github:issues`) and a cache-only read are
 refused, since a shared cache holds what other users fetched. A server that
 stops mid-request can leave that request's directory behind; nothing removes it
@@ -310,7 +569,7 @@ checks these at discovery and serves them in `capabilities`, with no project:
   offers it to, set, replace and remove it. Signing in to a `"project"` connector
   without `--project-account` is refused with these commands, and no account
   of yours stands in for it.
-  Every read, search, autocomplete, check, tool, note and event of a `"project"` connector uses that account for the project's configured destination, pinned to it, in solo and team mode; without one it is refused with who may set it and `hashd connector login <connector> --project-account`. Chat and runner stage prompts do not read a `"project"` connector; a runner stage reference to an item the story holds a stored copy of is answered from that copy without reading the connector.
+  Every read, search, autocomplete, check, tool, note and event of a `"project"` connector uses that account for the project's configured destination, pinned to it, in solo and team mode; without one it is refused with who may set it and `hashd connector login <connector> --project-account`. Chat does not read a `"project"` connector.
   `hashd connector <name> check`,
   `hashd connector <name> status`, `hashd doctor` and the connector overview
   use the project's account for the destination the project points at, in
@@ -353,8 +612,12 @@ checks these at discovery and serves them in `capabilities`, with no project:
   itself instead of showing the connector's own description. Static forge
   tokens carry the warning that they can also push code and merge pull requests.
   With `forge_login_resource`, the method instead acquires that resource from
-  the person's renewable destination binding; it never falls back to a static
-  forge token. Azure Boards declares `azure_boards`, delivered as `access_token`.
+  the person's renewable destination binding, which is then its only
+  credential, as it is Git's. Without a binding it takes only a stored forge
+  token the forge backend recognizes as an access token its sign-in would
+  issue for that resource's permissions (an Azure DevOps Entra access token),
+  never a PAT, read on each use.
+  Azure Boards declares `azure_boards`, delivered as `access_token`.
   Project accounts cannot use either forge-login method. The server's account store, its CLI (`hashd connector login`)
   and the Web page all read a connector's `LOGIN_METHODS`, and none names a
   connector.
@@ -384,8 +647,30 @@ checks these at discovery and serves them in `capabilities`, with no project:
   filters or with search text; it pages through the same cursor as any
   search.
 
+- `ITEM_REFERENCE`: called with the project directory and what a person typed
+  or pasted, it returns the argument `ARTIFACT_RESOLVER` takes for the one item
+  the text names: the item's id, or its web address at the configured
+  destination. Text that names no item of this connector is a `ValueError` whose
+  message says what it takes; the tracker is not asked. A form that has to be
+  read to say which item it names raises `ItemUnreadable` when that read fails.
+  A connector without `ITEM_REFERENCE` offers no lookup by number or link.
+- `ReferenceAction.orders`: the orders the tracker itself applies to a whole
+  listing, across pages. The first has key `""` and is what a search without an
+  order returns. `SEARCH_REFERENCES` receives any other as the keyword `order`,
+  and its cursor belongs to that order. An order that would sort only the loaded
+  page is not declared.
+- `ReferencePage.facts` and `ResolvedArtifact.facts`: one `ItemFacts` per item,
+  what it is now in the tracker's own words: type, state, assignee and last
+  change (RFC 3339). `None` is a fact the tracker does not supply, `""` its own
+  empty value, such as nobody assigned. Facts are display only: they are never
+  part of an item's identity, and a capture does not store them.
+- `ReferenceFilter`: beside `key` and the one-line `label`, a filter may give a
+  short `name`, its fixed `choices`, `date` for one YYYY-MM-DD, `rare` to be
+  listed last, `alone` when nothing else runs with it, `needs` for the filter it
+  cannot run without, and `value_of` for the shown item value it takes exactly
+  as shown (`type`, `state`, `assignee`, `tags`, or an `ItemAttribute` label).
 - `WATCH_DEFAULT`: the filter a watch of a person's own not-done work in the
-  tracker opens on, written only in the connector's declared filter keys
+  tracker opens on, and an import picker's "My work", written only in the connector's declared filter keys
   (`ReferenceAction.filters`). The value `me` means the reading account's
   own user. A connector whose default depends on project settings declares a
   callable of the project directory instead of a dict. The host checks it
@@ -405,6 +690,43 @@ checks these at discovery and serves them in `capabilities`, with no project:
   configured, a readable destination). Settings only creation needs declare
   `needed_for: create`.
 
+- `CREATE_STORY_PARENT = True`: its `SYNC_BACKEND` has
+  `link_parent(external_id, target_id)`, which puts item `external_id` under
+  item `target_id`, and `link_dependency(external_id, target_id)`, which
+  records that `external_id` comes after `target_id` (#4417). Each reads the
+  item's relations first and adds the relation only when it is missing, so a
+  repeat writes nothing. They reach it through `sync_apply` as the `SyncWrite`
+  ops `link_parent` and `link_dependency`, which carry `target_id`; the host
+  refuses either op to a connector that does not declare this. `capabilities`
+  reports it as `can_create_story_parent`, and the host adds one setting to
+  the connector's declared settings for it: **Create child work items**
+  (`create_children`, `true` or `false`, unset is `false`), so it is shown
+  and written wherever the connector's other settings are (`hashd connector
+  <name> configure --set create_children=true`, the connector's Web page,
+  the TUI Project Configuration) and offered for no connector that cannot
+  link items.
+
+  With the setting on, an approved Arc's children get items in that tracker
+  linked under the Arc's item: after the Arc decision applies, each child
+  not yet linked there runs the existing tracker link (find, else create,
+  then link), in every tracker the Arc is linked in whose setting is on.
+  Once every link has ended, hashd writes the relations in each of those
+  trackers from its own facts, one tracker at a time and one write after
+  another: every child linked there, before the approval or by it, under the
+  Arc's item, and each child after each sibling linked there that it directly
+  depends on, each written once on the child's item. Then the children are
+  released into planning. A person's own link writes no relation. A tracker
+  where the Arc's item is at another destination than the tracker's current
+  one gets no child created or related, and the Arc says so. Each link
+  records its outcome on its child as the `tracker_link` result for that
+  tracker, once, and a child whose relations were not all written gets a
+  failed one naming each; a failure in one tracker leaves the others in
+  place and does not hold back planning, and a link that could not start, or
+  trackers that could not be read, is recorded the same way. A child whose
+  link failed is linked by the person (`hashd story link <child> --tracker
+  <name>`, or Link on Web and in the TUI); a missed relation is added in the
+  tracker itself. Nothing retries on its own.
+
 A stored account reaches the connector as the caller credential source:
 `HASHD_CONNECTOR_CREDENTIAL_SOURCE=caller` and `HASHD_CONNECTOR_CREDENTIALS`, a
 JSON object of credential field to value. A connector whose config loader uses
@@ -419,6 +741,62 @@ handed-over value from the host's output. A host handed an account loads only
 the named connector's package (`HASHD_CONNECTOR_LOAD`, its name and
 distribution), so no other connector's code runs beside the account, and a
 request there naming any other connector is answered unknown.
+
+Each stored-credential call opens the current personal or project account fresh
+when it runs. When the remote service refuses that credential — as judged by the
+connector through `connector_env.annotate_auth_failure` and carried on the host
+response as `credential_refused`, distinct from ordinary permission denials such
+as HTTP 403 or missing scopes — `connectors.Client.Call` stops the call without
+retrying or switching accounts and returns one `Diagnostic` naming the
+destination and actual account owner (or the project, destination and who set
+its project account), with the matching sign-in command (`hashd connector login
+<connector> --destination ...` or `hashd connector login <connector>
+--project-account --project ...`) and the connector's redacted output as detail.
+
+That refusal is recorded on the personal or project account row for that
+destination (`refused_at` and `refusal_explanation`) and surfaces in `hashd
+connector status`, `hashd connector <name> status` and `hashd doctor`. The
+record is informational: later calls still open and try the stored credential,
+unrelated failures leave it unchanged, and it clears when a call using that
+credential succeeds or when the credential is replaced or removed (which starts
+no work).
+
+**Stored account expiry.** Storing a personal or project account learns the
+earliest expiry readable from the secret fields of the sign-in method it was
+stored with: each secret field's JWT `exp` claim, read unverified. A field that
+is not secret is never read for one, a value that is not a readable JWT gives
+none, and nothing asks the connected service. Each successful store is a fresh
+registration: its storage time (`created_at`) starts a new interval and its
+learned expiry replaces the previous one, or clears it when none was learned.
+A refused store leaves the account, its storage time and its expiry as they
+were. An account stored before hashd learned expiries has none until it is
+stored again, with `hashd connector login <connector> --destination
+<destination>` (Web Replace account, or the TUI sign-in form) for your own, or
+`hashd connector login <connector> --project-account` for the project's; hashd
+never decrypts a stored account to find one.
+
+An account that signs in with your forge login stores no expiry of its own. It
+shows the expiry of the stored forge token serving it now, chosen as its
+sign-in chooses one (`forge_login` above): without `forge_login_resource`, the
+token stored for the destination host; with it, the pasted access token at the
+organization key when no renewable binding is there. A renewable binding, and a
+missing or unsuitable token, give no date. Replacing or removing that forge
+token changes what the account shows, and changing the account's sign-in
+method to a credential of its own shows that credential's. When the serving
+token is close to its expiry or past it, the account's uses sentence also names
+the `hashd forge login` command that replaces it.
+
+`GET /connectors/accounts` serves a known expiry on each of your accounts, on
+each project account at the current destination and on each one at another
+destination, as `expires_at` (RFC 3339 UTC) with the server's `expiry_state`,
+by the forge tokens' rule (docs/FORGES.md, **Stored token expiry**): `in_date`,
+`close_to_expiry` for the final 10% of the interval from storage to expiry, and
+`expired` at and after it. An unknown expiry is omitted. `hashd connector
+status` lists it beside the update or set time ("expires", "expires soon",
+"expired"); Web Settings > Connectors > Your accounts, the connector page's
+project account section and the TUI tracker watch rows and Project accounts
+screen show it as Settings > Forge does. It is display and warning information
+only: account status, refusals and their recovery commands are unchanged by it.
 
 Files are capped at 16 KiB, and must ship in the package
 (`[tool.setuptools.package-data]`). An unusable declaration is logged and left
@@ -523,13 +901,13 @@ existing lifecycle settings as overrides; no new keys are needed.
 
 | Event | Azure Boards | ClickUp | GitHub Issues | Jira | Linear |
 | --- | --- | --- | --- | --- | --- |
-| `requirements_approved` | InProgress; override: `azure.lifecycle.requirements_approved`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.requirements_approved` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.requirements_approved`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.requirements_approved` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.requirements_approved` (`to` / `from`). |
-| `workstream_pr_link` | InProgress; override: `azure.lifecycle.workstream_pr_link`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_pr_link` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_pr_link`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_pr_link` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.workstream_pr_link` (`to` / `from`). |
-| `workstream_ready_to_merge` | Resolved; override: `azure.lifecycle.workstream_ready_to_merge`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_ready_to_merge` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_ready_to_merge`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_ready_to_merge` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.workstream_ready_to_merge` (`to` / `from`). |
-| `workstream_merged` | Resolved; override: `azure.lifecycle.workstream_merged`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_merged` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_merged`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.workstream_merged` (`to` / `from`). | Unchanged; override: `linear.lifecycle.<team key>.workstream_merged` (`to` / `from`). |
+| `requirements_approved` | InProgress; override: `azure.lifecycle.requirements_approved`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.requirements_approved` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.requirements_approved`. | Sole offered `indeterminate` destination, only from `new`; override: `jira.lifecycle.requirements_approved` (`to` / `from`). Zero targets: successful no-op; several distinct remaining targets: refusal. | Unchanged; override: `linear.lifecycle.<team key>.requirements_approved` (`to` / `from`). |
+| `workstream_pr_link` | InProgress; override: `azure.lifecycle.workstream_pr_link`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_pr_link` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_pr_link`. | Sole offered `indeterminate` destination, only from `new`; override: `jira.lifecycle.workstream_pr_link` (`to` / `from`). Zero targets: successful no-op; several distinct remaining targets: refusal. | Unchanged; override: `linear.lifecycle.<team key>.workstream_pr_link` (`to` / `from`). |
+| `workstream_ready_to_merge` | Resolved; override: `azure.lifecycle.workstream_ready_to_merge`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_ready_to_merge` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_ready_to_merge`. | Sole offered `indeterminate` destination, only from `new`; override: `jira.lifecycle.workstream_ready_to_merge` (`to` / `from`). Zero targets: successful no-op; several distinct remaining targets: refusal. | Unchanged; override: `linear.lifecycle.<team key>.workstream_ready_to_merge` (`to` / `from`). |
+| `workstream_merged` | Resolved; override: `azure.lifecycle.workstream_merged`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Unchanged; override: `clickup.lifecycle.<list id>.workstream_merged` (`to` / `from`). | Unchanged, no default label; override: `github.lifecycle.labels.workstream_merged`. | Sole offered `indeterminate` destination, only from `new`; override: `jira.lifecycle.workstream_merged` (`to` / `from`). Zero targets: successful no-op; several distinct remaining targets: refusal. | Unchanged; override: `linear.lifecycle.<team key>.workstream_merged` (`to` / `from`). |
 | `workstream_changes_requested` | No default; an unmapped subscribed event is refused; set `azure.lifecycle.workstream_changes_requested` (`{category: InProgress}`, the only category allowed, or `{to: [...]}` optionally restricted by `from: [...]`). The only event whose move may go back; `Completed` and `Removed` items are never touched. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. | Not adopted; refused as undeclared if subscribed. |
-| `story_implemented` | Completed; override: `azure.lifecycle.story_implemented`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status; override: `clickup.lifecycle.<list id>.story_implemented` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as completed; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_implemented`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_implemented` (`to` / `from`). | Sole `completed` state of the issue's team; override: `linear.lifecycle.<team key>.story_implemented` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. |
-| `story_abandoned` | Removed; override: `azure.lifecycle.story_abandoned`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status, the same as implementation because ClickUp has no abandoned status type; override: `clickup.lifecycle.<list id>.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as not planned; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_abandoned`. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_abandoned` (`to` / `from`). | Sole `canceled` state of the issue's team; override: `linear.lifecycle.<team key>.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. |
+| `story_implemented` | Completed; override: `azure.lifecycle.story_implemented`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status; override: `clickup.lifecycle.<list id>.story_implemented` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as completed; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_implemented`. | Sole offered `done` destination; override: `jira.lifecycle.story_implemented` (`to` / `from`). Zero targets: successful no-op; several distinct remaining targets: refusal. | Sole `completed` state of the issue's team; override: `linear.lifecycle.<team key>.story_implemented` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. |
+| `story_abandoned` | Removed; override: `azure.lifecycle.story_abandoned`. Missing default category: successful no-op; ambiguous states require `.states`. `{to: [...]}` sets explicit target states instead, optionally restricted by `from: [...]`. | Sole closed/done status, the same as implementation because ClickUp has no abandoned status type; override: `clickup.lifecycle.<list id>.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. | Close as not planned; override: `github.lifecycle.close`. Labels are optional via `github.lifecycle.labels.story_abandoned`. | Offered `done` destination named Won't Do (case-insensitive), otherwise sole offered `done` destination; override: `jira.lifecycle.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several distinct remaining targets: refusal. | Sole `canceled` state of the issue's team; override: `linear.lifecycle.<team key>.story_abandoned` (`to` / `from`). Zero targets: successful no-op; several targets: refusal. |
 | `story_closed_by_person` | Unchanged: no default move, a successful no-op. Mapped by `azure.lifecycle.story_closed_by_person` (`{category: Completed}`, the only category allowed), it moves to Completed; ambiguous states require `.states`. Or `{to: [...]}` names explicit target states, optionally restricted by `from: [...]`. | Unchanged: no default move, a successful no-op. Mapped by `clickup.lifecycle.<list id>.story_closed_by_person` (`to` / `from`), it moves to that closed/done status. | Left open: no default close. Closed as completed only when `github.lifecycle.close` names it. Labels are optional via `github.lifecycle.labels.story_closed_by_person`; a label alone does not close. | No inferred move; an unmapped subscribed event is refused; add `jira.lifecycle.story_closed_by_person` (`to` / `from`) with a done-category `to`. | Unchanged: no default move, a successful no-op. Mapped by `linear.lifecycle.<team key>.story_closed_by_person` (`to` / `from`), it moves to that completed or canceled state. |
 
 An equivalent default the tracker cannot express succeeds without a write;
@@ -562,7 +940,7 @@ delivery's own explicit `from` precondition is checked before target selection
 and the milestone check: an excluded current state is refused and recorded,
 even at a later milestone. `workstream_changes_requested` is the only exception:
 its move may go back within or across categories, as `from` allows.
-Azure ranks state categories for every other move; configured ClickUp moves and Jira rely on the operator's
+Azure ranks state categories for every other move; configured ClickUp and Jira moves rely on the operator's
 `from` / `to` mapping to define progression. For an unmapped `story_implemented`
 or `story_abandoned`, ClickUp uses the List's sole `closed`/`done` status by
 default. Linear uses the issue's team's sole `completed` state for
@@ -583,8 +961,19 @@ it. An explicit list, including `[]`, is authoritative. **Compatibility:** a
 subscribed `story_implemented` or `story_abandoned` with a label and no close
 list now also closes; `close: []` preserves label-only behavior. A
 `story_closed_by_person` label with no close list does not close. Unmapped
-non-terminal events succeed without edits. Jira retains its configured
-transition behavior and infers no default move.
+non-terminal events succeed without edits.
+
+Jira defaults resolve only currently offered transition destinations: the four
+non-terminal defaults move only from `new` to `indeterminate`, and the two
+terminal defaults target `done`, preferring a case-insensitive Won't Do for
+abandonment. The first offered transition to one eligible destination is used;
+duplicate transitions to the same destination are not ambiguous. No eligible
+destination means delivery succeeds without writing; several distinct remaining destination
+names refuse with every offered choice and the `jira.lifecycle.<event>` setting.
+Explicit `to` / `from` mappings take precedence and retain their validation.
+Done issues are always untouched. **Existing unmapped subscriptions now use
+these defaults instead of refusing**, with no subscription changes.
+`workstream_started` and `story_closed_by_person` still require mappings.
 
 **The event.** The host verb is `deliver_event`. Each event carries:
 
@@ -1029,6 +1418,129 @@ stands in, as only team mode allows: a request with no signed-in user,
 an unassigned workstream, or a note queued before an upgrade. A withheld note is recorded on the story as
 **not sent**, with the reason. The action that caused it still succeeds.
 
+**Failed and unconfirmed notes.** Every note that is not confirmed --
+withheld before any write (**not sent**), rejected by the connector, or left
+without an outcome after an attempt (**not confirmed**) -- is recorded on the
+story in a grouped `story_note` failure with the complete note body, target
+attachment (`connector`, `connection_id`, `resource_id`), milestone `kind`,
+applicable `link`, recorded author (`author_user_id`, `author_role`) when
+present, and any failure diagnostic (never credentials). Hashd does not retry
+unconfirmed notes automatically; check any not-confirmed item on its tracker
+because the note may already be present there, or ask for a retry, which
+checks first (below). `GET /stories/{id}` exposes
+every still-outstanding note across all grouped failures (including previously
+recorded rows) in `outstanding_notes` with a stable `<event_id>:<note_index>`
+identity, destination, complete body, reason and `unconfirmed` flag, gated by
+`available_actions` entry `dismiss_story_notes`. Operators can clear selected
+notes in hashd without posting to any tracker using `hashd story note dismiss
+<story> [--item <ref>]` (or `POST /stories/{id}/notes/dismiss` with mutually
+exclusive `note_id` or `item`, or neither to dismiss all); unmatched selectors
+are refused without widening, and original history, sibling notes, unrelated
+failures and later occurrences are preserved. Web and TUI (`hashd watch`) story
+detail each render every outstanding note under Tracker notes with its
+destination, complete text, failure reason, unconfirmed-delivery warning (check
+the tracker because the note may already be present), a verbatim Copy control,
+and a `dismiss_story_notes`-gated Dismiss control submitting only that note's
+identity (reached in the TUI with `Tab`/`Shift+Tab` and `Enter` or click, with
+no new keybinding).
+
+**Read-only note verification (`sync_check`).** Because an unconfirmed tracker
+write may still have landed, core can verify read-only whether an original
+story note is already on its attached item before permitting another write.
+
+- **Account and payload selection.** `Server.CheckStoryNote` reuses
+  `StoryNoteHost`'s account selection and fallback attribution and
+  `SendStoryNote`'s operation selection (`comment` vs `link_pr`) for the
+  original connector, connection ID, resource ID, note body or PR URL and
+  account context. It never writes, regenerates the note from current story
+  content, switches accounts to obtain evidence, or alters ordinary delivery,
+  events or Slack posts.
+- **Host verb and wire contract.** The connector host's `sync_check` verb
+  reuses `HostRequest.write` (`SyncWrite`) and `expected_scope`, enforces the
+  same `SYNC_BACKEND` gates and destination match against `REMOTE_SCOPE` under
+  one `pinned_project_yaml` snapshot as `sync_apply`, and keeps execution
+  strictly separate from `_apply_write`. `HostResponse.check_result`
+  (`SyncCheckResult`) reports `op`, `external_id`, `outcome` (`present`,
+  `absent` or `inconclusive`), `reason` and an optional `diagnostic`. Only
+  `absent` (`PermitsWrite()`) establishes confirmed absence and permits a
+  subsequent write; any refusal, missing/unrecognized result, or failed read
+  remains `inconclusive` with its underlying reason.
+- **Person-initiated retry.** `hashd story note retry <story> [--item <ref>]`
+  (all outstanding notes without `--item`; `--item` forwarded unchanged for
+  server-side matching, an explicitly empty one refused rather than widened)
+  calls `POST /stories/{id}/notes/retry` (gated by `retry_story_notes`;
+  `note_id`, `item` or neither, as dismiss) and reports only that the retry was
+  accepted; `hashd show <story>` reports the outcome. The Web story Overview
+  offers a `retry_story_notes`-gated Retry control beside Copy and Dismiss on
+  each outstanding note, independent of Dismiss; it submits only that note's
+  `note_id`, never its item, so a sibling note on the same item is untouched.
+  An accepted dispatch shows the server's acceptance message (not a delivery
+  claim) and reloads the page, where the note stays listed until the retry's
+  recorded outcome resolves it and Retry is withheld while the retry runs; a
+  refusal renders its full Diagnostic under the notes. TUI (`hashd watch`)
+  Story Detail and the Arc proposal workspace offer the same per-note Retry
+  button between Copy and Dismiss, shown only when `retry_story_notes` is
+  available (and, in the workspace, while it is connected and its read
+  confirmed), reached with the existing `Tab`/`Shift+Tab` and `Enter` or click
+  with no new keybinding; it sends only that note's `note_id`, shows the
+  acceptance message or the refusal's full Diagnostic as a toast, and keeps the
+  note listed until a later story read no longer serves it. Unlike Dismiss, which
+  clears notes in hashd without any tracker write, Retry posts a note when its
+  check confirms absence. The route dispatches
+  `StoryNotesWorkflow` as `storynote-retry:{project}:{number}` with each
+  selected note's original recorded text, kind, connector, connection, item,
+  link and author. Per note, `DeliverStoryNote` revalidates the identity as
+  still outstanding, chooses one host with `StoryNoteHost` (the original
+  author's account and fallback attribution), checks with `CheckStoryNote`,
+  and only when `PermitsWrite()` sends the checked note through `SendStoryNote`
+  on that same host, so the destination and wording checked are the ones
+  written. `present` resolves the note without writing; `inconclusive`, a
+  refused or failed write and a lost activity outcome keep it outstanding
+  under its original identity (`retry_of`) with the current reason. One
+  `story_note` `operation_result` (`resolution: retried`) records the settled
+  identities in `resolved_notes` and every unresolved one; ordinary milestone
+  delivery is unchanged and never checks first. The connector contract is
+  unchanged: the retry uses the existing `sync_check` and `sync_apply` verbs.
+- **Backend contract.** A connector's `SYNC_BACKEND` opts in by implementing
+  optional read-only methods returning `hashd_client.connectors.SyncCheckResult`:
+  `check_comment(external_id, text)` and `check_link_pr(external_id, pr_url)`.
+  A backend that omits a method answers `inconclusive`.
+- **GitHub issues.** `NoteBackend` reads fresh paginated comments from the
+  configured host-qualified repository (`repository_scope` and
+  `iter_comment_pages`) without touching the artifact cache, matching the
+  complete original comment body (normalizing line endings only, preserving
+  hashd's marker and any attribution) or hashd's `Linked PR: <url>` comment.
+  Unreadable comment bodies, incomplete pages, timeouts and API refusals remain
+  `inconclusive` and never establish absence.
+- **ClickUp tasks.** `NoteBackend` reuses `_get_item`'s task and Workspace
+  verification and `_read_comments` pagination and compares the structured
+  `comment` blocks directly, so a lossy `comment_text` projection can neither
+  hide a match nor invent one; `Linked PR: <url>` matches through split
+  auto-linked blocks. Richer blocks are readable non-matches; missing or
+  malformed blocks and failed pages remain `inconclusive`.
+- **Jira issues.** `JiraOutboundNotes` shares `iter_comment_pages` and the
+  numeric issue-id rule, comparing Server/DC text and Cloud ADF against the
+  representation `add_comment` sends, preserving `PR linked: <url>`.
+  Documents richer than a plain note are non-matches; unreadable bodies,
+  incomplete pages and API refusals remain `inconclusive`.
+- **Linear issues.** `NoteBackend` reuses `get_item`'s workspace and issue
+  identity checks and its comment and attachment pagination, never the
+  artifact cache: a comment matches its complete Markdown body (preserving
+  hashd's marker), and a pull-request link matches the native attachment
+  `link_pr` records -- `Pull request` and the same URL -- never a URL in a
+  comment or a differently titled attachment. Failed or undecodable reads
+  remain `inconclusive`.
+- **Azure Boards work items.** `AzureNotes` reuses `_attached_item`'s
+  organization and work-item identity checks and `_read_comments`'
+  continuation-token pagination: a comment matches the Markdown Azure
+  recorded -- the representation `add_comment` posts, so an html comment is
+  not it even when it renders the same -- and a pull-request link matches the
+  relation `link_pr` writes, the artifact for an Azure Repos pull request in
+  the organization (whose code read the check needs too) and a hyperlink for
+  any other URL, together with its `Linked PR: <url>` comment. Either half
+  alone is explained partial delivery; failed, refused and undecodable reads
+  remain `inconclusive`.
+
 **Fallback accounts are temporarily suspended.** A project's choice of a
 fallback account, described below, is currently never honoured, for GitHub,
 Jira, Azure Boards and ClickUp alike. Each such note is recorded on the story as
@@ -1209,7 +1721,9 @@ context. The connector reads issue details on demand and caches them; it does
 not create hashd stories or run a sync daemon. Besides the issue
 `hashd story link` creates (below), its remote writes are hashd's outbound
 story notes (a comment or a pull-request link) and, opt-in, a status move for a
-subscribed event mapped in `jira.lifecycle`. Notes and moves act only on an
+subscribed event using category defaults or a `jira.lifecycle` override.
+The defaults and ambiguity/no-op rules are listed above; existing unmapped
+subscriptions now apply them. Notes and moves act only on an
 issue already attached to a story, refused unless `jira.url` is still the site
 the issue was attached from. Only the story's own terminal events
 (`story_implemented`, `story_abandoned`, `story_closed_by_person`) may move an
@@ -1354,6 +1868,58 @@ hashd connector login azure --destination https://dev.azure.com/your-organizatio
 
 Retry the failed operation manually. `hashd forge login` cannot renew a pasted
 token. `hashd connector azure configure` corrects the destination.
+
+To use one pasted Entra access token for Azure DevOps Git and Boards in the same
+organization, store it once as your forge login, then choose the forge-login
+method for Boards. This also replaces a separate Boards account:
+
+```sh
+printf '%s' "$TOKEN" | hashd forge login --host dev.azure.com --scope your-organization
+hashd connector login azure --destination https://dev.azure.com/your-organization \
+    --method "Use my Entra sign-in"
+```
+
+On the Web, store the token under Settings > Forge, then open the Azure DevOps
+connector's Your account section. Already signed in to Boards separately, choose
+Replace account, select **Use my Entra sign-in** and submit Replace account:
+Boards is linked with nothing to paste and no further question. The method is
+listed once the organization has a forge token or renewable binding.
+In the TUI, highlight the connector's row under Settings > Connectors > Tracker
+watches (yours) and press `s`: the same sign-in form offers the server's
+methods, and submitting **Use my Entra sign-in** links Boards with nothing to
+paste and no further question. The TUI Forge rows stay read-only and show the
+token's new uses.
+
+On a Team server with `sso.login.azure_devops` on, a person signed in with their
+company account needs neither step for an organization in the company's tenant:
+until they store a Boards account of their own, Boards uses that sign-in, shown
+as **Company sign-in (`<organization>`)**.
+
+Without a renewable binding for the organization, that method reads your current
+forge token on every use; nothing is copied into the Boards account. Renew by
+piping the replacement to the same `hashd forge login` command, or saving it
+under Settings > Forge: Git and Boards both use it. After
+`hashd forge logout --host dev.azure.com --scope your-organization`
+Boards needs a sign-in again. Removing
+the Boards account, or replacing it with its own token through
+`hashd connector login`, Web Replace account or the TUI sign-in form with
+**Entra access token**,
+leaves the Git token as it is: Boards then uses the new token alone. A renewable binding at
+the organization always takes precedence. A PAT, or an access token without
+Boards' Work write and Code read permissions, is never handed to this method.
+
+Both account entries say what the token serves, from the current selection.
+`hashd forge status`, Web Settings > Forge and the TUI Forge row show, for a
+linked token: "This token is used for Azure DevOps Git and Azure Boards in
+your-organization. Renewing it updates both services." The Boards entry in
+`hashd connector status` and Web Settings > Connectors > Your accounts shows the
+same sentence. A separate Boards account is not named on the forge entry, which
+then names Git alone; its own entry reads "This account is used for Azure Boards
+in your-organization." Once the forge token
+is removed or can no longer serve Boards, the Boards entry says so and names the
+`hashd forge login` command that signs in again. An Entra sign-in also names its
+account; a pasted token names none.
+
 PATs retain their existing Basic
 credential and Work Items/Code permission guidance. A plain 403 leaves
 project/item authorization and token permissions uncertain; expiry and
@@ -1569,10 +2135,26 @@ def _check_health(project_dir):
 
     # ... API health checks ...
     results.append(DiagnosticResult("Linear auth", True, "authenticated"))
+    # A tracker answer confirming a declared setting's value is refused:
+    # name the setting, and list what the account can see when complete.
+    # results.append(DiagnosticResult("Linear team", False, "no team ENG; teams: CORE, OPS", setting="team_key"))
     return results
 
 DOCTOR_CHECKS = [_check_health]
 ```
+
+A result's `message` says what the check read. `setting` is the declared
+`CONFIG_FIELDS` key a failed check is about; set it only when the tracker's
+own answer confirms that value is refused or invisible to the account, never
+for an unreachable tracker, a rejected sign-in or an unreadable answer. A
+list of alternatives in `message` must be complete; when the lookup fails,
+keep the refusal and say the list could not be read. A save runs the same
+checks on the settings it would write, and a result naming a setting refuses
+the save: read settings through `load_project_yaml(project_dir)`, where the
+host puts the proposed values, never from a copy kept across calls. A check
+may be a generator yielding each result as it is read: at the deadline the
+host is interrupted and keeps every result already yielded, so yield a
+refusal before any further read, its list of alternatives included.
 
 ### Step 5: Add artifact resolution
 
@@ -1616,16 +2198,9 @@ Tools are exposed to agents via MCP (agent stages) and prompt-based dispatch (`h
 
 ### Step 7: Add autocomplete (optional)
 
-```python
-def _autocomplete(project_dir, partial):
-    return [("issues", "Issue listing")]
+`GET /connectors/autocomplete` uses `LIST_CHOICES` when `list=<source>` names a declared setting or watch-filter source.
 
-AUTOCOMPLETE = _autocomplete
-```
-
-`AUTOCOMPLETE` is used only by connectors that declare no `LOGIN_METHODS`. The TUI and other clients reach it through `GET /connectors/autocomplete`.
-
-A connector that takes your own account is completed from its `SEARCH_REFERENCES` instead, read with the person's own account, and its `AUTOCOMPLETE` is never called. The first page of a search for what was typed is offered: each value is the item's `canonical_reference` after `@<connector>:`, described by its title (or its `resource_id` when it has none). A `search` action offers nothing until something is typed; a `browse` action lists with empty text. A person without an account for the project's destination is offered no completions and is told how to connect one, and a connector that takes your own account but no `SEARCH_REFERENCES` offers none.
+For reference completions, declare both `REFERENCE_ACTION` and `SEARCH_REFERENCES`. The connector searches with the caller's account and offers the first page of results. Each value is the item's `canonical_reference` after `@<connector>:`, described by its title (or its `resource_id` when it has none). A `search` action offers nothing until something is typed; a `browse` action lists with empty text. A person without an account for the project's destination is offered no completions and is told how to connect one, and a connector that takes your own account but no `SEARCH_REFERENCES` offers none.
 
 ### Step 8: Register as entry point
 
@@ -1642,6 +2217,40 @@ linear = "your_package.linear"
 ```python
 CACHE_STRATEGY = "snapshot"  # or "live" (default), or callable
 ```
+
+### Install a private connector
+
+A connector package you or a partner wrote is installed on your own server, from
+its wheel, beside the release's connectors. List it in
+`config/connector-packages.sha256` under the operations root (`~/.hashd` by
+default), in the format `sha256sum` writes: a SHA-256, two spaces, and the
+wheel's path. A relative path is relative to the list; blank lines and lines
+starting with `#` are skipped.
+
+```bash
+cd ~/.hashd/config
+cp ~/hashd_connector_acme-1.0-py3-none-any.whl .
+sha256sum hashd_connector_acme-1.0-py3-none-any.whl >> connector-packages.sha256   # macOS: shasum -a 256
+```
+
+Then re-run the installer. Every install and upgrade adds the listed wheels
+(`install.sh`, `hashd upgrade` and, for a source checkout, `./setup.sh`); a
+package installed any other way is gone after the next one. To update a package,
+replace its line; to remove it, delete the line. Then re-run the installer.
+
+Before it replaces anything, the installer checks each wheel against its SHA-256
+and installs all of them beside the new release in a scratch directory. If one
+is missing, has changed or cannot be installed beside that release, the upgrade
+stops, names it, and leaves the installed hashd running. An upgrade that goes
+through releases in between checks every one of them first. The check does not
+run the connector.
+
+- **Trust.** A connector runs with the server's rights and is not sandboxed. Only
+  install a package you trust with everything the server can read and do.
+- **Between releases.** A private connector can rely on the connector surface this
+  document describes. It can still change; the release notes say when a change
+  breaks connectors. Test your package against a release before you upgrade.
+- **Backups.** `config/` is in every hashd backup, so wheels kept beside the list are too.
 
 ### What you get for free
 

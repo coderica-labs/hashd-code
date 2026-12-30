@@ -4,19 +4,49 @@ Release notes follow the same markdown structure used by GitHub releases:
 version heading, date, categorized "What's Changed" bullets, and a full
 changelog compare link.
 
+## v0.12.0 - 2026-12-30
+
+v0.12.0 retires UI 1.0 so UI 2.0 is the sole Web design alongside a guided first-run Setup wizard, adds Google Workspace company sign-in and automatic Azure DevOps credentials from company sign-in, ships Fleet runner management with paired-runner self-upgrade and verification/restoration, preserves private connector packages across upgrades, adds manual PR thread triage and existing-PR adoption, introduces named project tracker watches and personal API tokens, and automatically creates standard build-tool cache directories before stages run. This release changes the database schema and sets the direct upgrade floor at v0.11.6: upgrade from v0.11.6 or v0.11.7 with `hashd upgrade` or the installer and the first start migrates the database; older installations and backups upgrade through v0.11.6 first.
+
+### What's Changed
+
+- **UI 2.0 is the only Web design, with a guided first-run Setup wizard.** UI 1.0 and its Labs design switch are retired, leaving UI 2.0 as the single Web interface (#5044). A new first-run Setup wizard guides a running server to its first project in both solo and team modes—covering deployment mode, a live company sign-in trial, runner and agent setup, repository cloning, and tracker connection (#4977). The Web also improves light-theme input readability, adds labelled navigation on wide windows, and clarifies Reports wording (#4746).
+
+- **Google Workspace company sign-in alongside Microsoft Entra.** Team servers now support Google Workspace SSO alongside Microsoft Entra across both the Web login page and `hashd login --sso`, including administrator setup and delegated directory membership verification (#5066, #5081, #5095).
+
+- **Azure DevOps credentials from company sign-in.** On team servers with `sso.login.azure_devops` enabled, a person signed in with their company Microsoft Entra account receives Azure Repos and Azure Boards credentials automatically on first need for organizations in the company's tenant, with no `hashd forge login` or `hashd connector login`. A person's own stored credential always takes precedence, consent covers both Repos and Boards without blocking sign-in, and revoking a company sign-in removes the credentials derived from it (#4963).
+
+- **Fleet management, paired-runner self-upgrade, and runner-user docs.** With `upgrade.auto_match` enabled (the default), paired runners and CLI/TUI clients follow the server's release: check-in reports upgrade eligibility and recovery (#4737, #4807, #4841, #4891), and paired runners self-upgrade through their user service while verifying or restoring the shared installation if verification fails (#5087). Fleet gains unified machine management, pairing, saved-PATH inspection, and agent tool version/installer views (#4815, #4821, #5099). Runner documentation now covers installing hashd as the remote runner user in `~/.local/bin` (#5097).
+
+- **Private connector packages survive upgrades.** `install.sh` and `setup.sh` now read `<ops root>/config/connector-packages.sha256` (`sha256sum` format), verify each wheel's SHA-256 and test the combined install in a scratch directory before replacing anything, and preserve private connector packages across single-step and multi-step upgrades—refusing by package name if a wheel is missing, changed, or incompatible (#4985).
+
+- **Manual PR thread triage and adopting existing pull requests.** Workflows now support manually triaging unresolved PR discussions against the published head (#5085), reading complete unresolved PR threads (#4990), replying on forge review threads (#4442), and dismissing selected stale bot reviews (#4816, #4838, #4951). Unstarted stories can also adopt or claim an existing open pull request across CLI, TUI, and Web (#4855, #4865, #4877, #5000, #5003, #5023, #5029).
+
+- **Named project tracker watches and dedicated tracker import.** Projects can configure multiple named tracker watch rules with live previews, holder-transfer confirmation, and Suggestion or Story intake from Web Settings (#4732, #4786), alongside a dedicated tracker import page showing each item's full context (#4889).
+
+- **Personal API tokens and agent credential controls.** Users can create, inspect, and revoke personal API tokens in Web Settings and the avatar menu (#4966, #4980). Personal Claude OAuth proxy inference routes through the registered gateway (#4969), and agent calls stop at their first usage limit with limit details surfaced on the Agents screens (#4886).
+
+- **Build tool cache directories are created automatically before stages run.** On local and remote runners alike, hashd now creates any missing default home cache directories declared by the repository's active build adapters (`~/.m2`, `~/.npm`, `~/.nuget`, `~/.dotnet`, `~/go/pkg/mod`, `~/.cache/go-build`, `~/.cache/Cypress`, `~/.cache/ms-playwright`) before building each stage child's ops-dir fence (including setup hooks, gates and agent stages, and also when isolation is disabled). Existing cache directories and their contents are preserved across stages, `build.adapters: [none]` creates none, and a blocking path refuses launch with a Diagnostic naming the obstruction. Other new entries directly in `$HOME` remain disallowed under ops-dir isolation (#4451).
+
+- **Build adapters, per-repo setup commands, and Kubernetes guide.** Adds a Gradle build and test adapter (#4480), per-repository `setup_cmd` configuration (#4798), configurable PR title templates (#4599), split-proposal decisions in the Web and TUI (#4561), and a Kubernetes deployment guide (`docs/KUBERNETES.md`) with example container and manifest files (#4406).
+
+- **Provisioning, baseline, diagnostic, and security improvements.** Provisioning baseline deadlines align with project test timeouts (#5068); direct upgrades retire pre-v0.11.6 compatibility paths and guide older backups through v0.11.6 (#4642, #4788); stopped runs show the provider's own error text alongside failing tests (#4872) and surface standing alerts cleanly (#4988); and `go.opentelemetry.io/otel` modules are upgraded to `v1.48.0` to fix GHSA-49pp-h3pg-v763 / CVE-2026-162188.
+
+**Full Changelog**: https://github.com/codr1/hashd/compare/v0.11.7...v0.12.0
+
 ## v0.11.7 - 2026-12-17
 
 v0.11.7 brings the Web UI to parity with the TUI, runs configured repository commands through `bash` with `pipefail`, adds container-friendly server startup and installer support, shares in-flight baseline test checks across stories, and adds TUI user management and agent push sign-in. This release does not change the database schema: upgrade from v0.11.6 with `hashd upgrade` or the installer (existing runtime upgrade markers move automatically from `~/.hashd/migrations` into `<ops root>/migrations` on first start).
 
 ### What's Changed
 
-- **Web at TUI parity and unified next steps.** The Web gains per-micro-commit reviews, hunk picking into reject guidance, a stage Gantt chart, the Overview Run card (rail and token strip), and dashboard row sparklines (#4384). Suggested next steps now come from one catalogue across CLI, Web, and TUI so each surface offers its own native control (#4373), and the Code page adds a repository picker for multi-repository projects (#4370).
+- **Web at TUI parity and unified next steps.** The Web gains per-micro-commit reviews, hunk picking into reject guidance, a stage Gantt chart, the Overview Run card (rail and token strip), and dashboard row sparklines (#4384). Suggested next steps now come from one catalogue across CLI, Web, and TUI so each surface offers its own native control (#4373), and the Code page adds a repository picker for multi-repo projects (#4370).
 
 - **Configured repository commands run in `bash` with `pipefail`.** Project and repository commands (build, test, lint, hooks) now run through `bash -o pipefail -c` so shell variables, `&&`, and pipelines work directly and any failing stage in a pipeline fails the command (#4369, #4382). Shell lines also preserve what build and test adapters observed in their output (#4380).
 
 - **Container-ready server startup, installer, and doctor.** Completed runtime upgrade markers now live under `<ops root>/migrations` and `hashd start --foreground` prepares an empty ops root on its own, so a server keeps starting when its container is replaced and only the ops root persists (#4386). `install.sh --without-start` installs everything without starting the server or generating secret/TLS keys during an image build (#4387). `hashd doctor` and runner listings report when the built-in runner failed to start, with its cause (#4388).
 
-- **Faster baseline checks and optional test skipping.** A story starting its baseline check waits for and reuses an already-running baseline check for the same repository, base commit, and command instead of running a duplicate check in parallel (#4404). When a repository's tests are marked skipped (`tests_skipped`), baseline and test stages skip running them as configured (#4401).
+- **Faster baseline checks.** A story starting its baseline check waits for and reuses an already-running baseline check for the same repository, base commit, and command instead of running a duplicate check in parallel (#4404).
 
 - **TUI Users screen and agent sign-ins.** TUI Settings gains a `Users` screen under `Server` (after `Teams`), matching the Web, with invite, reinvite, and remove controls (#4402). The TUI Settings `Agent logins` row runs push sign-in (`p`) through the CLI (#4361), and changes to a person's own agent sign-ins update their open Agent logins page live (#4362).
 
@@ -38,7 +68,7 @@ v0.11.6 fixes a defect in v0.11.5 that refused every command on a laptop that is
 
 ### What's Changed
 
-- **A client of a team server is no longer stopped by its own old databases.** A machine that once ran its own hashd and now only talks to a team server keeps its old databases, and a client's upgrade does not migrate them. In v0.11.5 every command there was refused with "schema checkpoint behind source". A command whose server is on another machine now runs without that check; the check stays for commands that use this machine's own databases or server (#4323). If you worked around it by pointing `HASHD_OPS_ROOT` at an empty directory, you can remove that setting after upgrading.
+- **A client of a team server is no longer stopped by its own old databases.** A machine that once ran its own hashd and now only talks to a team server keeps its old databases, and a client's upgrade does not migrate them. In v0.11.5 every command there was refused with "schema checkpoint behind source". A command whose server is on another machine now runs without that check; the check stays for commands that use this machine's own databases or server (#4323). If you worked around it by pointing `HASHD_OPS_ROOT` at an empty directory, unset it and remove it from your shell profile once you are on v0.11.6 or later: while it is exported, `hashd upgrade` treats that directory as a second installation and refuses with "another hashd installation is already configured" (#4446).
 
 - **Signing in.** `hashd login --sso` signs in through the browser, with `--device-code` for a machine without one, and `hashd login` prints `Signed in to hashd at <server> as <email>.` for a password and for company sign-in alike. A server whose certificate this machine does not trust is answered with what to do, the server's CA certificate first (#4316). A browser sign-in for a forge whose result is answered by a proxy or firewall, not by hashd-server, continues with the device code and says why (#4358).
 

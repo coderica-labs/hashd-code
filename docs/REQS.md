@@ -25,9 +25,9 @@ changes that claim at each stage of a story. In `spec_mode` `external` and
 |---|---|---|---|
 | `queued`, `drafting` | Planning: `hashd plan story`, `hashd plan bug`, a claimed suggestion | - | When the draft lands, the planner's anchors mark the claim. It is committed at once, and pushed where REQS has a remote. |
 | `draft`, `draft_failed` | `hashd story edit` | Approving the draft | The edit's planner restates the anchors and the claim is set again at once. A narrowing inside the claimed passage (`reqs_scope`) is stored on the draft and written when the draft is approved. |
-| `draft` | `hashd story descope-ac` | - | The planner prepares the return and the descope workflow writes any returned text directly to REQS in place under the project's REQS lock, then descopes the criterion and records its outcome (`recorded` or `no_text`). Nothing is held for draft approval. |
+| Any stage an edit can start from | `hashd story descope-ac` | Approving the draft | Nothing at the time. The criterion leaves the story at once and a story edit splits its text off the claim (`reqs_scope`); an approved story is a draft again. Approval writes the text back. |
 | `approved`, no workstream yet | `hashd story edit`, which takes the story back to `draft` | Approving it again | As for a draft. |
-| `approved` | `hashd story descope-ac` | - | Nothing at the time. The merge archive appends the criterion to REQS under "Deferred from STORY-n". |
+| `implementing`, breakdown not started, or no edit returned the text | `hashd story descope-ac` | - | Nothing at the time. The merge archive appends the criterion to REQS under "Deferred from STORY-n". |
 | `pending` | `hashd story edit`, which lands back in `pending` | - | Nothing while it waits: a parked story claims no text until its prerequisites are implemented and it is planned again. |
 | `implementing` | `hashd replan`, which returns the story to `draft` with its workstream held | Approving it again | As for a draft once it is back in planning. `story edit`, `descope-ac` and the other criteria verbs are refused while it implements. |
 | Closed with `hashd close` (abandoned) | - | - | The story's markers are stripped. Its text stays in REQS as open work. |
@@ -45,7 +45,7 @@ Where the behaviour is implemented:
 | The writers: the planner's claim, scope narrowing, strip, burn, the commit and push | `server/internal/reqs` (`apply.go`, `wip.go`, `delete.go`, `commit.go`) |
 | A story's criteria, their identifiers and rulings, the descoped list and each descoped criterion's REQS outcome | `server/internal/criteria` |
 | How a planner's reply is applied to a story's criteria | `server/internal/pm/criteria_write.go` |
-| Preparing and publishing a descoped criterion's return | `server/internal/pm/criterion_return.go`, `server/internal/api/story_criterion_return.go`, `server/internal/temporal/workflows/criterion_return.go` |
+| Starting the edit that returns a descoped criterion's text, and recording it | `returnDescopedReqs` in `server/internal/api/story_criterion_return.go`, `server/internal/pm/reqs_scope.go` |
 | The merge archive's burn and deferred-criteria append | `server/internal/mergeflow/archive.go` |
 
 ## The rule for changing requirement text
@@ -73,20 +73,12 @@ markers and the planner's anchors already refuse a claim on text another
 story owns, and a change is refused when REQS no longer matches what was
 reviewed.
 
-Where the rule holds today, and where it does not:
-
-- It holds for the planner's narrowing of a claim at planning, in an edit and
-  in a split (`reqs_scope`: `prompts/include_planner_reqs_scope.md`,
-  `ReqsScope` in `server/internal/stages/plan_split/result.go`). A rewording
-  is allowed, nothing checks that the two parts partition the original, and
-  the operator approves the exact text.
-- It does not hold for descoping a criterion in a draft
-  (`prompts/criterion_return.md`, `checkCriterionReturn` in
-  `server/internal/pm/criterion_return.go`). There every returned part must be
-  the source's own bytes and kept text may change only by whole returned
-  sentences, so a criterion whose text shares a sentence with one the story
-  keeps is refused as inseparable. That path predates this rule. New work
-  follows the rule and does not extend those checks.
+The rule holds for the planner's narrowing of a claim at planning, in an edit,
+in a split and for a descoped criterion (`reqs_scope`:
+`prompts/include_planner_reqs_scope.md`, `ReqsScope` in
+`server/internal/stages/plan_split/result.go`). A rewording is allowed, nothing
+checks that the two parts partition the original, and the operator approves the
+exact text.
 
 ## Planner-deferred work
 
@@ -288,6 +280,8 @@ trust roots is refused as `config.spec_paths.invalid`, and a refused write
 leaves the list as it was), and read only in `external` mode: the resolver
 carries it in no other mode.
 
+`spec_repo` names one of the project's registered repositories, set with `hashd project config set spec_repo <repo>` and cleared with `hashd project config reset spec_repo`. When it is set, `spec_path` is a path inside that repository. It applies in `repo` and `local` (in `local` the requirements stay in the document store) and has no effect in `external` or `none`. A value that is not a repository name refuses to load (`config.spec_repo.invalid`), and the settings write refuses one that names no registered repository (`config.spec_repo.not_member`), listing the project's repositories. Planning, edit and split prompts, `@spec` references, the SPEC document on the Web and the TUI, and doctor's SPEC file check all read `spec_path` in that repository's checkout on its default branch (`reqs.ResolveSpecDocument`), and each refuses a `spec_repo` that names no registered repository. A repository that `spec_repo` names cannot be removed from the project until `spec_repo` names another repository or is reset (`repos.delete.spec_repo`).
+
 ### Document Update Flow
 
 REQS.md and SPEC.md target the configured base branch, separately from feature
@@ -423,8 +417,7 @@ flowchart LR
   criteria with no recorded REQS outcome (`criterion_returns` records only each
   final outcome's state — `recorded` or `no_text` — and provenance, never
   returned prose): a criterion whose text was returned to its original REQS
-  position, or confirmed to have none, is left out. Draft approval does nothing
-  with descopes.
+  position, or confirmed to have none, is left out.
 - A descope names its criterion by identifier: `hashd story descope-ac
   STORY-xxxx AC-0002`, or a position the client resolves to the identifier
   when the command runs; the story read serves every criterion's identifier,
@@ -435,52 +428,16 @@ flowchart LR
   names the same criterion. Running a positional command again resolves the
   position afresh: once the criterion has left the list, that position names
   the criterion after it.
-- On a draft, `hashd story descope-ac` prepares the criterion's REQS return and
-  writes any returned prose directly to REQS: the planner associates the
-  criterion with its exact prose, checked against what the story claims. The
-  descope marks the story with the preparation and starts its workflow
-  (`criterionreturn:{project}:{number}`), which waits its turn for the
-  project's planning slot; the story reports the preparation in flight
-  (`criterion_return_preparing`) and withholds criteria changes and every
-  forward move -- approval included -- until it ends. Descoping the same
-  criterion again while it runs answers with that workflow, starting no second
-  agent. A preparation whose workflow is not open once its start window has
-  passed reads `interrupted`: descoping the same criterion or another starts
-  afresh with a new execution, reading REQS as it stands so prose an
-  interrupted attempt already returned is no longer in the story's owned
-  regions and cannot be returned twice. A start that meets an earlier
-  preparation's run still closing is refused, not reported as started. A
-  criterion with no REQS prose checks its source under the REQS lock, then
-  descopes the criterion and records `no_text` in one write, with no REQS
-  write. A return of prose rechecks that the mark is still this execution's
-  and the story is unchanged, then writes the returned prose directly to REQS
-  in place through `reqs.ReconcileSplitScope` (which acquires the project's
-  REQS lock itself, refuses a source that changed since preparation, commits
-  and pushes), and one story write then checks ownership and that the story is
-  unchanged, descopes the criterion (keeping identifier, text, rulings and
-  position), records `recorded` under the write's provenance and removes the
-  mark. Nothing is held for draft approval. Any descope is refused while the
-  draft proposes a REQS narrowing, or while another preparation runs. A
-  failure at any step stands among the story's current errors (a
-  `criterion_return` operation result, clearing the mark in one write) with
-  the criterion left active; when the REQS write landed before the story write
-  was refused, the diagnostic says REQS already holds the returned prose and
-  that descoping again prepares afresh. A preparation whose result was lost
-  after its finishing write committed is recorded as that success. The command
-  waits for the outcome and prints the recorded outcome whole, or exits
-  non-zero with the failure; if interrupted or timed out, it warns that the
-  REQS write may already have happened and that descoping again starts afresh.
-- An implementing story refuses `hashd story descope-ac`, and every other
-  criteria verb; its refusal names the replan that returns it to planning,
-  where it descopes as a draft does. Other stages descope as before, with no
-  recorded outcome.
-- A chat descope stays pending until its named preparation finishes. Completion
-  records the real success or failure and the recorded outcome in the same
-  transaction as the story outcome; failed actions remain retryable. A request
-  returning late cannot overwrite that result, or a newer attempt's result.
-- In `spec_mode: none` or `external`, a draft descope records no REQS prose
-  regardless of the story's origin, without resolving a document workspace,
-  reading a file or asking an agent.
+- A descope takes effect at once. When the story claims REQS text and can still
+  be edited, a story edit then splits the criterion's text off the claim: the
+  draft shows what is kept and what goes back, and approval writes it to REQS
+  and records the criterion. An approved story returns to draft for that. If no
+  edit starts, or it fails or cannot place the text, the merge returns the
+  criterion as below, so its requirement is never lost or returned twice.
+- An implementing story whose breakdown has started refuses `hashd story
+  descope-ac`, and every other criteria verb; its refusal names the replan that
+  returns it to planning.
+- In `spec_mode: none` or `external`, a descope starts no edit.
 - The deferred REQS items are picked up by the next `hashd plan` discovery run.
 - During implementation, descoped criteria are injected into agent prompts as
   negative requirements ("DO NOT implement").

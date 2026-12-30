@@ -67,6 +67,26 @@ that the task may or may not have been created and names
 the tag: running `hashd story link STORY-0042` again finds it by that tag.
 Nothing retries automatically, including rate-limit, auth and HTTP failures.
 
+### Arc children (opt-in)
+
+With `hashd connector clickup configure --set create_children=true` (unset is
+false), an approved Arc linked to a ClickUp task gets its children's tasks
+linked in ClickUp: each child not yet linked is found or created as above,
+then hashd sets each linked child's native parent to the Arc's task and adds
+a native dependency from each child to each linked sibling it directly
+depends on. Before each write, hashd reads the child's current task. A child
+already under the Arc's task, or already waiting on that sibling, is left as
+it is; a parent that read finds is never replaced and other dependencies are
+kept. A child already under another task is refused, not moved: its link
+stays, and the refusal is recorded on the child. ClickUp v2's
+`PUT /task/{task_id}` has no conditional-write or expected-parent
+precondition, so a parent someone sets in ClickUp between hashd's read and
+its write cannot be prevented atomically and is replaced. A failed write is recorded on the
+child and not retried; a write that may have reached ClickUp says so. A
+child whose link failed is linked with `hashd story link <child> --tracker
+clickup`; a missed parent or dependency is added in ClickUp itself. A
+person's own link writes no relation.
+
 ## Status moves on subscribed events (opt-in)
 
 A project can have a Hashd event move an attached task to another status. It requires a server-side subscription. With no mapping for the task's List/event, `story_implemented` and `story_abandoned` move any `open` or `custom` task to the List's single status of type `closed` or `done`. If the List has no such status, the task stays as is and delivery succeeds. If it has several, delivery is refused before any write: configure `clickup.lifecycle.<list id>.<event>` with explicit `to` and `from` values to choose the move. Other unmapped events succeed without changing the task. That includes `story_closed_by_person`: it is a terminal event, but it has no default move, so no task moves for it until `clickup.lifecycle.<list id>.story_closed_by_person` maps the task's List.

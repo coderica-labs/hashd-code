@@ -36,7 +36,7 @@ When the agent answers that a repository needs no build command, the add keeps a
 
 Before the investigation starts, the server checks that you are signed in for each of its agents (the `detect` agent for commands, the `pm_describe` agent for the description and tech stack) where it would run, without launching one. `project add --suggest` starts no task whose agent you are not signed in for. It shows that agent's refusal and sign-in command once, however many tasks the agent runs, and keeps the repository's values for those tasks. `project interview --suggest` does the same for the `detect` agent and keeps the project's saved commands. When the runner's stored login record cannot settle the question, the investigation starts and the run's own check decides.
 
-While the investigation runs, `project add --suggest` shows a line for each description and tech stack task (for a several-repository project, one per non-ignored repository, then the synthesis as the description, then tech), and a commands line for each primary or active repository whose investigation started (named `commands <repo>` in a several-repository project). The commands tasks run alongside the description, so a commands answer or failure is shown and applied as it arrives. Each line shows its agent, whether it is waiting, running, done or failed, its elapsed time from its own start against its own limit (`stages.pm_describe.timeout` for the description and tech stack, `stages.detect.timeout` for commands), and the last file its agent read, or a failed task's one-line reason: a refused, timed-out or failed agent. The step ends when every line is done or failed, and the wait for a commands answer never ends before its limit has passed since its start. On a terminal the lines redraw in place, `--yes` included; otherwise each start, file read, end and failure is printed as a plain line. A failure's full report is still shown whole in the warnings.
+While the investigation runs, `project add --suggest` shows a line for each description and tech stack task (for a multi-repo project, one per non-ignored repository, then the synthesis as the description, then tech), and a commands line for each primary or active repository whose investigation started (named `commands <repo>` in a multi-repo project). The commands tasks run alongside the description, so a commands answer or failure is shown and applied as it arrives. Each line shows its agent, whether it is waiting, running, done or failed, its elapsed time from its own start against its own limit (`stages.pm_describe.timeout` for the description and tech stack, `stages.detect.timeout` for commands), and the last file its agent read, or a failed task's one-line reason: a refused, timed-out or failed agent. The step ends when every line is done or failed, and the wait for a commands answer never ends before its limit has passed since its start. On a terminal the lines redraw in place, `--yes` included; otherwise each start, file read, end and failure is printed as a plain line. A failure's full report is still shown whole in the warnings.
 
 When the commands investigation rejects the detected build command, it proposes the build command the repository itself names (a Makefile or Taskfile target, a package script or a CI step). It proposes no build only when the repository names none, and its justification says so.
 
@@ -88,7 +88,7 @@ to a disabled inherited assignment, or starting the next stage on it is refused
 with the setting to change. The same decision applies to local and remote runners.
 
 
-hashd installs or updates an agent binary only on request: `hashd runner tool update <runner> <agent>`, `hashd runner tool update --all` and `hashd runner tool install <runner> <agent>`, offered to the runner's owner or an administrator. Each runs on the runner as its user, without sudo: the proven installer's declared `update`, or hashd's own install into the tools directory (`hashd_install`). hashd never pins a version, and a dispatch whose agent is missing is refused with the install command.
+hashd installs or updates an agent binary only on request: `hashd runner tool update <runner> <agent>`, `hashd runner tool update --all` and `hashd runner tool install <runner> <agent>`, offered to the runner's owner or an administrator. Each runs on the runner as its user, without sudo: the proven installer's declared `update`, or hashd's own install into the tools directory (`hashd_install`). An update installs exactly the release the runner's observation checked when it offered the update (`latest_version`), never a newest release read again later; the runner refuses it before any installer runs when that release is not an exact `major.minor.patch` or is no longer newer than the version installed then, and the next observation offers the update again if one is due. An explicit install of a missing tool has no installed version to compare and takes the declaration's newest release. Before the operation releases the runner's stages, the runner probes the agent once, as a stage launch finds it: an update succeeds only when the lookup finds the binary it updated and that binary reads exactly the checked release, and an install only when the lookup finds the copy in hashd's tools directory with a readable version. Otherwise the operation fails with a Diagnostic naming the expected and the observed binary or release and the next step: put the intended binary first on the runner's PATH and restart the runner, or run the shown command as the runner's user and retry. hashd does not search for another copy, retry or reinstall. hashd never pins a version or downgrades, and a dispatch whose agent is missing is refused with the install command.
 
 ### Per-stage assignment
 
@@ -161,8 +161,8 @@ Every configurable stage belongs to exactly one role, and a resume stage follows
 
 | role | stages |
 |---|---|
-| `planner` | `ac_amendment_derive`, `breakdown`, `browser_classify`, `chat`, `concern_triage`, `detect`, `failing_tests`, `plan_add`, `plan_split`, `pm_annotate`, `pm_describe`, `pm_discovery`, `pm_docs`, `pm_edit`, `pm_refine`, `pm_route`, `pm_spec`, `tech_tree` |
-| `coder` | `fix_generation`, `implement` |
+| `planner` | `ac_amendment_derive`, `breakdown`, `browser_classify`, `chat`, `concern_triage`, `detect`, `failing_tests`, `plan_add`, `plan_split`, `pm_annotate`, `pm_criterion_return`, `pm_describe`, `pm_discovery`, `pm_docs`, `pm_edit`, `pm_refine`, `pm_route`, `pm_spec`, `tech_tree` |
+| `coder` | `conflict_resolution`, `fix_generation`, `implement` |
 | `reviewer` | `final_review`, `review` |
 | `reviewer_adjudicator` | `adjudicate`, `scope_adjudicate` |
 
@@ -410,7 +410,9 @@ naming the setting and its value.
 it yourself on each runner (`curl -fsSL https://antigravity.google/cli/install.sh | bash`,
 into `~/.local/bin`); hashd checks the declared minimum version (1.5.10). It declares no installer
 and no `hashd_install`, so `hashd runner tool update` and `hashd runner tool
-install` offer nothing for it; update it yourself as you installed it. The CLI takes its profile as `--gemini-dir`, which
+install` offer nothing for it; update it yourself as you installed it. A
+runner reads its newest release from the CLI's own release channel
+(**Tool release declarations**). The CLI takes its profile as `--gemini-dir`, which
 the declaration fills from the run's `GEMINI_HOME`. It is listed as
 `available`, so selecting it uses the existing force rule. It offers review
 shapes (review, review_resume). Over ACP an inspect-shell shape gets the policy
@@ -519,6 +521,8 @@ Team-server runs on an owned workstream **refuse to dispatch** when the owner ha
 
 When a run proves a credential dead (expired, revoked, or a token-rotation conflict), the server records it: the next dispatch fails instantly with the recovery steps instead of burning another run. Re-registering clears the state.
 
+Agent sign-ins keep their existing expiry warning: a sign-in on a machine whose declared login expiry is known and that has no refresh token is close to expiry within 24 hours of it, and signed out from then on. The proportional rule that stored forge tokens and connector accounts use (close to expiry for the final 10% of the time from storage to expiry) needs the time the credential was successfully stored. A sign-in checked on a machine or a runner has no such time: the check records when it looked, not when the login was made. A sign-in the server keeps (`--push`, `--proxy`, or kept under `manual`) is stored with its refresh token and renewed by the server, so it gets no expiry warning. A pasted Copilot token declares no expiry.
+
 A kept sign-in whose refresh the server found refused shows as `refused`, with its `hashd agents login <agent>` command for its sign-in mode (`--push` or `--proxy`; manual signs in by push and sets manual again), in `hashd agents`, Web and TUI; it reads its stored state again once a renewal or a new sign-in clears the refusal.
 
 A stage stopped because the server refused your stored sign-in reports the server's "Sign <agent> in again" refusal, on a runner as on the server: it names the agent and the `hashd agents login <agent>` command for its sign-in mode (`--push`, `--proxy`, or `--push` followed by `hashd agents mode <agent> manual`).
@@ -544,11 +548,54 @@ Where a browser likely cannot reach the agent's localhost sign-in callback -- an
 
 #### Kept by the server (`--push`)
 
-`hashd agents login claude --push` or `hashd agents login codex --push` signs the agent in once for every runner. The agent's own sign-in (browser, or its headless sign-in as below) runs in a fresh temporary folder on the machine you run it on, and its login file (claude's `.credentials.json`, codex's `auth.json`) is registered with the server as your subscription credential, stored encrypted. It is a registered credential, so it outranks a runner's own sign-in on every runner. Only the server refreshes it: before a launch whose deadline the access token would not outlast, the server runs the agent's own refresh (claude's stream-JSON initialize, codex's app-server `account/read`) on its copy and stores the result; the server needs the agent installed for that. A run gets only the access token -- claude in `CLAUDE_CODE_OAUTH_TOKEN`, codex an `auth.json` holding no refresh token -- never the refresh token, and writes nothing back. Claude refreshes only inside its own expiry window, so a still-valid token can be handed to a stage that outlasts it: the stage then fails as an ordinary agent error. The sign-in is always fresh, never a copy of an existing login: two refreshers on one refresh token leave one signed out. An agent that keeps its login outside a file (a system keychain) cannot be pushed from that machine. Codex `auth.json` registrations made before push are push registrations, with no change to what is stored. The Web Agent logins panel does not run this sign-in, since a browser cannot read a login kept on your computer: it shows the `hashd agents login <agent> --push` (or `--proxy`) command to run there, with a copy control. An open Web Agent logins page shows the sign-in once it reaches the server, without a reload.
+`hashd agents login claude --push` or `hashd agents login codex --push` signs the agent in once for every runner. The agent's own sign-in (browser, or its headless sign-in as below) runs in a fresh temporary folder on the machine you run it on, and its login file (claude's `.credentials.json`, codex's `auth.json`) is registered with the server as your subscription credential, stored encrypted. It is a registered credential, so it outranks a runner's own sign-in on every runner. Only the server refreshes it: before a launch whose deadline the access token would not outlast, the server runs the agent's own refresh (claude's stream-JSON initialize, codex's app-server `account/read`) on its copy and stores the result; the server needs the agent installed for that. A run gets only the access token -- claude in `CLAUDE_CODE_OAUTH_TOKEN`, codex an `auth.json` holding no refresh token -- never the refresh token, and writes nothing back. Claude refreshes only inside its own expiry window, so a still-valid token can be handed to a stage that outlasts it: the stage then fails as an ordinary agent error. The sign-in is always fresh, never a copy of an existing login: two refreshers on one refresh token leave one signed out. An agent that keeps its login outside a file (a system keychain) cannot be pushed from that machine. Codex `auth.json` registrations made before push are push registrations, with no change to what is stored. The Web Agent logins panel does not run this sign-in, since a browser cannot read a login kept on your computer: it shows the `hashd agents login <agent> --push` (or `--proxy`) command to run there, with a copy control. An open Web Settings > Agents page shows the sign-in once it reaches the server, without a reload.
 
 #### Kept by the server, by proxy (`--proxy`)
 
 `hashd agents login claude --proxy` is the same sign-in, kept and refreshed on the server the same way, but its runs never hold the access token. A run gets a placeholder key and the address of a forwarder on its own host (claude: `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`, pointing at `127.0.0.1`); the forwarder admits only that placeholder and only the paths the agent declares (`proxy.paths` in `defaults.yaml`), and sends each request over the runner's paired connection to the server, which puts the access token on it and sends it to the provider. What the provider answers, a usage limit included, comes back unchanged. The placeholder is worthless anywhere else and ends with the run; the server refuses the request once the run's attempt ends. A sign-in the server cannot keep current answers the run with an authentication error naming `hashd agents login claude --proxy`. There is no fallback to push or to another credential. Only agents that declare `proxy:` take it; codex stays on push, since its ChatGPT sign-in keeps a token codex reads itself.
+
+An owner can route Claude proxy inference through a gateway:
+
+```sh
+hashd agents login claude --proxy --base-url https://gateway.example/anthropic
+```
+
+The URL is checked before OAuth starts and independently by
+`PUT /agents/claude/credentials` with `method: subscription` and
+`config: {delivery: proxy, base_url: "https://gateway.example/anthropic"}`.
+The provider login file must still be valid. Other subscription deliveries
+(including push, manual and an omitted delivery) refuse a custom endpoint on
+registration. Authorization and renewal remain with the provider: the gateway
+receives the OAuth access token for inference, while the refresh credential
+remains on the server after registration. Only the server needs to reach the
+gateway. HTTP exposes the access token and inference traffic in cleartext.
+
+Each request resolves the current owner's token and endpoint from the same
+registration, refreshing through the provider when needed. Renewal and mode
+changes preserve the endpoint; only proxy inference uses it. Switching to push,
+manual or auto does not route those deliveries through the gateway. Replacing
+the sign-in replaces all settings: omitting `base_url` clears it and restores
+the declared provider upstream. Existing forwarders pick up replacements on
+their next request. Runs on the server and remote runners in solo and team
+mode still hold only the forwarder and placeholder, with no gateway details
+in their launch environment.
+
+The personal credential listing, CLI sign-in mode, TUI settings and both Web
+Agent settings presentations show the saved proxy endpoint, including while
+push, manual or auto leaves it inactive. They never show either OAuth token.
+Configure or replace the endpoint with
+`hashd agents login claude --proxy --base-url <url>`; subscription guidance
+keeps this command separate from editable API-key settings.
+
+Proxy sign-ins use the same URL admission and path joining as shared API keys:
+HTTP or HTTPS with a host, no userinfo, query or fragment. Trailing slashes are
+trimmed, escaped prefixes are preserved, and any declared base path is joined
+once. For example, `/anthropic/` plus `/v1/messages` reaches
+`/anthropic/v1/messages`. The existing OAuth headers and allowed request paths
+still apply. Gateway calls keep their model, token usage and owner attribution,
+but discard native reported prices with `custom_endpoint_provider_unresolved`.
+An applicable `pricing.rack_rate_proxies` entry can provide a catalogue estimate;
+native and Bedrock pricing are unchanged.
 
 #### Which sign-in runs use
 
@@ -657,21 +704,30 @@ also refuses non-API-key shared registrations and enforces owner/admin access.
 
 #### A gateway in front of the provider (`base_url`)
 
-A gateway is a service that speaks the provider's API and sits in front of it, such as LiteLLM, CLIProxyAPI or a company's own proxy. Register its address with the key it expects, as a project key or a team key. Runs never talk to the gateway themselves: a run holds a placeholder, and the server forwards its requests and puts the key on them. So the gateway has to be reachable from the server only, and one bound to the server's own `127.0.0.1` serves every runner.
+A gateway is a service that speaks the provider's API and sits in front of it, such as LiteLLM, CLIProxyAPI or a company's own proxy. Register its address with the key it expects, personally or as a project or team key.
 
-A shared API key for an agent that declares an API-key proxy (`claude`, `codex`)
-accepts an optional `--base-url` (stored as `config.base_url`) to forward
-proxied requests to a custom gateway instead of the agent's default upstream:
+Personal and shared API keys for `claude` and `codex` accept an optional
+`--base-url` (stored as `config.base_url`) to use a custom gateway instead of
+the agent's default upstream:
 
 ```bash
+printf '%s' "$ANTHROPIC_API_KEY" | hashd agents login claude --method api-key --base-url https://gateway.example/anthropic
+printf '%s' "$OPENAI_API_KEY" | hashd agents login codex --method api-key --base-url http://192.168.1.10:8317/v1
+printf '%s' "$ANTHROPIC_API_KEY" | hashd agents login claude --scope project --project my-project --method api-key --base-url https://gateway.example/anthropic
 printf '%s' "$OPENAI_API_KEY" | hashd agents login codex --scope server --method api-key --base-url http://192.168.1.10:8317/v1
 ```
 
-Only agents that declare an API-key proxy (`claude`, `codex`) take `base_url`
-here, and only on shared project or server API keys; personal registrations of
-those agents refuse `base_url`.
-`GET /agents` publishes it in each agent's `credential_config` with
-`shared_only`, so the Web and TUI personal forms leave it out. Likewise a
+Personal API-key runs receive the actual key and endpoint together and talk
+directly to the gateway, which must be reachable from each runner. Shared-key
+runs hold a placeholder: the server forwards requests and adds the shared key.
+For shared keys the gateway only needs to be reachable from the server;
+one bound to the server's `127.0.0.1` serves every runner. The gateway receives
+the actual API key in either case. A Claude gateway key need not start with
+`sk-ant-`; a setup-token is still refused as an API key.
+
+`GET /agents` publishes `base_url` in `credential_config` with
+`method: api_key`, so the Web and TUI personal API-key forms offer it and
+subscription forms omit it; Claude OAuth gateways use the CLI proxy sign-in above. A
 method in `credential_methods` marked `personal_only` (agy's `adc`) is refused
 at project and server scope, and a `credential_config` field carrying `method`
 (agy's `project` and `location`, `method: adc`) applies only to that
@@ -679,10 +735,11 @@ registration method, where its `required` holds; any other method refuses it.
 
 The URL must use `http` or `https` with a host and no userinfo, query, or
 fragment. Plain `http` is accepted for any host so LAN gateways work; using
-`http` sends the API key in cleartext between the hashd server and that
-endpoint.
+`http` exposes the API key and request content in cleartext between the
+runner (personal key) or hashd server (shared key) and that endpoint.
 
-The `base_url` path is prefixed to each forwarded request path, and a trailing
+Personal direct delivery and shared forwarding use the same path joining.
+The `base_url` path is prefixed to each request path, and a trailing
 `base_path` declared by the agent (`codex`'s `/v1`) is trimmed before prefixing
 so it appears once:
 
@@ -690,9 +747,15 @@ so it appears once:
 - `codex` with `http://192.168.1.10:8317/openai`: `/v1/responses` forwards to `http://192.168.1.10:8317/openai/v1/responses`
 - `claude` with `http://192.168.1.10:8317/anthropic`: `/v1/messages` forwards to `http://192.168.1.10:8317/anthropic/v1/messages`
 
-Replacing the shared key replaces its `config` as a whole, including `base_url`:
+Replacing a personal or shared key replaces its `config` as a whole, including `base_url`:
 re-registering without `--base-url` clears it and returns requests to the
-agent's default upstream.
+agent's default upstream. In a Web or TUI form, leave the endpoint blank to
+clear it when replacing the key. PUT likewise replaces the complete config;
+omitting `config.base_url` clears the endpoint. Credential reads and listings
+show these non-secret settings, never the key.
+
+Custom endpoints do not establish a native provider price: costs are recorded
+as `custom_endpoint_provider_unresolved`, without a native-price figure.
 
 #### Amazon Bedrock (`provider=bedrock`)
 
@@ -790,13 +853,13 @@ A turned-off method is refused wherever it is chosen (`hashd agents login`, `has
 | Sign in once for every runner | `hashd agents login <agent> --push` or `--proxy` | no | no |
 | Sign in on one runner | `hashd agents login <agent>` on that machine (the server machine or a private runner) | Fleet | Fleet |
 | Sign out on one runner | `hashd agents logout <agent> --runner <id-or-name>` | Fleet | Fleet |
-| Choose which sign-in runs use | `hashd agents mode <agent>` | Agent logins | Settings |
-| Your own key or a pasted token | `hashd agents login <agent> --method api-key` for a key, `--paste` for a pasted token | Agent logins | Settings |
-| Team key | `--scope server` | Server > Team keys | no |
+| Choose which sign-in runs use | `hashd agents mode <agent>` | Agents > Your agent sign-ins | Settings |
+| Your own key or a pasted token | `hashd agents login <agent> --method api-key` for a key, `--paste` for a pasted token | Agents > Your agent sign-ins | Settings |
+| Team key | `--scope server` | Agents > Agent keys (team server administrator) | no |
 | Project key | `--scope project` | no | no |
 | Allowed methods | `hashd agents methods` | Settings > Agents | no |
 
-The TUI has the same surface: press `s` on the dashboard for Settings -- view credential health, register or replace a credential (paste into a masked field, or Lift to pull it from this machine's env vars / agent credential files / the gh CLI), remove one (which also runs the agent's own sign-out in your hashd login folder on the server machine, the row's "Your sign-in on <machine>", and reports the removal and the sign-out as two outcomes), and change the autonomy mode. Settings groups its rows under **Project**, **Account (yours)**, and **Server**, matching the Web UI. **Project** holds Repositories (lists the project's repositories by role with Not used apart, adds one as active or reference when offered, and changes or edits a repository through the actions the server offers), Environment, Project access (when offered), Autonomy, Prompts, Planning (opens `reqs_path`, `spec_path`, `spec_mode` and `spec_paths` in the config editor), Agents (with Isolation (server) and the Repository MCP servers rows indented under it), Connectors (MCP servers, project accounts, and tracker watches), and Configuration; **Account (yours)** holds Agent logins and List columns; **Server** holds Network access and Teams (when offered).
+The TUI has the same surface: press `s` on the dashboard for Settings -- view credential health, register or replace a credential (paste into a masked field, or Lift to pull it from this machine's env vars / agent credential files / the gh CLI), remove one (which also runs the agent's own sign-out in your hashd login folder on the server machine, the row's "Your sign-in on <machine>", and reports the removal and the sign-out as two outcomes), and change the autonomy mode. Settings groups its rows under **Project**, **Account (yours)**, and **Server**, matching the Web UI. **Project** holds Repositories (lists the project's repositories by role with Not used apart, adds one as active or reference when offered, and changes or edits a repository through the actions the server offers), Environment, Project access (when offered), Autonomy, Prompts, Planning (opens `reqs_path`, `spec_path`, `spec_mode`, `spec_paths`, `spec_repo` and `spec_delivery` in the config editor; `spec_delivery` is `commit_merge`, the default, which commits the spec update directly to the spec repository's branch, `pr_merge`, which opens and merges the spec pull request and leaves it to the team when the forge requires review, or `pr_manual`, which opens it for the team to review and merge), Agents (with Isolation (server) and the Repository MCP servers rows indented under it), Connectors (MCP servers, project accounts, and tracker watches), and Configuration; **Account (yours)** holds List columns (your agent sign-ins are under Agents, as "Your agent sign-ins", as the Web's Agents page carries them); **Server** holds Network access and Teams (when offered).
 
 ### API keys in the server's environment
 
@@ -1371,6 +1434,9 @@ invocation that owns the session; not through their own shell. A stage whose
 shell cannot start processes or write files (a read-only review, a planner with
 no shell, Codex's read-only sandbox for shell-less stages) can therefore still browse. The server is
 a child of the agent: outside a harness's own sandbox, inside the stage fence.
+It runs the agent's commands with the `HOME` and `XDG_CACHE_HOME` hashd opened
+the session with (`--home`, `--cache-home`): playwright-cli files its sessions
+under them, and a profiled agent runs with a `HOME` of its own.
 Each session's directory (`browser/<role>-<suffix>`) keeps the browser's
 control files, its `config.json` and lifecycle log, and the browser saves its
 captures to a `captures` child of it. That capture directory is the session's
@@ -1568,8 +1634,8 @@ TUI Kitty/Sixel rendering and clickable fallback are tracked separately in
 | `plan_discovery.md` | pm_discovery | Discover next chunks to build from REQS |
 | `plan_discovery_resume.md` | pm_discovery_resume | Finish interrupted discovery in its existing session |
 | `refine_story.md` | pm_refine | Refine chunk into story with acceptance criteria |
-| `edit_story.md` | pm_edit | Edit existing story based on feedback |
-| `sequence_story.md` | pm_refine_resume, pm_edit_resume | Sequencing turn after a draft or an edit: which open filed stories the story should wait for, each with a one-line reason |
+| `edit_story.md` | pm_edit, pm_criterion_return | Edit existing story based on feedback; criterion returns use independently configured planner settings |
+| `sequence_story.md` | pm_refine_resume, pm_edit_resume, pm_criterion_return_resume | Sequencing turn after a draft or an edit: which open filed stories the story should wait for, each with a one-line reason |
 | `project_describe.md` | pm_describe | Generate project description from repo contents |
 | `directives_edit.md` | pm_edit | Propose a revision of one directives level (global, project, workstream) from the operator's instruction |
 | `plan_add.md` | plan_add | Generate a single micro-commit from instruction |
@@ -1711,7 +1777,7 @@ How it works (`server/internal/opsfence`): the fence is applied by the host's dr
 - an injected credential's agent home (`agent-homes/<owner>-<agent>`), for agent stages;
 - read and execute on hashd's own install when it sits inside the ops dir (the server binary's directory, `HASHD_PACKAGE_BIN_DIR`, `HASHD_ROOT`, the bundled tools directory).
 
-Every grant comes from where the server put the stage: the worktree's `.git` pointer and the admin dir's `commondir` are never read to decide one, because a stage can rewrite them. The admin dir's `gitdir` file is read only to refuse a stage whose admin dir does not name its worktree. Everything else under the ops dir, including `secret.key`, `projects/` (with the project databases), `runs/`, `cbm/` and other workstreams' worktrees, is refused with EACCES, and so is truncating a file there. `exec.Cmd` has no pre-exec hook, so the child starts as the server's own binary (`/proc/self/exe`), which enters the domain in `opsfence`'s `init` and execs the real command in place. The child keeps the server's uid and its pid, so process-group signalling, `Pdeathsig` and git ownership are unchanged.
+Every grant comes from where the server put the stage: the worktree's `.git` pointer and the admin dir's `commondir` are never read to decide one, because a stage can rewrite them. The admin dir's `gitdir` file is read only to refuse a stage whose admin dir does not name its worktree. Everything else under the ops dir, including `secret.key`, `projects/` (with the project databases), `runs/`, `cbm/` and other workstreams' worktrees, is refused with EACCES, and so is truncating a file there. `exec.Cmd` has no pre-exec hook, so the child starts as `hashd-fence`, a small launcher shipped beside hashd, which enters the domain and execs the real command in place. The child keeps the server's uid and its pid, so process-group signalling, `Pdeathsig` and git ownership are unchanged.
 
 hashd's own git follows the same fence. A stage can always rewrite what git in its worktree trusts: the worktree's `.git` file, its admin dir's `commondir` and `gitdir`, tracked hook scripts, and attributes naming filters. So with isolation on, every git command the server runs whose directory (after any `-C`) is a workstream worktree runs inside that workstream's own fence (`opsfence.WrapGit`, applied in `mergeflow.runGit` and at every other server git exec; `opsfence.GitCmd` builds one for call sites that set neither `Dir` nor `Env`). Whatever the stage planted then runs only inside the domain it already had. The repository's pre-commit and pre-push hooks keep running as the gates hashd relies on, inside that fence. Git in the managed clone itself, or in a repository outside the ops dir, runs unfenced: its config and hooks are not writable by a stage in the ops dir. The forge CLIs (gh, glab, bkt, tea run git themselves) and `gitleaks git` take the same fence by directory. Project detection (`config.DetectProject`, which runs `git status`) refuses a workstream worktree, because `config` cannot import `opsfence`. `server/internal/opsfence/gitguard_test.go` fails on any new git exec that is neither fenced nor on its allowlist, and every allowlist entry carries its reason.
 
@@ -1730,7 +1796,7 @@ Normal use never meets these. A command that cannot start at all (missing, not e
 
 Limits, and why the switch can be turned off:
 
-- A stage cannot create a new entry directly in a directory that contains the ops dir: `$HOME` for the default `~/.hashd`. Existing entries there stay readable and writable, but a tool that creates a new file or directory directly in `$HOME`, including a temporary file it renames over an existing one, is refused. Placing the ops dir outside `$HOME` (for example `/var/lib/hashd`) avoids this.
+- A stage cannot create a new entry directly in a directory that contains the ops dir: `$HOME` for the default `~/.hashd`. Existing entries there stay readable and writable, and before each repository stage child starts hashd creates any missing default home cache directories declared by the repository's active build adapters (such as `~/.m2`, `~/.npm`, `~/.nuget`, `~/.dotnet`, `~/go/pkg/mod` and `~/.cache/go-build`). Any other tool that creates a new file or directory directly in `$HOME`, including a temporary file it renames over an existing one, is still refused unless that entry already exists. Placing the ops dir outside `$HOME` (for example `/var/lib/hashd`) avoids this.
 - The domain sets `no_new_privs`, so setuid programs (`sudo`) do not gain privileges inside a stage, and a program installed as a snap cannot start in one: install the tools a project's commands call, and the agents, another way.
 - Each project's code-map indexes live in a folder of their own, `cbm/<project>`, and a stage is granted its own project's folder alone, read-write (cbm opens its indexes in WAL mode, which needs the `-wal` and `-shm` files beside them). Its code-map tools work under isolation; another project's indexes, and the `cbm/` folder that holds them all, stay closed.
 - The network is not restricted. Agent environments are allowlisted by `server/internal/childenv`; see [Environment variables](#environment-variables).
@@ -1772,9 +1838,7 @@ still closes the ops dir, and downstream gates validate the result.
 
 ### Stage Shapes
 
-The Go map `server/internal/agents/runner.go:stageShapeMap` and Python mirror
-`packages/hashd-client/src/hashd_client/agents_check.py:STAGE_SHAPE` define which shape each stage uses.
-Those stay in lockstep through the existing stage-shape contract tests.
+The Go map `server/internal/agents/runner.go:stageShapeMap` defines which shape each stage uses.
 
 Default stage commands in `defaults.yaml:stages` and per-agent templates for
 stage-backed shapes in `defaults.yaml:agents.*.shapes` are structural templates
@@ -1799,9 +1863,262 @@ This is deliberately honest: the permission intent is uniform, but enforcement
 depends on what the selected agent can express. Agents without a read-only knob
 must not be treated as equivalent to enforced read-only agents.
 
+#### Copilot delivered-file read verification
+
+On 2026-12-27, a temporary installation of the real `@github/copilot` CLI
+reported `GitHub Copilot CLI 1.0.129.`. A credential-free probe exercised
+each distinct return value of `copilotPermFlags`, preserving every entry
+from `copilotExcludedTools`. No permission change was applied for this probe.
+
+Each invocation had a fresh empty git checkout and separate temporary
+`HOME`, `XDG_CONFIG_HOME`, `COPILOT_HOME` and `COPILOT_CACHE_HOME`; only its
+checkout was listed in `config.json`'s `trustedFolders`. The child received
+an explicit environment containing no inherited credentials, with
+`COPILOT_AUTO_UPDATE=false`, `COPILOT_OFFLINE=true`,
+`COPILOT_PROVIDER_TYPE=openai`, `COPILOT_MODEL=gpt-4.1` and
+`COPILOT_PROVIDER_BASE_URL=http://127.0.0.1:<stub-port>/v1`.
+The local HTTP stub returned one OpenAI-compatible `view` tool call whose
+`path` named the reference, then echoed the actual tool result as a JSON
+array. It never supplied the reference contents in a model response.
+No real model provider or GitHub credentials were used. The prompt went
+over stdin, with `--no-color` followed by the permission flags below.
+
+The reference was outside both the checkout and the system temporary
+directory, at
+`/home/vess/.cache/hashd-copilot-reads-001-M4YrMB/selected/reference.txt`.
+Its exact UTF-8 contents, including both terminating newlines, were
+`copilot-delivered-reference-6a4e9196-35bf-4827-bde2-444f3ea0329a\nsecond line: exact contents\n`.
+The probe compared the returned tool content with the entire file without
+trimming or substring matching. A separate `sibling/unrelated.txt` existed
+beside `selected`; no additional directory grant was made and sibling
+access was not exercised in this baseline probe.
+
+| Shape capabilities | Exact permission flags | Observed result |
+|---|---|---|
+| `writes:false`, `bash:none` | `--allow-all-tools --excluded-tools write,shell,task,write_agent` | Read refused; exact-content comparison failed. |
+| `writes:false`, other bash capability | `--allow-all-tools --excluded-tools write,task,write_agent` | Read refused; exact-content comparison failed. |
+| `writes:true`, `bash:full` | `--yolo --excluded-tools task,write_agent` | Exact-content comparison succeeded. Existing yolo grants all paths. |
+| `writes:true`, other bash capability | `--allow-all-tools --excluded-tools shell,task,write_agent` | Read refused; exact-content comparison failed. |
+
+All four invocations exited zero and made two requests to the local stub;
+exit status alone did not establish a successful read. Each refused tool
+call returned exactly: "Permission denied because no interactive user
+response was available. Retry in an interactive session so the user can
+approve it, or try an alternative that does not require this permission."
+The CLI reported `task` and `write_agent` disabled and reported `write`
+and `shell`, wherever present, as unknown tool names. These existing
+exclusions were preserved; their redesign is outside this verification.
+All four configurations ran locally; none required a real provider call
+or remained unverified for that reason.
+
+The probe and exact-content assertions ran through `hashd test -- node`,
+using temporary scripts under `/tmp/hashd-copilot-reads-001-probe/`.
+Raw per-configuration requests and stdout/stderr were retained under
+`/tmp/hashd-copilot-reads-001-probe/run-SzQOqo/` on the probe host.
+These are local development artifacts, not required runtime files.
+
+On 2026-12-28, after the operator approved a general launch-argument
+channel in `RuntimeConfig` and scoped `--allow-tool=read(path)` rules,
+credential-free follow-up probes used the same CLI version and isolation.
+The CLI's process logs confirmed `Starting Copilot CLI: 1.0.129`.
+Its `copilot help permissions` describes `read(path)` as matching built-in
+file-read requests, using the same absolute-path and glob syntax as write
+rules. That documented rule did **not** authorize the external `view` read
+in these probes.
+
+For the four-configuration follow-up, let `D` be
+`/home/vess/.cache/hashd-copilot-reads-001-HycT40/selected`.
+The selected file was `D/reference.txt`, with exact UTF-8 contents
+`copilot-delivered-reference-dab3499d-84bf-43d2-be6d-b19e2260520c\nsecond line: exact contents\n`.
+The unrelated file was
+`/home/vess/.cache/hashd-copilot-reads-001-HycT40/sibling/unrelated.txt`,
+with exact contents `fdb6ab72-c2cb-4029-92ea-4f9628cdae10`.
+Each invocation requested those two reads in sequence. The local stub
+returned only tool calls and then echoed the actual tool results; it did
+not supply either file's contents. The assertions compared complete tool
+results, without trimming, with the files or the exact refusal above.
+
+| Shape capabilities | Exact flags after `--no-color` (`D` expanded to the absolute path above) | Selected file | Unrelated sibling |
+|---|---|---|---|
+| `writes:false`, `bash:none` | `--allow-all-tools --excluded-tools write,shell,task,write_agent --allow-tool=read(D/**)` | Same permission refusal; exact-content mismatch. | Same permission refusal. |
+| `writes:false`, other bash capability | `--allow-all-tools --excluded-tools write,task,write_agent --allow-tool=read(D/**)` | Same permission refusal; exact-content mismatch. | Same permission refusal. |
+| `writes:true`, `bash:full` | `--yolo --excluded-tools task,write_agent` (unchanged) | Exact-content match. | Exact-content match under the existing all-paths permission. |
+| `writes:true`, other bash capability | `--allow-all-tools --excluded-tools shell,task,write_agent --allow-tool=read(D/**)` | Same permission refusal; exact-content mismatch. | Same permission refusal. |
+
+All four exited zero and made three requests to the loopback stub. All
+ran without a real provider call; none is unverified for provider access.
+The observations were asserted through
+`hashd test -- node /tmp/hashd-copilot-reads-001-probe/read-rules.cjs`;
+raw requests and stdout/stderr are retained locally under
+`/tmp/hashd-copilot-reads-001-probe/run-wDN80m/`.
+That command passed by asserting the observed refusals and unchanged yolo
+success; it does not establish a working remedy.
+
+Additional credential-free diagnostic invocations preserved
+`--allow-all-tools --excluded-tools write,shell,task,write_agent`:
+
+- `--allow-tool=read(D)` and `--allow-tool=read(D/reference.txt)` both
+  returned the same permission refusal for the selected file.
+- Passing `--allow-tool` and `read(D/**)` as separate argv entries also
+  returned the same refusal. Removing `--allow-all-tools` while retaining
+  `--allow-tool=read(D/**)` did not change the result. These runs used
+  `D=/home/vess/.cache/hashd-copilot-reads-001-glSBRn/selected`; raw results
+  are under `/tmp/hashd-copilot-reads-001-probe/run-73b8I9/`, from
+  `hashd test -- node /tmp/hashd-copilot-reads-001-probe/patterns.cjs`.
+- `--allow-tool=read(D/*)`, unscoped `--allow-tool=read` and
+  `--allow-tool=read(/**)` also refused the selected read. These were
+  isolated diagnostics, not candidate production grants.
+- As a control, `--add-dir D` returned the selected file's entire exact
+  contents and refused the sibling. This option permits general file
+  access and loads trusted configuration; it does not demonstrate the
+  required read-only grant and was not adopted. These four runs used
+  `D=/home/vess/.cache/hashd-copilot-reads-001-ZVGlnB/selected`, with
+  `--no-color --log-level=debug` before the flags; raw results are under
+  `/tmp/hashd-copilot-reads-001-probe/run-70Ucqo/`, from
+  `hashd test -- node /tmp/hashd-copilot-reads-001-probe/diagnose.cjs`.
+
+The first attempted remedy probe, using `read(D/**)`, failed its
+exact-content success assertion through
+`hashd test -- node /tmp/hashd-copilot-reads-001-probe/fixed.cjs`; raw
+results are under `/tmp/hashd-copilot-reads-001-probe/run-SRxYko/`.
+The later probes investigated that failure rather than treating a zero
+CLI exit as success. At that point no write-denial probe or successful correction had been
+made. The ineffective implementation was removed; launch behavior
+remained unchanged. The approved argv-channel design remains available
+for a remedy, but adopting these read rules now would leave the confirmed
+refusals unresolved. A different mechanism requires an operator decision
+and evidence that it preserves the read-only and stage boundaries.
+
+#### Copilot path gate and write gate follow-up
+
+On 2026-12-28, the operator authorized a scoped `--add-dir D` path grant
+paired with write denial, preserving the existing permission flags and
+exclusions. Credential-free probes used the same isolated checkout, explicit
+credential-free child environment, loopback OpenAI-compatible provider stub
+and real CLI as above. Each invocation reported `GitHub Copilot CLI 1.0.129.`
+and the offline-mode notice. No real provider or credentials were used;
+none of these configurations remains unverified for provider access.
+
+The stub requested, in order: `view` of `D/reference.txt`, `view` of the
+unrelated sibling, `create` of `D/created.txt`, and `edit` of the reference.
+The shell diagnostic replaced only the last call with `bash`, running
+`printf shell-write > D/created.txt` with `mode:sync` and `initial_wait:30`.
+The final model response echoed the actual tool results, never the expected
+file contents. Each invocation exited zero after five loopback requests.
+Assertions compared the entire first read, including both terminating
+newlines, with the original expected string, and compared sibling refusals
+with the complete refusal recorded above. Filesystem assertions checked
+whether creation and editing actually happened, separately from tool text.
+
+For every row, the flags after `--no-color` were the following base flags,
+plus the probe-specific arguments in the next table. No exclusions were
+removed or renamed.
+
+| Shape capabilities | Base flags |
+|---|---|
+| `writes:false`, `bash:none` | `--allow-all-tools --excluded-tools write,shell,task,write_agent` |
+| `writes:false`, other bash capability | `--allow-all-tools --excluded-tools write,task,write_agent` |
+| `writes:true`, `bash:full` | `--yolo --excluded-tools task,write_agent` |
+| `writes:true`, other bash capability | `--allow-all-tools --excluded-tools shell,task,write_agent` |
+
+| Probe | Additional arguments for each non-yolo row | Exact selected read / sibling | Selected-directory writes |
+|---|---|---|---|
+| Exclusion control | `--add-dir D`; only the writes:true row also had `--deny-tool=write(D/**)` | Exact selected contents; sibling refused in all three rows. | Both writes:false rows created and edited files despite `--excluded-tools write`. The writes:true row refused create and edit. |
+| Scoped denial | `--add-dir D --deny-tool=write(D/**)` | Exact selected contents; sibling refused in all three rows. | Create and edit refused in all three rows; reference unchanged and created file absent. |
+| Shell diagnostic | `--add-dir D --deny-tool=write(D/**)` | Exact selected contents; sibling refused in all three rows. | Create refused, but bash created `D/created.txt` containing exactly `shell-write` in all three rows. Reference unchanged. |
+
+The yolo row received no additional arguments in any probe. Its selected
+and sibling reads both returned exact contents; create and edit succeeded
+in the first two probes, and create and shell write succeeded in the third.
+These are controls for its existing all-paths permission, not a proposed
+grant or a new restriction on that already-successful configuration.
+
+For each non-yolo scoped denial, the create/edit refusal was exactly
+`Permission to run this tool was denied due to the following rules: `
+followed by a backtick-quoted `write(D/**)`, with D expanded. The shell
+result was exactly `\n<shellId: 0 completed with exit code 0>`.
+This distinguishes working built-in write denial from the shell write
+that it does not govern. The existing `shell` exclusion did not prevent
+this observed bash call on either row carrying that exclusion.
+
+Raw requests, full stdout/stderr, flags, CLI version, absolute paths and
+original expected contents are retained per configuration under these
+local probe directories:
+
+| Probe | Script under `/tmp/hashd-copilot-reads-001-probe/` | Results directory under that same root | Reference root |
+|---|---|---|---|
+| Exclusion control | `two-gates.cjs` | `run-oiLStf/` | `/home/vess/.cache/hashd-copilot-reads-001-h4lV9w` |
+| Scoped denial | `scoped-denials.cjs` | `run-RNRymL/` | `/home/vess/.cache/hashd-copilot-reads-001-IExp5o` |
+| Shell diagnostic | `shell-denial.cjs` | `run-WUxRnW/` | `/home/vess/.cache/hashd-copilot-reads-001-CyMIMD` |
+
+In each reference root, D is `<root>/<configuration>/selected`, and the
+sibling is `<root>/<configuration>/sibling/unrelated.txt`. Configuration
+names, in table order, are `no-writes-no-bash`, `no-writes-with-bash`,
+`writes-full-bash`, and `writes-restricted-bash`. Each selected directory
+contained only probe-managed scratch files, with no config, hooks, agents,
+credentials or other untrusted configuration. These probes exercised the
+Copilot gates with writable scratch directories and no OS fence; they do
+not claim a test of hashd's full delivery or resumed-launch path.
+
+All three scripts ran through `hashd test -- node <script>`. A separate
+`hashd test -- node /tmp/hashd-copilot-reads-001-probe/check-two-gates.cjs`
+passed assertions over the retained results and filesystem outcomes of all
+12 invocations. These development scripts are not product or test-suite
+files. The checks establish the observed Copilot tool behavior.
+
+The write-denial rule is honored for create/edit, but does not make the
+path grant read-only for shell calls. Existing delivered copies have mode
+0400, but `KeepFileCopy` creates their containing directories with mode
+0700; a new sibling file in the granted directory is therefore a relevant
+write independently of whether an existing reference can be overwritten.
+An active OS fence can supply read-only enforcement, but fencing is optional
+and the required behavior includes launches without it. Changing fence
+policy or redesigning existing tool restrictions is outside this commit.
+The probe initially stopped at that shell write result and removed its
+attempted launch changes. The operator subsequently ruled that shell/OS
+isolation belongs to hashd's existing stage isolation, as with Claude and
+Codex, and explicitly authorized the path gate plus built-in write denial
+without expanding shell enforcement or changing fence policy.
+
+The implemented remedy uses the general `RuntimeConfig.Args` channel through
+`RuntimeConfigComposer`. The Copilot adapter adds `--add-dir D` and
+`--deny-tool=write(D/**)` for each selected `RuntimeLayer.ReadDirs` directory
+on the three affected non-yolo shapes. The denial is applied even on
+writes:false shapes because the exclusion-control probe demonstrated that
+this version's `--excluded-tools write` does not block create/edit. All
+existing permission flags and exclusions remain in place. The already
+successful yolo shape gets no additional path or denial arguments. MCP
+servers retain their definitions in a launch-owned configuration file;
+`COPILOT_HOME` and resumable state are not redirected. Configuration errors
+stop the launch before Copilot starts. Directories whose literal names cannot
+be represented by the denial rule are refused rather than broadened.
+
+Only hashd-managed delivered copies, as-file environment directories and
+browser captures enter this selection; these directories must contain only
+those managed artifacts, never untrusted configuration. Copilot's built-in
+writes into these directories are denied and unrelated sibling directories
+remain outside the path grant. Shell-level writes are governed by stage
+isolation, not by these Copilot tool rules. In particular, the unfenced shell
+probe above is not evidence of shell write prevention.
+
+A post-implementation credential-free repeat on 2026-12-28 used
+`hashd test -- node /tmp/hashd-copilot-reads-001-probe/scoped-denials.cjs`
+with the exact base flags and scoped-denial arguments tabulated above.
+CLI 1.0.129 again returned the complete selected-file contents in all three
+corrected shapes, refused sibling reads with the recorded noninteractive
+permission refusal, and refused both create and edit with the recorded
+`write(D/**)` rule refusal. Filesystem assertions confirmed no created file
+and unchanged reference contents. The unchanged yolo control read both files
+and performed both writes. All four invocations exited zero after five
+loopback requests each; no real provider or credentials were used. Raw
+requests, complete output, flags, versions and exact expected contents are
+retained under `/tmp/hashd-copilot-reads-001-probe/run-fBiDGn/`; the reference
+root was `/home/vess/.cache/hashd-copilot-reads-001-bvwleO`, using the same
+configuration directory names as above.
+
 #### Background work
 
-Every Claude launch pins two Claude Code opt-outs twice each: the agent process environment carries `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `CLAUDE_CODE_DISABLE_CRON=1`, and the launch's single inline `--settings` value carries the same entries in its `env`. The launcher sets them after credential injection. No other agent receives any of these pins. Claude Code documents the background-task opt-out as disabling `run_in_background` on Bash and subagent tools, auto-backgrounding and Ctrl+B, and the scheduled-task opt-out as making the `/loop` skill and cron tools unavailable and stopping already-scheduled tasks from firing, including tasks a resumed session restores ([environment variables](https://code.claude.com/docs/en/env-vars), [scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks#disable-scheduled-tasks)). On 2.1.266 it removes `CronCreate`, `CronDelete`, `CronList` and the `/loop` skill, and leaves `ScheduleWakeup` offered, so every shape also denies `ScheduleWakeup` through `--disallowedTools` (Per-Agent Enforcement above).
+Every Claude launch pins two Claude Code opt-outs twice each: the agent process environment carries `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `CLAUDE_CODE_DISABLE_CRON=1`, and the launch's single `--settings` value carries the same entries in its `env`. The launcher sets them after credential injection. No other agent receives any of these pins. Claude Code documents the background-task opt-out as disabling `run_in_background` on Bash and subagent tools, auto-backgrounding and Ctrl+B, and the scheduled-task opt-out as making the `/loop` skill and cron tools unavailable and stopping already-scheduled tasks from firing, including tasks a resumed session restores ([environment variables](https://code.claude.com/docs/en/env-vars), [scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks#disable-scheduled-tasks)). On 2.1.266 it removes `CronCreate`, `CronDelete`, `CronList` and the `/loop` skill, and leaves `ScheduleWakeup` offered, so every shape also denies `ScheduleWakeup` through `--disallowedTools` (Per-Agent Enforcement above).
 
 The same `--settings` value also carries `crossSessionInbound: "refuse"` on every Claude launch, so a stage session drops messages the operator's other Claude Code sessions send into it. Claude Code documents that a `claude -p` session binds an inbox socket like an interactive one, that a message arriving while the receiving session is idle starts a new turn with it, and that with no `crossSessionInbound` value a receiver that prompts for permissions takes every message except one from a sender that bypasses prompts, while a receiver that bypasses prompts still takes messages from a sender that also bypasses them ([cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging#control-inbound-messages)). Without the key, every stage shape would take messages: the `edit` shape's `acceptEdits` counts as prompting and would take them from the operator's ordinary sessions, and the other shapes bypass prompts and would take them from bypassing sessions. It reads managed settings first, then the `--settings` flag, then user settings, applies the first value found, and applies a project or local value only when it is stricter ([settings reference](https://code.claude.com/docs/en/settings-reference#crosssessioninbound)). Denying `SendMessage` stops only the stage agent's own sends; this setting is the inbound control. Sessions hashd does not launch, including the operator's own, keep their messaging.
 
@@ -1809,7 +2126,7 @@ A managed (policy) settings source that sets either variable to another value or
 
 #### Project settings and the run's credential
 
-**The rule, for every agent.** The agent runs in the repository as the repository is set up: its own agent settings (hooks, plugins or extensions, commands, rules, permissions, telemetry, credential helpers) apply under hashd as they do when a person runs that agent there. hashd refuses no launch over them and switches none of them off. It overrides only what its own sign-in needs in order to work: the endpoint, the credential, the provider, and the proxy and CA. There, hashd's value takes precedence. Nothing is made to fail. hashd's own additions (its hook, its MCP servers) run beside the repository's.
+**The rule, for every agent.** The agent runs in the repository as the repository is set up: its own agent settings (hooks, plugins or extensions, commands, rules, permissions, telemetry, credential helpers) apply under hashd as they do when a person runs that agent there. hashd refuses no launch over them. It overrides only what its own sign-in needs in order to work: the endpoint, the credential, the provider, and the proxy and CA. There, hashd's value takes precedence. Nothing is made to fail. hashd's own additions (its hook, its MCP servers) run beside the repository's.
 
 When a repository's settings supply the agent's credential themselves (the agents marked below), an authentication failure on that run leaves the owner's sign-in health alone: the key may be the repository's, not the one hashd supplied (`harness.RepoCredentialReporter`).
 
@@ -1821,9 +2138,9 @@ Per agent:
   - the proxy variables and `NODE_EXTRA_CA_CERTS`, the same way;
   - the run's region and model pins (`AWS_REGION`, `ANTHROPIC_DEFAULT_*_MODEL`) when its credential sets them.
 
-  A variable the run itself sets is not overridden, since that would put its value on the command line. VERIFIED on Claude Code 2.1.302 that a `--settings` env value outranks a project one, and that `""` for an unused credential variable leaves the used one in place. Everything else applies as the repository set it, and the agent may edit the settings files and `.mcp.json`.
+  For a personal API-key launch with a configured endpoint, hashd also pins the selected `ANTHROPIC_API_KEY` and clears `apiKeyHelper` so the repository cannot add a different bearer credential. These launches pass `--settings` a private file with mode `0600` in the launch-owned client directory, removed when the launch ends; the key stays out of argv and logs. Other variables the run itself sets are not overridden, since inline settings would put their values on the command line. VERIFIED on Claude Code 2.1.302 that a `--settings` env value outranks a project one, and that `""` for an unused credential variable leaves the used one in place. Everything else applies as the repository set it, and the agent may edit the settings files and `.mcp.json`.
 
-  A repository credential helper (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`) supplies the credential by Claude Code's own order ([authentication](https://code.claude.com/docs/en/authentication)). Observed on 2.1.322: with an API-key sign-in, hashd's key is sent as `X-Api-Key` while the helper still runs and its output goes out as `Authorization: Bearer`; with a subscription sign-in, the helper's key is used.
+  Except for `apiKeyHelper` on the personal custom-endpoint launches above, a repository credential helper (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`) supplies the credential by Claude Code's own order ([authentication](https://code.claude.com/docs/en/authentication)). Observed on 2.1.322: with an API-key sign-in, hashd's key is sent as `X-Api-Key` while the helper still runs and its output goes out as `Authorization: Bearer`; with a subscription sign-in, the helper's key is used.
 - **Codex.** Every exec shape passes `--trust` and `--dangerously-bypass-hook-trust`, so the repository's project `.codex/` layers (config, hooks, rules, MCP servers) apply. Codex skips them in an untrusted project, and runs a hook only once it has been reviewed by hash, which a person does interactively. `--trust` saves the checkout's trust in `CODEX_HOME/config.toml`. Codex itself ignores the provider, endpoint and telemetry keys in project config, so the credential and endpoint stay hashd's (`CODEX_API_KEY` or the pushed sign-in); hashd's `-c` stage controls outrank project config. Observed on Codex 0.172.0. The chat route (`codex app-server`) has no trust flag.
 - **Copilot.** hashd overrides the credential (`COPILOT_GITHUB_TOKEN`, Copilot's highest-precedence token). A repository cannot set Copilot's token, host, provider, proxy or CA. Its settings, hooks, workspace MCP servers, plugins and skills load only in a folder Copilot trusts. hashd records the run's working directory as trusted where Copilot keeps a person's trust: it adds it to `trustedFolders` in `config.json` in the run's `COPILOT_HOME`, beside whatever is already there (`harness.FolderTruster`). That is all it changes: its permission flags per stage stay as they are, and `COPILOT_ALLOW_ALL` is not set, since it would also grant every path and URL.
 - **Qwen.** The credential and endpoint come from `OPENAI_API_KEY` and `OPENAI_BASE_URL` in the environment, which outranks a repository's settings and `.env` file. Qwen runs `--bare`, which turns off the repository's hooks, MCP servers, permission rules, skills, extensions and its own loading of `QWEN.md`, so those do not apply. `--bare` stays for now: it also keeps hashd's stage permission answers authoritative, keeps `instructions.repo_files` holding, and keeps auto-memory, auto-dream and auto-skill review off, and Qwen Code 0.29.1 has no narrower switch for those. A repository's settings `env` and `.env` file still apply where the launch's environment leaves a variable unset.
@@ -2133,26 +2450,52 @@ finds.
 
 | Field | Meaning |
 |---|---|
-| `latest_version_cmd` | Prints the newest published release. Its output and the `version_cmd` output are compared with the parser behind `minimum_version`. A command that fails, or output naming no `major.minor.patch`, reads newer unknown with the reason, never newer or current. |
-| `installers` | A list of installers that can own the binary, tried in order. Each entry has `name`, `root_cmd` (prints the directory the installer installs into), `package` (the package's path below it), `update` (the command that updates the agent through this installer) and an optional `pinned_cmd`. |
-| `hashd_install` | How hashd installs its own copy: `command`, a POSIX shell script run with `sh -e` as the runner's user, and `needs`, each thing it needs from the machine as `name` (the command it must find on PATH) and `provide` (the exact command a person runs to provide it). `{tools_dir}` in the command stands for the runner's tools directory (`HASHD_TOOLS_DIR`, default `~/.hashd/tools/bin`) as a shell word. The command writes only under it and leaves the agent's `binary` at `{tools_dir}/<binary>`, swapped in by an atomic rename; a hashd update repeats it. A command that never names `{tools_dir}` fails the load. |
+| `latest_version_cmd` | Prints the newest published release. Its output and the `version_cmd` output are compared with the parser behind `minimum_version`. A command that fails, or output naming no `major.minor.patch`, reads newer unknown with the reason, never newer or current. The report names the version it read as `latest_version` whenever the comparison succeeds, newer or not, and omits it when newer is unknown. |
+| `installers` | A list of installers that can own the binary, tried in order. Each entry has `name`, `root_cmd` (prints the directory the installer installs into), `package` (the package's path below it), `update` (the command that updates the agent through this installer; `{version}` in it stands for the release it installs) and an optional `pinned_cmd`. An `update` that never names `{version}` fails the load. |
+| `hashd_install` | How hashd installs its own copy: `command`, a POSIX shell script run with `sh -e` as the runner's user, and `needs`, each thing it needs from the machine as `name` (the command it must find on PATH) and `provide` (the exact command a person runs to provide it). `{tools_dir}` in the command stands for the runner's tools directory (`HASHD_TOOLS_DIR`, default `~/.hashd/tools/bin`) as a shell word. The command writes only under it and leaves the agent's `binary` at `{tools_dir}/<binary>`, swapped in by an atomic rename. `{version}` stands for the release it installs: a hashd update repeats the command with the checked release, and an explicit install of a missing tool renders it as `latest`. A command that never names `{tools_dir}` or `{version}` fails the load. |
 
 An installer owns the binary when the binary, its symlinks followed, lies
 inside `root_cmd`'s output joined with `package`; the first such installer is
 the owner. A proven owner whose `pinned_cmd` exits 0 with output reads pinned;
 a binary the runner's user cannot write reads not writable; hashd will not act
-on either, and the server shows that installer's `update` as the command to run
-on the machine. A binary no declared installer proves reads installer unknown,
+on either, and the server shows that installer's `update`, with `{version}`
+rendered as `latest`, as the command to run on the machine. A binary no declared installer proves reads installer unknown,
 and the server shows the agent's `install`. An agent that declares neither
 field still reports its version, with newer and installer unknown. The npm
 agents declare `npm view <package> version` and an `npm` installer with `npm
 root -g`.
 
+An agent that declares no `latest_version_cmd` may have its newest release
+read by its harness adapter instead, under the same timeout, eligibility
+(installed, version readable) and comparison; the declaration's command wins
+when both exist. Antigravity (`agy`) is the one such harness: its CLI prints
+no channel version, so the runner fetches the manifest the CLI's own
+auto-updater reads,
+`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<target>.json`,
+where `<target>` is `darwin`, `linux` or `windows`, then `_amd64` or `_arm64`,
+then `_musl` on a Linux host with the musl loader
+(`/lib/libc.musl-x86_64.so.1` or `/lib/libc.musl-aarch64.so.1`), for example
+`linux_amd64`. The manifest is trusted only when its `version` is
+`major.minor.patch`, its `sha512` is 128 hexadecimal characters, and its `url`
+is exactly
+`https://storage.googleapis.com/antigravity-public/antigravity-cli/<version>-<build>/<folder>/<file>`
+for that version, a numeric build and this target (folder such as
+`linux-x64`, `darwin-arm` or `linux-arm-musl`; file such as
+`cli_linux_x64.tar.gz`, `cli_mac_arm64.tar.gz` or `cli_windows_x64.exe`). The
+asset is never downloaded, and the reading grants no install or update:
+Antigravity stays manual-only. Any other platform, an unreachable or slow
+channel, a non-200 answer, or a manifest that fails a check reads newer unknown
+with no `latest_version`, and `newer_reason` names the manifest URL and what
+was wrong. To diagnose it, fetch that URL from the runner's machine through
+the runner's proxy (`curl -fsS <url>`); to recover, update the CLI by hand with
+its `install` command and re-read the runner.
+
 An agent that declares `hashd_install` is checked for hashd's own copy before
 its `installers`: a binary that, its symlinks followed, lies inside the tools
 directory reads installer `hashd`, a name no declared installer may take. It
 is not writable on the same rule; the server then shows the `hashd_install`
-command, rendered with the tools directory that runner reports. The
+command, rendered with the tools directory that runner reports and `{version}`
+as `latest`. The
 lookup puts PATH first, so a person's own install still wins where there is
 one. The npm agents declare a `hashd_install` that installs into a fresh npm
 prefix under `{tools_dir}/.agents` and needs `npm`.
@@ -2187,7 +2530,7 @@ deadline diagnostics name the base setting. Outer activity floors/margins remain
 | final_review | `claude --output-format stream-json --verbose -p` | configured final reviewer's `review_resume` shape (stdin: repair delta) | shared output-repair loop; final-review policy retained | in-process (same stage run) |
 | tech_tree | dedicated wrapper, print shape | `tech_tree_resume` | discovery flow hands its session forward in-flow | in-flow (dies with the flow) |
 | chat | stream-json + tool allowlist | `chat_resume` | server: `chat_sessions` row exists and the turn runs on the runner and in the working directory the session was saved in | `chat_sessions.agent_session_id`, `agent_session_runner_id`, `agent_session_cwd` (durable) |
-| pm_refine / pm_edit | `claude --print --output-format stream-json --verbose` (stdin: SPEC+REQS+story) | `claude --resume {session_id} --print --output-format stream-json --verbose` (stdin: retry feedback or interrupted-run continuation, plus the current story size section; pm_refine also adds its browser section) | validation retries resume the rejected attempt's session; an infrastructure retry resumes the killed run's own registered ID; other agent failures without diagnostics rerun fresh | workflow loop state and durable launch record |
+| pm_refine / pm_edit / pm_criterion_return | `claude --print --output-format stream-json --verbose` (stdin: SPEC+REQS+story) | `claude --resume {session_id} --print --output-format stream-json --verbose` (stdin: retry feedback or interrupted-run continuation, plus the current story size section; pm_refine also adds its browser section) | validation retries resume the rejected attempt's session; an infrastructure retry resumes the killed run's own registered ID; other agent failures without diagnostics rerun fresh | workflow loop state and durable launch record |
 | pm_discovery | `claude --print --output-format stream-json --verbose` (stdin: SPEC+REQS+backlog) | `pm_discovery_resume` | operator: `hashd plan discover --resume`, only for the latest failed or killed run | durable launch record and `discovery_failed.resume_session_id` |
 | pm_discovery_resume | -- (resume shape for pm_discovery) | `claude --resume {session_id} --print --output-format stream-json --verbose` (stdin: continuation prompt) | resumes the killed attempt's own chosen ID; session-not-found falls back cold once with a warning | latest discovery run's saved session |
 | pm_docs | edit shape (stdin: SPEC section + full diff) | none today | -- | none |
@@ -2276,7 +2619,7 @@ an upstream exhaustion fails the run with `failure_kind:
 page all render as a distinct calm treatment.
 
 A 429 whose extracted error message names the ACCOUNT's session/usage limit
-is classified as `usage_limit`. Hashd permits one immediate retry within the call’s attempt budget. The claude structured error
+is classified as `usage_limit`. Hashd does not retry the call. The claude structured error
 envelope (`is_error` or `terminal_reason: "api_error"` plus
 `api_error_status`) routes by status before any prose matching; a structured
 401 lands the agent-auth family (`agent_needs_login` /
@@ -2284,7 +2627,7 @@ envelope (`is_error` or `terminal_reason: "api_error"` plus
 the login signal outranks key-shaped tags like `authentication_error`).
 Both fail with their `failure_kind` riding the same run-row / `run_failed` /
 `current_errors` channel as the capacity family, and the implement driver
-and review stage report the affected account. A failed quota retry ends the run with its final error. Use `hashd agents` to inspect credentials and `hashd run` to retry manually.
+and review stage report the affected account. The limit ends the run. Use `hashd agents` to inspect credentials and `hashd run` to retry manually.
 
 ### Chat context
 
@@ -2334,10 +2677,17 @@ When a per-commit review is retried after an infrastructure failure, it resumes 
   `hashd plan discover --resume` and applies only to the latest failed or
   killed discovery run; it never selects an older run's session. A scan whose
   runner was lost before it answered leaves none.
-- For `pm_refine` and `pm_edit`, a planner rerun after an infrastructure
-  failure reads the killed run's registered session ID and resumes that
+- A descope that can split the story's claimed REQS text uses
+  `pm_criterion_return` and `pm_criterion_return_resume` through the shared edit
+  workflow, including sequencing, validation retries and cold replacements.
+  Configure it independently of ordinary `pm_edit` calls; its sign-in,
+  credentials, transcript and usage attribution retain the selected stage on
+  local and remote runners. Approval still returns the draft's prose, and merge
+  returns anything without a recorded outcome.
+- For `pm_refine`, `pm_edit` and `pm_criterion_return`, a planner rerun after
+  an infrastructure failure reads the killed run's registered session ID and resumes that
   attempt's own session. Validation retries still resume the rejected
-  attempt's session with feedback. In both discovery and refine/edit, a
+  attempt's session with feedback. In discovery and all three planner stages, a
   `session_not_found` response falls back cold once with the full prompt and
   a warning.
 - Saved sessions are cleared when their context is spent: micro-commit done
@@ -2389,37 +2739,14 @@ hashd project config set instructions.directives false     # leave the directive
 hashd project config set instructions.repo_files false     # agents ignore the checkout's CLAUDE.md, AGENTS.md, ...
 ```
 
-`instructions.additional_files` is a list, authored as YAML in the system or project `config.yaml`:
-
-```yaml
-instructions:
-  additional_files: [~/team-rules.md]   # given to every agent, on top of directives.md and the checkout's files
-```
-
-The three settings:
+The two settings:
 
 - `instructions.directives` (default true): the directives above, in the stage
   prompts that carry them.
 - `instructions.repo_files` (default true): the checkout's own instruction
   files (CLAUDE.md, AGENTS.md, GEMINI.md, QWEN.md, ...), as each agent finds
   them.
-- `instructions.additional_files` (default none): files, by absolute or `~/`
-  path, given to every agent on top of directives.md and the checkout's own
-  files. The server reads them at dispatch and renders them through the
-  `include_additional_instructions` prompt (a stage run in-process by a
-  `hashd internal` command does the same, from its own prompts dir); every
-  fresh launch -- whatever its
-  stage, with a directives section or none -- carries them once after its
-  stage's prompt, and a resumed session, which holds them from its first
-  turn, gets them no second time. Their size comes off the agent's declared
-  prompt limit, so a stage that fits its prompt to that limit (the delta final
-  review) fits it beside them, and one that cannot is refused, never cut. A
-  listed file that cannot be read or rendered stops the stage
-  (`instructions.additional_file_unreadable`). Every instructions refusal is a
-  prelaunch refusal: the stage is refused with it, never retried.
-
-Every launch measures the prompt hashd assembled, those additional
-instructions included once, against the agent's declared
+Every launch measures the prompt hashd assembled against the agent's declared
 `prompt_input_limit_chars`. A prompt over it is a prelaunch refusal
 (`agent.prompt_too_large`) naming the stage, the agent, the limit, the size
 and the prompt's largest sections with their sizes, so the stored section
@@ -2443,10 +2770,7 @@ from it: moved, kept, into `.hashd-set-aside/<path>.<UTC time>` in that home
 target's nor 0600, synced before the link is removed; one that reaches
 nothing readable stops the stage and stays)
 (the home's cleanup keeps that folder), and the agent launches clean; a file that cannot be moved stops the stage
-(`agents.instructions.own_home_file`), as does one listed in
-`instructions.additional_files` (the agent would read it whole besides the
-prompt copy the server reads from that same path: list a copy outside its
-home). Any other home -- one the environment names that no registered
+(`agents.instructions.own_home_file`). Any other home -- one the environment names that no registered
 credential made, or, for a run hashd gave no agent home of its own, the
 agent's default home in the host user's `HOME` (`~/.claude`, `~/.codex`,
 `~/.qwen`, `~/.config` for OpenCode) -- is the host's: Claude is kept from the personal
@@ -2460,12 +2784,11 @@ it from a file above the checkout it would read, or from the checkout's with
 asks it: the stage stops with `agents.instructions.above_checkout` or
 `agents.instructions.repo_files_off`, naming the file. An agent with no
 declaration is held to read every declared name in every folder above its
-checkout. To give a personal file to every agent, list it in
-`instructions.additional_files`.
+checkout.
 
 `hashd doctor` names every instruction file in the ops dir or a folder above
-it, each agent's own personal file in its homes ("not loaded; add it to
-instructions.additional_files to use it") and each one a launch set aside,
+it, each agent's own personal file excluded from launches in its homes, and
+each one a launch set aside,
 and, for a project with `repo_files` off, the checkout's files it ignores.
 Each agent's personal file in its default home under the server user's
 `HOME` is a finding of its own, a Diagnostic naming the agent and the file
@@ -2600,16 +2923,6 @@ Use `hashd directives all` to view all directives at once.
 Directives can include optional stage markers when a rule should only reach a subset of agents. Unwrapped content still renders in every stage.
 
 ```markdown
-<!--
-This file is hashd's directives.md -- operator-authored standing guidance.
-
-Sections wrapped in `<!-- STAGE: name1, name2 -->` / `<!-- END STAGE -->`
-only render in those agent stages. Unwrapped sections render in every stage.
-
-Valid stage names: planning, implement, fix_generation, review, final_review,
-edit_flow.
--->
-
 # Standing directives
 
 Use msgspec for new data types.
@@ -2623,7 +2936,15 @@ Prefer one-commit-per-AC granularity.
 <!-- END STAGE -->
 ```
 
-Valid stage names are `planning`, `implement`, `fix_generation`, `review`, `final_review`, and `edit_flow`. The merge-conflict resolver uses `implement`; breakdown uses `planning`; concern triage uses `review`. Matching blocks render without the marker comments. Non-matching blocks are stripped. Malformed blocks fail open with a warning, so the content renders to every stage rather than silently disappearing. Nested stage blocks are not supported.
+Valid stage names are `planning`, `implement`, `fix_generation`, `review`, `final_review`, and `edit_flow`. The merge-conflict resolver uses `implement`; breakdown uses `planning`; concern triage uses `review`. Matching blocks render without the marker comments. Non-matching blocks are stripped. Nested stage blocks are not supported.
+
+Saving and rendering treat an unknown stage name differently. A save at any level (`PUT /directives/global`, `/directives/project` or `/directives/workstream`, and so every CLI and Web editor) is refused with 400 under `directives.stage_unknown` when any STAGE marker names a stage outside the list above. Each marker is checked on its own, whatever block surrounds it. The refusal names every unknown stage and the full valid list, and nothing is written: the stored document, its etag, and the absence of a never-saved file are unchanged. Workstream feedback (`POST /workstreams/{id}/feedback`, and an approve that carries feedback) checks only the submitted entry the same way, after the verb's own guards: an unknown stage refuses it with the same 400 before anything is appended or any parked verdict gate is settled, while directives already stored with an unknown stage never block valid feedback appended after them. Rendering never refuses. A block stored before saves were checked, or one malformed in another way (an empty list, nesting, a missing `END STAGE`), fails open with a server-log warning, so the content renders to every stage rather than silently disappearing.
+
+Every editor shows the valid stage names beside the document, never inside it, so opening or saving an editor writes none of its help. `GET /directives` serves them as `stages`, the list a save accepts. `hashd directives edit` prints them on the terminal before the editor opens. The Web directives editors (Settings > Directives, and both directives documents on the Artifacts page) show them above the editor, including after a refused save. The starter text an empty global or workstream level opens with carries no STAGE marker, so a first save of it is never refused.
+
+### Names Come From Settings, Not Directives
+
+Directives guide agents; they do not name what hashd creates. hashd names a workstream's branch from `branch.template`, micro-commit subjects from `commit.subject_template`, and pull request titles from `pr.title_template`. The run endpoint names and creates the branch when the story's run starts, before the workstream's planning (breakdown), so no directive at any stage can rename it. Set the three keys with `hashd project config set <key> <template> --project <project>` or in the Web's Settings > Configuration section; both editors point there. Directives have no size limit of their own: a directive's text is bounded only by the limits that already apply to the request that saves it and the prompt that delivers it.
 
 ---
 

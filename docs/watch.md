@@ -57,6 +57,27 @@ collapsed children receive no key; header-only Arcs keep a key and open their Ar
 | `A` · `C` · `/` · `?` | artifacts (view SPEC, view/edit REQS) · chat · command palette · help |
 | `q` | quit |
 
+### Switching project
+
+`Ctrl+j`, or **Switch project** in the command palette, lists the first nine
+projects you can see, the current one marked `*`; press a project's number to
+switch, or `Esc` to stay. From Reports, History, Notifications, Fleet or Plan
+the switch opens the chosen project's same screen, over its Dashboard so `Esc`
+returns there (Dismissed suggestions over its Plan), carrying no selection, and
+History clears that project's unread count; from any other screen, including a
+story's or workstream's detail even when the project has the same id, it opens
+the chosen project's Dashboard. `Esc`, the current project, or a project that
+cannot be opened leaves the screen, the saved project and the event stream as
+they were, a refusal shown with its Diagnostic. Under each project is its activity from
+`GET /projects/{name}/activity`, read for every listed project at once:
+`needs you`, `running` and `failed`, zeros shown as zeros, with any warning the
+server sent beside them in full. A project whose activity cannot be read says
+`activity unavailable` above the server's Diagnostic, so an unknown never reads
+as zero. Choosing never waits on these reads, and a project whose read failed
+is chosen like any other. A project list that cannot be read is reported with
+its Diagnostic and no list opens. A TUI opened on a selected server offers only
+the project it was opened on, so there is nothing to switch to.
+
 ### Graph strip
 
 When the terminal has room, a shallow strip of three compact panels sits above the lists — **Tokens**, **Stories**, then **Activity**. Each panel is a title line over its figures, drawn at the width and height the strip gives it; the lists stay the Dashboard's main content. As the terminal narrows, the strip drops the panels that no longer fit, Activity first and then Stories; Tokens stays while the terminal holds its own minimum width, and below that the strip is hidden whole. The owner filter (`o`) changes no panel.
@@ -89,7 +110,7 @@ Each workstream row carries an activity line: eight Braille cells of its tokens 
 
 Every panel shows a loading state until its first read, an empty state when its window counted nothing — `no agent calls in the last 24 hours`, `no story running in the last 24 hours`, `no agent calls in the last 24 hours`, each naming the window shown — and an unavailable state with the reason when a read fails; for Activity, a server too old to group the window by activity is one of those reasons. They read when the strip is shown (on opening the Dashboard, with `Ctrl+g` or `Ctrl+r`, when room returns, and on returning to the Dashboard), after the event stream reconnects, and every 30 seconds while shown. None reads while graphs are hidden, the terminal has no room for them, another screen or dialog is on top, or the event stream is disconnected.
 
-When the read shown carries notes, that panel's title line shows a marker and `?` lists them in full under the panel's name. Tokens notes a token-semantics warning, and the workstreams whose calls could not be read — the one case where its totals leave whole workstreams' calls out; its third note, calls whose timestamp could not be read, belongs to an unbounded window and so never reaches a bounded read. Stories carries no warning field, so its marker means a coverage count: intervals with no recorded end, or workstreams with counted work and no linked story. Activity notes a token-semantics warning, calls whose timestamp could not be read or was zone-less and read as UTC, and the calls whose agent time or token terms the window's own totals are missing, since those totals are what every share divides by. `?` also lists Activity's rows whole, since a shallow strip can cut them, and the full reason while a panel is unavailable. A panel too narrow for its figures says in one line how many cells they need.
+When the read shown carries notes, that panel's title line shows a marker and `?` lists them in full under the panel's name. Tokens notes a token-semantics warning, and the workstreams whose calls could not be read — the one case where its totals leave whole workstreams' calls out; its third note, calls whose timestamp could not be read, belongs to an unbounded window and so never reaches a bounded read. Stories carries no warning field, so its marker means a coverage count: intervals with no recorded end, or workstreams with counted work and no linked story. Activity notes a token-semantics warning, calls whose timestamp could not be read or was zone-less and read as UTC, and the calls whose agent time or token terms the window's own totals are missing, since those totals are what every share divides by. `?` also lists Activity's rows whole, since a shallow strip can cut them, and the full reason while a panel is unavailable. A panel too narrow for its figures says in one line how many cells they need. A panel with no room for its body (zero or fewer cells wide or tall below its title line) draws nothing there.
 
 The strip carries its own control: `[ctrl-g]raphs`, at the right of the status line under the header. Clicking it does what `Ctrl+g` does — hide or show the strip for the rest of the session. The footer has no entry for it. The strip and its control remain available while Tokens fits and the terminal is tall enough for the strip: on a terminal too short for it, or too narrow for Tokens, both hide; when room returns, the control reappears and the strip comes back unless you hid it with `Ctrl+g`.
 
@@ -109,6 +130,8 @@ becomes code — grooming a Story, or intervening while it is being planned.
 | `v` | view the full story |
 
 Once you press `G`, the work moves to Workstream Detail.
+
+When outbound tracker notes fail or are left unconfirmed, Story Detail (and the Arc proposal workspace when a proposal holds the story) shows a **Tracker notes** section with each outstanding note's destination, failure reason, structured diagnostic, and complete text. Navigate to a note's **Copy**, **Retry** or **Dismiss** button with `Tab` / `Shift+Tab` and press `Enter` (or click) without any extra keybinding; each acts on that one note only, never on its siblings on the same tracker item. **Copy** copies the exact original note body through the shared terminal/tmux clipboard. **Retry** (shown only when the server offers `retry_story_notes`, which it withholds while a retry for the story is running) asks the server to check the tracker first and post the original note only when the tracker confirms it is absent: a note already present is resolved without a second post, and a note whose check is inconclusive or whose post fails or stays unconfirmed remains listed with its current reason. The toast reports only that the retry was accepted, or the refusal's full diagnostic; the note stays listed until the server records its outcome and the view refreshes. **Dismiss** (shown only when the server offers `dismiss_story_notes`) clears only that note in hashd without posting to any tracker. Check any note marked **unconfirmed** on its tracker before reposting by hand, because it may already be present there.
 
 ## Workstream Detail — drive the work
 
@@ -399,9 +422,15 @@ preselects the only one; when another story source is not set up, a single
 of naming unconfigured connectors or their reasons. It opens on the chosen
 story source's default listing -- its
 declared default filters are shown, filled in and editable -- and lists at
-once; search text and filters narrow it. `Enter` previews, `Space` selects the
-highlighted item (selection survives paging and searches), `Ctrl+Enter`
-imports the selection and lists each item's outcome, `Esc` goes back. Items
+once; search text and filters narrow it, and `Alt+M` fills in the filters for
+your own open work. Under each title the list shows the item's type, state,
+assignee and last change as far as the tracker gives them, and where the
+tracker offers more than one order, a control above the list picks it.
+`Enter` opens the item under the list, as planning reads it, with its files
+beside it in the same menu; `Space` selects the highlighted item, or the open
+one while its text has focus (selection survives paging and searches).
+`Alt+I` or `Ctrl+Enter` imports the selection and lists each item's outcome,
+and `Esc` goes back. Items
 already imported in the project are shown with the record that imports them
 and cannot be selected. Reaching the last row loads the next page.
 
@@ -460,6 +489,170 @@ expands or collapses a long row.
 
 See the [scope lifecycle](../WF.md#story-scope-management).
 
+### Manual split and shared delivery
+
+Splitting criteria into a new story has no key of its own: choose **split
+criteria…** from the command palette (`/`). It is listed only while the server
+offers the story's `split` action, and not while a split is already being
+prepared; a withheld split refuses with the server's reason.
+
+The split asks three things in turn, and `Esc` on any of them sends nothing:
+
+1. the 1-based positions of the criteria the new story takes (`2,3`), with the
+   active criteria listed by position;
+2. the new story's title;
+3. its **shared delivery branch**, optional. A branch you enter is always the
+   split's own selection, whether or not the project suggests feature branches,
+   and it takes precedence over the delivery target the story already carries.
+   Left empty, the split delivers to that target. Only when the story carries
+   no target, the field starts with the server's suggested feature branch: submit
+   it, edit it, or clear it to split without a shared branch. Nothing is chosen
+   for you, and the workstream base branch is never taken as the target.
+
+   The branch is asked only while the server offers `preview_split_delivery`.
+   While it is withheld (another delivery preview of the story is running, say),
+   a story carrying a delivery target is refused with the server's reason, and
+   any other story is split without a shared branch, with that reason shown.
+
+With no branch, the split is sent as it always was. With one, the server first
+previews it for exactly the positions and title given, and the preview is shown
+whole in a scrollable review: the narrowed original, the new story, the
+repository each would run in, the tip of each branch that is reused and the
+verified integration branch each missing one would be created from. A preview
+recorded for other inputs is refused. When any repository lacks the branch, one
+confirmation (`y`/`n`) covers creating it on every such repository, an inherited
+target included; when every repository has it, nothing needs confirming, and `a`
+in the review applies the split while `Esc` sends nothing.
+After confirmation each missing branch is created, and the split is sent, with
+the selected branch as its `base` (an inherited target is not sent), only once
+every creation is verified. Progress and each outcome show as notices while you
+keep working.
+
+Declining, or any failed or incomplete preview or creation, leaves the split
+unapplied and never falls back to an ordinary split; failures are shown whole,
+every diagnostic in order. Branches already created stay on their origin:
+choose **split criteria…** again to preview afresh, which finds them reused and
+creates only what is still missing.
+
+Just before the split is sent, the story is read again. If its criteria are no
+longer the ones the positions were chosen from, or, when no branch was selected
+for the split, its delivery target is no longer the one reviewed, nothing is
+split and you are asked to split again and review afresh. Nothing is sent once
+you have left the story, and no review or failure of it opens over the screen
+you went to; the split always applies in the project it was reviewed in.
+
+When the split request's answer is lost (the server became unreachable or
+failed after accepting it), the split may have been applied: it is reported as
+**not confirmed**, with the failure's own text, and the story is read again.
+Check the refreshed criteria before splitting again, since positions name the
+criteria as they stand now.
+
+### Arc approval and shared delivery
+
+Approving a ready Arc proposal is still the proposal review's `A`: its
+confirmation shows the proposal and the server's note on what approval does,
+word for word. Confirming (`y`) asks one more thing, the **shared delivery
+branch** for the Arc's children, and it works like the manual split's branch
+entry above. A branch you enter is the approval's own choice and takes
+precedence over the delivery target the story carries. Left empty, the approval
+delivers to that target. Only when the story carries no target, the field starts
+with the server's suggested feature branch. `Esc` sends nothing. With no branch,
+the approval is sent as it always was.
+
+The branch is asked only while the server offers `preview_split_delivery`.
+While it is withheld (another delivery preview of the story is running, say),
+a story carrying a delivery target is refused with the server's reason, and
+any other story is approved without a shared branch, with that reason shown.
+
+With a branch, the server previews it for the proposal the confirmation
+showed, named by the execution that stored it. The review lists every proposed
+child by its proposal key with the repository it would run in, and each
+repository's reused tip or the integration branch a missing branch would be
+created from. Confirmation, creation, failures and notices are the same as the
+split's. The approval is sent only after every creation is verified, with the
+entered branch as its `base` (an inherited target is not sent).
+
+Just before any ready approval is sent, with a branch or without, the story is
+read again. If the proposal under review was replaced (a revision stored a new
+one, say), the approval is no longer offered as you confirmed it (its note
+changed, say), or an inherited target changed, nothing is sent. Approve again
+to review afresh.
+
+An application that stopped is retried through the same `A`, labelled
+**Retry applying proposal**. The retry asks for no branch and sends no `base`:
+the server applies the delivery the approval recorded.
+
+### Breakdown answers and shared delivery
+
+A pending breakdown proposal is answered with `a`, like any other question.
+Use Story Detail for the story, or Workstream Detail for its workstream. The
+answer form shows the proposal beside any other questions. When the answer you
+submit decides that proposal, the screen asks for the **shared delivery
+branch** before it sends the answer. The entry works like the manual split's
+entry above, and it is asked only while the story's read offers
+`preview_split_delivery`. In Workstream Detail the branch is asked only when a
+fresh snapshot shows that the server routes the answer to the linked story
+(`answer_routes_to_story`). If the server no longer routes it there (the
+proposal was decided while the form was open), the answer is not sent: it was
+written for that proposal, not for the workstream's other questions. A routing
+read that fails is shown whole, and nothing is sent. When the row is withheld (another delivery preview of
+the story is running, say), no branch is asked: a story carrying a delivery
+target still has that target previewed, since an applying answer would
+deliver to it, and any other story's answer is sent without a branch.
+Recovery answers, such as **Finish split scope**, never ask for a branch.
+
+The screen does not interpret the answer. With a branch, the server previews
+the delivery for the proposal the form showed and for your answer exactly as
+written:
+
+- **An answer that applies nothing.** If the server reads the answer as a
+  rejection, a revision or a request for an Arc, the answer is sent without a
+  branch and nothing is created. This holds when the branch was the story's
+  delivery target or the suggestion the field started with, submitted
+  unchanged. The server reads the answer before it refuses a running preview,
+  so this holds while the row is withheld too. The story is still read again
+  first, as below.
+- **A branch you typed.** If you typed a branch, the server's refusal is shown
+  whole and nothing is sent.
+- **Any other preview failure.** The answer is stopped. It is never sent
+  without its delivery.
+
+Otherwise the review, the single confirmation for missing branches, creation
+and failures are the same as the split's.
+
+Answering a proposal and creating a branch are separate permissions. Confirming
+the branch only creates the branch. It does not answer the proposal, and the
+answer's own admission is still the server's.
+
+Before the answer is sent, with a readied branch, with none, or after the
+server read it as applying nothing, the story is read again. If that proposal
+is no longer the pending one (a revision stored another while the branch entry
+was open, say), nothing is sent. Nothing is sent either if a readied answer's
+inherited delivery target, or the absence of one, has changed. The answer
+still goes through the route you answered from. The workstream route keeps a held workstream's hold. The only
+addition to the request is `base`, set to the entered branch. An inherited
+target is not sent.
+
+Cancelling before the answer is submitted (`Esc` on the branch entry,
+declining creation, or leaving the screen) sends nothing and leaves the
+proposal pending and answerable with `a`. When the answer is stopped before
+submission for any other reason (a preview failure, or a re-read showing the
+proposal answered or replaced), nothing is submitted either, but read the
+current questions again before answering: the proposal may no longer be
+pending. Branches that were already created stay, and they are previewed as
+reused next time. `a` is refused from the moment the answer is submitted until
+its request settles, the routing read and the delivery included.
+
+A submitted answer whose request fails may already have been applied, in whole
+or in part. Its Diagnostic is shown whole in a scrollable view, every recovery
+step in order; follow it rather than answering again (an accepted proposal
+whose REQS write failed, for example, says how to finish it). Most breakdown decisions start no story edit: applying and rejecting
+finish in the request, a revision starts a plan split and an Arc-shaped yes
+requests an Arc. After those, the screen is read again and its controls stay
+available. When the answer resumes the story edit, as a rejection does when it
+clears a deferred edit's last blocker, Story Detail waits for that edit, as it
+does for any answer that starts one.
+
 ## Document inspection and editing
 
 The TUI's read-only SPEC viewer can open server-resolved file references at the
@@ -478,3 +671,63 @@ the current protected document; historical content stays read-only. The editor
 reloads the configured document rather than saving a viewed historical revision.
 REQS defines requirements and retains WIP protection; SPEC saves document the
 implemented system without changing requirements or story acceptance criteria.
+
+## Tracker watches
+
+Open **Settings** from the Dashboard (`s`, or `/` command palette → Settings) and
+select a story-source connector under **Connectors → Tracker watches (yours)**
+with `Enter` to open the **Tracker watch** modal.
+
+Under **Turn on with**, choose the filter form for the watch:
+
+- **The watch as it stands** — keep the filter already in force.
+- **Declared filters** — enter values for the connector's declared filter fields.
+- **The watch default** / native query — offered when the connector declares them.
+
+For a declared filter whose connector provides a live choice source (`list_source`),
+move with `Tab` / `Shift+Tab` to its **Choose from tracker** button and press
+`Enter` (or click) to request fresh choices from the tracker. Opening the watch
+editor does not fetch choices on its own.
+
+- In the choice picker, move with the arrow keys and press `Enter` to select a
+  value, or `Esc` to cancel without changing unsaved input.
+- On a single-value filter, selecting replaces the editable input so you can edit
+  the value further.
+- On a multiple-value filter, selecting appends a separate editable line without
+  losing typed or previously picked entries. Request choices again to append more
+  values, or edit and add lines directly in the field.
+- Declared filters without a choice source, watch defaults, and native queries
+  remain direct entry.
+- If the tracker returns no choices, the screen reports that empty result
+  separately from a failure; if the lookup fails, the full server diagnostic
+  (including its body and ordered help steps) appears inline. In both cases, and
+  after cancelling the picker, unsaved input is preserved and you can continue
+  entering values manually.
+
+Press `Ctrl+r` to preview the chosen filter, `Ctrl+o` to turn the watch on with
+it, `Ctrl+n` to turn the watch off, or `Esc` to close.
+
+## Project config: connector settings
+
+Open **Settings** and select **Configuration: browse and edit every key** to
+open **Project config**. Each connector's configuration section is listed as
+`<section> — enter a setting (connector)`; press `Enter` on it to edit a setting
+within that section. Stored connector values are not loaded, and the value field
+stays masked.
+
+1. Type the setting key. When the connector declares a live choice source
+   (`list_source`) for that key, a **Choose from tracker** button appears.
+   Changing the key never fetches choices on its own.
+2. Move to **Choose from tracker** with `Tab` and press `Enter` (or click) to
+   request fresh choices from the tracker, read with your account where the
+   connector uses personal accounts.
+3. In the choice picker, move with the arrow keys and press `Enter` to select a
+   value, or `Esc` to cancel without changing what you typed. Selecting replaces
+   the value draft only; nothing is saved yet.
+4. Edit the value further if needed, then press `Ctrl+s` to save it through the
+   usual config path, or `Esc` to leave without saving.
+
+Keys without a choice source are typed directly. If the tracker returns no
+choices, the editor says so inline; if the lookup fails, the server's diagnostic
+appears inline in full. In both cases, and after cancelling the picker, the key
+and value you typed are kept, so you can enter the value manually.

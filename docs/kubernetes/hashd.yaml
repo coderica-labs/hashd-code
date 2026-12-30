@@ -1,0 +1,121 @@
+# Example Kubernetes manifest for running hashd-server.
+# Your team owns and maintains this file -- it is an example, not a hashd
+# release artifact. Replace the image reference and create the hashd-secret
+# Secret before applying. See docs/KUBERNETES.md.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hashd
+  labels:
+    app.kubernetes.io/name: hashd
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: hashd
+  ports:
+    # Whatever sits in front of this Service (Ingress controller, Gateway, or
+    # cloud load balancer) must reach port 1337 over TLS with HTTP/2.
+    - name: https
+      port: 1337
+      targetPort: https
+      protocol: TCP
+      appProtocol: https
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hashd
+  labels:
+    app.kubernetes.io/name: hashd
+spec:
+  serviceName: hashd
+  # Keep replicas at 1: hashd's pidfile supervisor runs over one ops directory
+  # and SQLite has a single writer.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hashd
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hashd
+    spec:
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hashd
+          # Replace with the image your team built from docs/kubernetes/Dockerfile.
+          image: registry.example.com/hashd:v0.12.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # Subdirectory of the mounted volume (/var/lib/hashd) so the
+            # built-in runner's sibling storage (/var/lib/hashd/ops-runner)
+            # persists on the same volume.
+            - name: HASHD_OPS_ROOT
+              value: /var/lib/hashd/ops
+            # 32-byte base64-encoded store key. Keep this Secret safe: backups
+            # do not hold it when HASHD_SECRET_KEY is used.
+            - name: HASHD_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hashd-secret
+                  key: secret-key
+          ports:
+            - name: https
+              containerPort: 1337
+              protocol: TCP
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/hashd
+          # Exec probes verify TLS against hashd's persisted CA over HTTP/2.
+          # Do not use httpGet probes: Kubernetes httpGet speaks HTTP/1.1 and
+          # skips TLS verification, and hashd-server refuses HTTP/1.1.
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - curl -fsS --http2 --cacert "$HASHD_OPS_ROOT/tls/ca.crt" -o /dev/null https://127.0.0.1:1337/livez
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - curl -fsS --http2 --cacert "$HASHD_OPS_ROOT/tls/ca.crt" -o /dev/null https://127.0.0.1:1337/livez
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - curl -fsS --http2 --cacert "$HASHD_OPS_ROOT/tls/ca.crt" -o /dev/null https://127.0.0.1:1337/readyz
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 20Gi

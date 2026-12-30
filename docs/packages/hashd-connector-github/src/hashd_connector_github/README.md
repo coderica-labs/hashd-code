@@ -56,6 +56,15 @@ localhost, and its label is the stamp. Two or more labelled issues are refused,
 each named; link one by its number. Creating needs **write** access to issues
 and labels in the repository.
 
+**Arc children (#4417).** With **Create child work items** on
+(`hashd connector github configure --set create_children=true`, off by
+default), an approved Arc's stories are made sub-issues of the issue the Arc
+is linked to, and a story that depends on another is marked *blocked by* that
+story's issue, once both are linked. GitHub's relationships are read first and
+each is added only when missing; an issue that is already a sub-issue of
+another issue is refused, naming both, and never moved. Only direct
+dependencies are recorded, and no issue is created for one.
+
 ## Health Checks
 
 `hashd doctor` validates:
@@ -80,8 +89,8 @@ The backend uses the GitHub CLI for issue reads and setup checks:
 
 The connector host writes hashd's outbound story notes through
 `outbound.NoteBackend`: a comment, or a pull-request link carried as a comment,
-on an issue already attached to a story. Nothing else is reachable from it --
-no close, reopen or label change. A note is refused unless the repository this
+on an issue already attached to a story, and the Arc relationships above.
+Nothing else is reachable from it -- no close, reopen or label change. A note is refused unless the repository this
 connector resolves to (`REMOTE_SCOPE`, `https://<host>/<owner>/<repo>`) is still
 the one the issue was attached from, and `gh --repo` is pinned to that same
 host-qualified repository. A `gh` timeout is reported as possibly posted.

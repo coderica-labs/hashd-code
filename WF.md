@@ -28,7 +28,6 @@ stateDiagram-v2
 
     implementing --> implementing : start_impl (internal)
     implementing --> awaiting_human_review : await_review
-    implementing --> active : impl_complete (all commits done handled separately)
     implementing --> merge_conflicts : rebase_conflict
 
     awaiting_human_review --> active : reject (iterate)
@@ -40,8 +39,8 @@ stateDiagram-v2
 
     ready_to_merge --> final_review_with_concerns : final_review_concerns
     ready_to_merge --> merge_conflicts : rebase_conflict
-    final_review_with_concerns --> ready_to_merge : final_review_approve
-    final_review_with_concerns --> active : address_concerns (fix commit)
+    final_review_with_concerns --> ready_to_merge : approve
+    final_review_with_concerns --> active : reject (fix commit)
     final_review_with_concerns --> merge_conflicts : rebase_conflict
 
     ready_to_merge --> active : add_commit
@@ -83,7 +82,6 @@ stateDiagram-v2
     merge_conflicts --> merging : start_merge
     merge_conflicts --> resolving : start_resolve (AI)
     merge_conflicts --> ready_to_merge : all_commits_done
-    merge_conflicts --> merged : conflicts_resolved_and_merged
     merge_conflicts --> merge_test_failed : post_rebase_test_failed (re-run gate rebases cleanly, tests fail)
 
     resolving --> implementing : resolve_resume_run (interrupted runner gate resolved, or resolved and push failed; any origin when a verification failure schedules a FIX)
@@ -120,14 +118,12 @@ Both states indicate all micro-commits are complete. The difference is the final
 | `ready_to_merge` | APPROVE | Green light - no concerns |
 | `final_review_with_concerns` | CONCERNS | Human should review concerns before proceeding |
 
-**Approve over open findings needs confirmation:** Both states allow merge and edit; only `ready_to_merge` allows create PR. At `final_review_with_concerns` PR create is withheld and refused with one Diagnostic whose next steps are `hashd reject -f` and `hashd approve`, also when the workstream still holds a PR from a FIX round. At `final_review_with_concerns` approve is offered whenever a final review is recorded and no other work runs on the story. With every finding of the latest final review dismissed (each covered by a ruling `hashd workstream acknowledge <story> <review>#F<n>` records) it needs nothing more. With findings still open, the approve row carries a server-authored confirmation naming their count (`confirm`), and an approve request without `confirm_findings` (`hashd approve <story> -y`) is refused with one Diagnostic stating the count, naming every open finding and its text, and leading with `hashd approve <story> -y` before the per-finding `hashd workstream acknowledge` steps and `hashd reject -f`; nothing is recorded or moved. A confirmed approve resolves one ruling with source `approve` per finding still open before anything is written, and its dispatched continuation carries them (resolved, with the approving author and the approve's feedback as each ruling's reason) and records them as its first write, before any of its work -- provisioning, cycles, gates -- can end it: durably, as the continuation's own activity, so neither a handler that exits or fails after the dispatch nor a run that ends before its merge gate loses a ruling. A recording that exhausts its retries ends the run before any work and records a failed final-review outcome whole, whose Diagnostic names the unwritten findings and the recovery that finishes them by hand. Rulings are never recorded when the approve is refused or its dispatch definitely fails. The approve then takes the story through the merge gate as an approving final review does: the gate's full test run, its documentation commit, the same outcomes and ending stage, with no fix commit and no second final-review agent call. After the approve, reads take the approved review as approved, as they take a nit-only dismissal.
+**Approve over open findings needs confirmation:** Both states allow merge and edit; only `ready_to_merge` allows create PR. At `final_review_with_concerns` PR create is withheld and refused with one Diagnostic whose next steps are `hashd reject -f` and `hashd approve`, also when the workstream still holds a PR from a FIX round. At `final_review_with_concerns` approve is offered whenever a final review is recorded and no other work runs on the story. With every finding of the latest final review dismissed (each covered by a ruling `hashd workstream acknowledge <story> <review>#F<n>` records) it needs nothing more. With findings still open, the approve row carries a server-authored confirmation naming their count (`confirm`; the table declares it on the approve edge as `confirm: final_review_findings_open`, decided only on an available row and afresh under the lock at the press, so a withheld row carries none), and an approve request without `confirm_findings` (`hashd approve <story> -y`) is refused with one Diagnostic stating the count, naming every open finding and its text, and leading with `hashd approve <story> -y` before the per-finding `hashd workstream acknowledge` steps and `hashd reject -f`; nothing is recorded or moved. A confirmed approve resolves one ruling with source `approve` per finding still open before anything is written, and its dispatched continuation carries them (resolved, with the approving author and the approve's feedback as each ruling's reason) and records them as its first write, before any of its work -- provisioning, cycles, gates -- can end it: durably, as the continuation's own activity, so neither a handler that exits or fails after the dispatch nor a run that ends before its merge gate loses a ruling. A recording that exhausts its retries ends the run before any work and records a failed final-review outcome whole, whose Diagnostic names the unwritten findings and the recovery that finishes them by hand. Rulings are never recorded when the approve is refused or its dispatch definitely fails. The approve then takes the story through the merge gate as an approving final review does: the gate's full test run, its documentation commit, the same outcomes and ending stage, with no fix commit and no second final-review agent call. After the approve, reads take the approved review as approved, as they take a nit-only dismissal.
 
 **Transitions:**
 - `ready_to_merge` -> `final_review_with_concerns`: Via `final_review_concerns` trigger (final review found issues)
-- `final_review_with_concerns` -> `ready_to_merge`: Via `final_review_approve` trigger (`hashd approve`, confirmed with `-y` while findings are open; the dispatched run continuation runs the merge gate)
-- `final_review_with_concerns` -> `active`: Via `address_concerns` trigger (generate fix commit)
-
-**In TUI:** When in `final_review_with_concerns`, the Details panel shows the specific concerns from the final review (stored in SQLite).
+- `final_review_with_concerns` -> `ready_to_merge`: Via `approve` trigger (`hashd approve`, confirmed with `-y` while findings are open; the dispatched run continuation runs the merge gate)
+- `final_review_with_concerns` -> `active`: Via `reject` trigger (generate fix commit)
 
 ---
 
@@ -182,7 +178,7 @@ stateDiagram-v2
 
 ### story
 
-**States:** `abandoned`, `abandoning`, `already_done`, `approved`, `arc_proposal`, `closed_by_person`, `draft`, `draft_failed`, `drafting`, `editing`, `implemented`, `implementing`, `pending`, `queued`
+**States:** `abandoned`, `abandoning`, `already_done`, `approved`, `arc_proposal`, `closed_by_person`, `draft`, `draft_failed`, `drafting`, `editing`, `implemented`, `implementing`, `pending`, `queued`, `split_proposal`
 
 ```mermaid
 stateDiagram-v2
@@ -203,6 +199,7 @@ stateDiagram-v2
     approved --> implemented : complete_arc
     approved --> draft : replan
     approved --> arc_proposal : request_arc_proposal
+    approved --> split_proposal : request_split_proposal
     approved --> editing : start_edit
     approved --> implementing : start_impl
     approved --> draft : unapprove
@@ -220,7 +217,9 @@ stateDiagram-v2
     draft --> abandoning : begin_abandon
     draft --> closed_by_person : close_by_person
     draft --> pending : park_for_prerequisites
+    draft --> queued : repository_answered
     draft --> arc_proposal : request_arc_proposal
+    draft --> split_proposal : request_split_proposal
     draft --> editing : start_edit
     draft_failed --> abandoned : abandon
     draft_failed --> abandoning : begin_abandon
@@ -256,6 +255,7 @@ stateDiagram-v2
     pending --> abandoning : begin_abandon
     pending --> closed_by_person : close_by_person
     pending --> approved : force_accept
+    pending --> split_proposal : request_split_proposal
     pending --> editing : start_edit
     pending --> queued : unblock
     queued --> abandoned : abandon
@@ -263,6 +263,9 @@ stateDiagram-v2
     queued --> closed_by_person : close_by_person
     queued --> draft_failed : draft_fail
     queued --> drafting : start_drafting
+    split_proposal --> approved : end_split_proposal
+    split_proposal --> draft : end_split_proposal
+    split_proposal --> pending : end_split_proposal
 ```
 
 | trigger | source -> dest | dispatch |
@@ -284,6 +287,7 @@ stateDiagram-v2
 | `complete_arc` | `approved` -> `implemented` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `replan` | `approved` -> `draft` | operator -- internal/api/mutations_replan.go |
 | `request_arc_proposal` | `approved` -> `arc_proposal` | system -- internal/reqs/arc_proposal.go |
+| `request_split_proposal` | `approved` -> `split_proposal` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_edit` | `approved` -> `editing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_impl` | `approved` -> `implementing` | operator -- internal/api/lane_planning_hold.go, internal/api/mutations_story_run.go, internal/mergeflow/archive.go |
 | `unapprove` | `approved` -> `draft` | operator -- internal/api/mutations_unapprove.go |
@@ -301,7 +305,9 @@ stateDiagram-v2
 | `begin_abandon` | `draft` -> `abandoning` | operator -- internal/api/abandon.go |
 | `close_by_person` | `draft` -> `closed_by_person` | system -- internal/mergeflow/archive.go |
 | `park_for_prerequisites` | `draft` -> `pending` | operator -- internal/api/story_approve.go, internal/api/story_dependencies.go |
+| `repository_answered` | `draft` -> `queued` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `request_arc_proposal` | `draft` -> `arc_proposal` | system -- internal/reqs/arc_proposal.go |
+| `request_split_proposal` | `draft` -> `split_proposal` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_edit` | `draft` -> `editing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `abandon` | `draft_failed` -> `abandoned` | operator -- internal/api/mutations_cancel.go, internal/api/mutations_story.go, internal/reqs/edit_gate.go |
 | `begin_abandon` | `draft_failed` -> `abandoning` | operator -- internal/api/abandon.go |
@@ -314,7 +320,7 @@ stateDiagram-v2
 | `begin_abandon` | `drafting` -> `abandoning` | operator -- internal/api/abandon.go |
 | `cancel` | `drafting` -> `draft_failed` | system -- internal/reqs/edit_gate.go |
 | `close_by_person` | `drafting` -> `closed_by_person` | system -- internal/mergeflow/archive.go |
-| `draft_complete` | `drafting` -> `draft` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
+| `draft_complete` | `drafting` -> `draft` | system -- internal/pm/repository_proposal.go |
 | `draft_fail` | `drafting` -> `draft_failed` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `wait_for_dependencies` | `drafting` -> `pending` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `already_done` | `editing` -> `already_done` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
@@ -337,6 +343,7 @@ stateDiagram-v2
 | `begin_abandon` | `pending` -> `abandoning` | operator -- internal/api/abandon.go |
 | `close_by_person` | `pending` -> `closed_by_person` | system -- internal/mergeflow/archive.go |
 | `force_accept` | `pending` -> `approved` | operator -- internal/api/mutations_ownership.go |
+| `request_split_proposal` | `pending` -> `split_proposal` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_edit` | `pending` -> `editing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `unblock` | `pending` -> `queued` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `abandon` | `queued` -> `abandoned` | operator -- internal/api/mutations_cancel.go, internal/api/mutations_story.go, internal/reqs/edit_gate.go |
@@ -344,6 +351,9 @@ stateDiagram-v2
 | `close_by_person` | `queued` -> `closed_by_person` | system -- internal/mergeflow/archive.go |
 | `draft_fail` | `queued` -> `draft_failed` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_drafting` | `queued` -> `drafting` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
+| `end_split_proposal` | `split_proposal` -> `approved` | operator -- internal/api/plan_split_apply.go, internal/reqs/split_proposal_hold.go |
+| `end_split_proposal` | `split_proposal` -> `draft` | operator -- internal/api/plan_split_apply.go, internal/reqs/split_proposal_hold.go |
+| `end_split_proposal` | `split_proposal` -> `pending` | operator -- internal/api/plan_split_apply.go, internal/reqs/split_proposal_hold.go |
 
 ### suggestion
 
@@ -384,8 +394,10 @@ stateDiagram-v2
     active --> active : human_edit_save
     active --> merge_test_failed : post_rebase_test_failed
     active --> merge_conflicts : rebase_conflict
+    active --> active : reject
     active --> active : replan
     active --> active : reset
+    active --> active : run
     active --> active : runner_move
     active --> active : skip
     active --> implementing : start_impl
@@ -403,6 +415,7 @@ stateDiagram-v2
     awaiting_human_review --> active : reject
     awaiting_human_review --> active : replan
     awaiting_human_review --> active : reset
+    awaiting_human_review --> awaiting_human_review : run
     awaiting_human_review --> active : runner_move
     awaiting_human_review --> awaiting_human_review : skip
     awaiting_human_review --> implementing : start_impl
@@ -410,18 +423,18 @@ stateDiagram-v2
     closed --> active : reset
     closed_no_changes --> active : reopen
     closed_no_changes --> active : reset
-    final_review_with_concerns --> active : address_concerns
+    final_review_with_concerns --> ready_to_merge : approve
     final_review_with_concerns --> closed : close
     final_review_with_concerns --> closed_no_changes : close_no_changes
     final_review_with_concerns --> pr_open : create_pr
     final_review_with_concerns --> final_review_with_concerns : edit_commit
     final_review_with_concerns --> final_review_with_concerns : feedback
-    final_review_with_concerns --> ready_to_merge : final_review_approve
     final_review_with_concerns --> final_review_with_concerns : human_edit_commit
     final_review_with_concerns --> final_review_with_concerns : human_edit_discard
     final_review_with_concerns --> final_review_with_concerns : human_edit_save
     final_review_with_concerns --> merge_test_failed : post_rebase_test_failed
     final_review_with_concerns --> merge_conflicts : rebase_conflict
+    final_review_with_concerns --> active : reject
     final_review_with_concerns --> active : replan
     final_review_with_concerns --> active : reset
     final_review_with_concerns --> final_review_with_concerns : runner_move
@@ -442,13 +455,13 @@ stateDiagram-v2
     implementing --> implementing : human_edit_commit
     implementing --> implementing : human_edit_discard
     implementing --> implementing : human_edit_save
-    implementing --> active : impl_complete
     implementing --> pr_open : merge_gate_fix_verified
     implementing --> ready_to_merge : merge_gate_fix_verified
     implementing --> merge_test_failed : post_rebase_test_failed
     implementing --> merge_conflicts : rebase_conflict
     implementing --> active : replan
     implementing --> active : reset
+    implementing --> implementing : run
     implementing --> implementing : runner_move
     implementing --> implementing : skip
     implementing --> implementing : start_impl
@@ -457,7 +470,6 @@ stateDiagram-v2
     merge_conflicts --> ready_to_merge : all_commits_done
     merge_conflicts --> closed : close
     merge_conflicts --> closed_no_changes : close_no_changes
-    merge_conflicts --> merged : conflicts_resolved_and_merged
     merge_conflicts --> merge_conflicts : edit_commit
     merge_conflicts --> merge_conflicts : feedback
     merge_conflicts --> merge_conflicts : human_edit_commit
@@ -467,6 +479,7 @@ stateDiagram-v2
     merge_conflicts --> pr_open : push_for_pr
     merge_conflicts --> active : reset
     merge_conflicts --> active : resolve_conflicts
+    merge_conflicts --> merge_conflicts : run
     merge_conflicts --> merge_conflicts : runner_move
     merge_conflicts --> merge_conflicts : skip
     merge_conflicts --> merging : start_merge
@@ -483,6 +496,7 @@ stateDiagram-v2
     merge_test_failed --> merge_test_failed : human_edit_save
     merge_test_failed --> merge_conflicts : rebase_conflict
     merge_test_failed --> active : reset
+    merge_test_failed --> merge_test_failed : run
     merge_test_failed --> merge_test_failed : runner_move
     merge_test_failed --> merge_test_failed : skip
     merge_test_failed --> merging : start_merge
@@ -512,12 +526,12 @@ stateDiagram-v2
     pr_approved --> active : merge_gate_blocked
     pr_approved --> merge_test_failed : post_rebase_test_failed
     pr_approved --> pr_open : pr_approval_withdrawn
-    pr_approved --> active : pr_changes_requested
     pr_approved --> awaiting_human_review : pr_closed
     pr_approved --> merge_conflicts : rebase_conflict
+    pr_approved --> active : reject
     pr_approved --> active : replan
-    pr_approved --> pr_approved : rerun_final_review
     pr_approved --> active : reset
+    pr_approved --> pr_approved : run
     pr_approved --> pr_approved : runner_move
     pr_approved --> pr_approved : skip
     pr_approved --> merging : start_merge
@@ -536,12 +550,12 @@ stateDiagram-v2
     pr_open --> active : merge_gate_blocked
     pr_open --> merge_test_failed : post_rebase_test_failed
     pr_open --> pr_approved : pr_approved
-    pr_open --> active : pr_changes_requested
     pr_open --> awaiting_human_review : pr_closed
     pr_open --> merge_conflicts : rebase_conflict
+    pr_open --> active : reject
     pr_open --> active : replan
-    pr_open --> pr_open : rerun_final_review
     pr_open --> active : reset
+    pr_open --> pr_open : run
     pr_open --> pr_open : runner_move
     pr_open --> pr_open : skip
     pr_open --> merging : start_merge
@@ -553,6 +567,7 @@ stateDiagram-v2
     provisioning --> active : override_baseline
     provisioning --> active : provision_complete
     provisioning --> active : reset
+    provisioning --> provisioning : run
     provisioning --> provisioning : runner_move
     ready_to_merge --> active : add_commit
     ready_to_merge --> active : add_fix_commit
@@ -569,9 +584,10 @@ stateDiagram-v2
     ready_to_merge --> active : merge_gate_blocked
     ready_to_merge --> merge_test_failed : post_rebase_test_failed
     ready_to_merge --> merge_conflicts : rebase_conflict
+    ready_to_merge --> active : reject
     ready_to_merge --> active : replan
-    ready_to_merge --> ready_to_merge : rerun_final_review
     ready_to_merge --> active : reset
+    ready_to_merge --> ready_to_merge : run
     ready_to_merge --> ready_to_merge : runner_move
     ready_to_merge --> ready_to_merge : skip
     ready_to_merge --> merging : start_merge
@@ -614,8 +630,10 @@ stateDiagram-v2
 | `human_edit_save` | `active` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `post_rebase_test_failed` | `active` -> `merge_test_failed` | system -- internal/mergeflow/admission.go |
 | `rebase_conflict` | `active` -> `merge_conflicts` | operator -- internal/api/runners/runner_stage_pr_conflict.go |
+| `reject` | `active` -> `active` | operator -- internal/api/mutations.go |
 | `replan` | `active` -> `active` | operator -- internal/api/mutations_replan.go |
 | `reset` | `active` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `active` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `active` -> `active` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `active` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_impl` | `active` -> `implementing` | system -- internal/runflow/selectstage.go |
@@ -633,6 +651,7 @@ stateDiagram-v2
 | `reject` | `awaiting_human_review` -> `active` | operator -- internal/api/mutations.go |
 | `replan` | `awaiting_human_review` -> `active` | operator -- internal/api/mutations_replan.go |
 | `reset` | `awaiting_human_review` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `awaiting_human_review` -> `awaiting_human_review` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `awaiting_human_review` -> `active` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `awaiting_human_review` -> `awaiting_human_review` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_impl` | `awaiting_human_review` -> `implementing` | system -- internal/runflow/selectstage.go |
@@ -640,18 +659,18 @@ stateDiagram-v2
 | `reset` | `closed` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
 | `reopen` | `closed_no_changes` -> `active` | operator -- internal/api/mutations_open.go |
 | `reset` | `closed_no_changes` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
-| `address_concerns` | `final_review_with_concerns` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
+| `approve` | `final_review_with_concerns` -> `ready_to_merge` | operator -- internal/api/mutations.go |
 | `close` | `final_review_with_concerns` -> `closed` | system -- resolved from source->dest by an empty-trigger call |
 | `close_no_changes` | `final_review_with_concerns` -> `closed_no_changes` | system -- resolved from source->dest by an empty-trigger call |
 | `create_pr` | `final_review_with_concerns` -> `pr_open` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `edit_commit` | `final_review_with_concerns` -> `final_review_with_concerns` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `feedback` | `final_review_with_concerns` -> `final_review_with_concerns` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
-| `final_review_approve` | `final_review_with_concerns` -> `ready_to_merge` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `human_edit_commit` | `final_review_with_concerns` -> `final_review_with_concerns` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `human_edit_discard` | `final_review_with_concerns` -> `final_review_with_concerns` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `human_edit_save` | `final_review_with_concerns` -> `final_review_with_concerns` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `post_rebase_test_failed` | `final_review_with_concerns` -> `merge_test_failed` | system -- internal/mergeflow/admission.go |
 | `rebase_conflict` | `final_review_with_concerns` -> `merge_conflicts` | operator -- internal/api/runners/runner_stage_pr_conflict.go |
+| `reject` | `final_review_with_concerns` -> `active` | operator -- internal/api/mutations.go |
 | `replan` | `final_review_with_concerns` -> `active` | operator -- internal/api/mutations_replan.go |
 | `reset` | `final_review_with_concerns` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
 | `runner_move` | `final_review_with_concerns` -> `final_review_with_concerns` | operator -- internal/api/workstream_placement_move.go |
@@ -672,13 +691,13 @@ stateDiagram-v2
 | `human_edit_commit` | `implementing` -> `implementing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `human_edit_discard` | `implementing` -> `implementing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `human_edit_save` | `implementing` -> `implementing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
-| `impl_complete` | `implementing` -> `active` | orphaned -- no dispatcher |
 | `merge_gate_fix_verified` | `implementing` -> `pr_open` | system -- internal/runflow/mergereadyreconcile.go |
 | `merge_gate_fix_verified` | `implementing` -> `ready_to_merge` | system -- internal/runflow/mergereadyreconcile.go |
 | `post_rebase_test_failed` | `implementing` -> `merge_test_failed` | system -- internal/mergeflow/admission.go |
 | `rebase_conflict` | `implementing` -> `merge_conflicts` | operator -- internal/api/runners/runner_stage_pr_conflict.go |
 | `replan` | `implementing` -> `active` | operator -- internal/api/mutations_replan.go |
 | `reset` | `implementing` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `implementing` -> `implementing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `implementing` -> `implementing` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `implementing` -> `implementing` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_impl` | `implementing` -> `implementing` | system -- internal/runflow/selectstage.go |
@@ -687,7 +706,6 @@ stateDiagram-v2
 | `all_commits_done` | `merge_conflicts` -> `ready_to_merge` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `close` | `merge_conflicts` -> `closed` | system -- resolved from source->dest by an empty-trigger call |
 | `close_no_changes` | `merge_conflicts` -> `closed_no_changes` | system -- resolved from source->dest by an empty-trigger call |
-| `conflicts_resolved_and_merged` | `merge_conflicts` -> `merged` | orphaned -- no dispatcher |
 | `edit_commit` | `merge_conflicts` -> `merge_conflicts` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `feedback` | `merge_conflicts` -> `merge_conflicts` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `human_edit_commit` | `merge_conflicts` -> `merge_conflicts` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
@@ -697,6 +715,7 @@ stateDiagram-v2
 | `push_for_pr` | `merge_conflicts` -> `pr_open` | operator -- internal/api/runners/runner_stage_pr_landing.go, internal/mergeflow/push_for_pr_stage.go |
 | `reset` | `merge_conflicts` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
 | `resolve_conflicts` | `merge_conflicts` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
+| `run` | `merge_conflicts` -> `merge_conflicts` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `merge_conflicts` -> `merge_conflicts` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `merge_conflicts` -> `merge_conflicts` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_merge` | `merge_conflicts` -> `merging` | system -- internal/mergeflow/approved_stage.go |
@@ -713,6 +732,7 @@ stateDiagram-v2
 | `human_edit_save` | `merge_test_failed` -> `merge_test_failed` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `rebase_conflict` | `merge_test_failed` -> `merge_conflicts` | operator -- internal/api/runners/runner_stage_pr_conflict.go |
 | `reset` | `merge_test_failed` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `merge_test_failed` -> `merge_test_failed` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `merge_test_failed` -> `merge_test_failed` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `merge_test_failed` -> `merge_test_failed` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_merge` | `merge_test_failed` -> `merging` | system -- internal/mergeflow/approved_stage.go |
@@ -742,12 +762,12 @@ stateDiagram-v2
 | `merge_gate_blocked` | `pr_approved` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `post_rebase_test_failed` | `pr_approved` -> `merge_test_failed` | system -- internal/mergeflow/admission.go |
 | `pr_approval_withdrawn` | `pr_approved` -> `pr_open` | system -- internal/mergeflow/approval_records.go |
-| `pr_changes_requested` | `pr_approved` -> `active` | orphaned -- no dispatcher |
 | `pr_closed` | `pr_approved` -> `awaiting_human_review` | operator -- internal/api/prwatch.go |
 | `rebase_conflict` | `pr_approved` -> `merge_conflicts` | operator -- internal/api/runners/runner_stage_pr_conflict.go |
+| `reject` | `pr_approved` -> `active` | operator -- internal/api/mutations.go |
 | `replan` | `pr_approved` -> `active` | operator -- internal/api/mutations_replan.go |
-| `rerun_final_review` | `pr_approved` -> `pr_approved` | orphaned -- no dispatcher |
 | `reset` | `pr_approved` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `pr_approved` -> `pr_approved` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `pr_approved` -> `pr_approved` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `pr_approved` -> `pr_approved` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_merge` | `pr_approved` -> `merging` | system -- internal/mergeflow/approved_stage.go |
@@ -766,12 +786,12 @@ stateDiagram-v2
 | `merge_gate_blocked` | `pr_open` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `post_rebase_test_failed` | `pr_open` -> `merge_test_failed` | system -- internal/mergeflow/admission.go |
 | `pr_approved` | `pr_open` -> `pr_approved` | system -- internal/mergeflow/approval_records.go |
-| `pr_changes_requested` | `pr_open` -> `active` | orphaned -- no dispatcher |
 | `pr_closed` | `pr_open` -> `awaiting_human_review` | operator -- internal/api/prwatch.go |
 | `rebase_conflict` | `pr_open` -> `merge_conflicts` | operator -- internal/api/runners/runner_stage_pr_conflict.go |
+| `reject` | `pr_open` -> `active` | operator -- internal/api/mutations.go |
 | `replan` | `pr_open` -> `active` | operator -- internal/api/mutations_replan.go |
-| `rerun_final_review` | `pr_open` -> `pr_open` | orphaned -- no dispatcher |
 | `reset` | `pr_open` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `pr_open` -> `pr_open` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `pr_open` -> `pr_open` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `pr_open` -> `pr_open` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_merge` | `pr_open` -> `merging` | system -- internal/mergeflow/approved_stage.go |
@@ -783,6 +803,7 @@ stateDiagram-v2
 | `override_baseline` | `provisioning` -> `active` | operator -- internal/api/mutations_dispatch.go |
 | `provision_complete` | `provisioning` -> `active` | system -- internal/runflow/provision_records.go |
 | `reset` | `provisioning` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `provisioning` -> `provisioning` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `provisioning` -> `provisioning` | operator -- internal/api/workstream_placement_move.go |
 | `add_commit` | `ready_to_merge` -> `active` | system -- internal/reqs/add_commit.go |
 | `add_fix_commit` | `ready_to_merge` -> `active` | system -- internal/runflow/finalreviewconcerns.go, internal/runflow/recovery_answer.go |
@@ -799,9 +820,10 @@ stateDiagram-v2
 | `merge_gate_blocked` | `ready_to_merge` -> `active` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `post_rebase_test_failed` | `ready_to_merge` -> `merge_test_failed` | system -- internal/mergeflow/admission.go |
 | `rebase_conflict` | `ready_to_merge` -> `merge_conflicts` | operator -- internal/api/runners/runner_stage_pr_conflict.go |
+| `reject` | `ready_to_merge` -> `active` | operator -- internal/api/mutations.go |
 | `replan` | `ready_to_merge` -> `active` | operator -- internal/api/mutations_replan.go |
-| `rerun_final_review` | `ready_to_merge` -> `ready_to_merge` | orphaned -- no dispatcher |
 | `reset` | `ready_to_merge` -> `active` | operator -- internal/api/mutations_reset.go, internal/api/runners/runner_stage_checkpoint_reset.go |
+| `run` | `ready_to_merge` -> `ready_to_merge` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `runner_move` | `ready_to_merge` -> `ready_to_merge` | operator -- internal/api/workstream_placement_move.go |
 | `skip` | `ready_to_merge` -> `ready_to_merge` | dynamic -- name referenced in dispatch code; dispatched as a variable (e.g. a generic /transition route) |
 | `start_merge` | `ready_to_merge` -> `merging` | system -- internal/mergeflow/approved_stage.go |
@@ -840,7 +862,14 @@ mutations require the item's owner, and explicit assignment is open-grab. An
 unassigned item does not run in either deployment: every request that would
 start or continue its work is refused naming `hashd assign`, and a close first
 assigns it to the person closing. `hashd unassign` is a team-server command and
-is refused while the item is in flight. Assignment changes responsibility, not
+is refused while the item is in flight. While a story is planning (`queued` or
+`drafting`: a first draft waiting for its slot, a planning retry, or a reserved
+attempt before its agent starts) its owner does not change, because planning
+runs for the owner it was dispatched for: takeover and assignment to another
+person are offered unavailable and refused, and assigning the current owner
+again still goes ahead. To hand it over, wait for planning to end, or Cancel
+where it is offered, assign once the cancel has succeeded, then Reopen a
+cancelled first draft or Retry a cancelled planning retry. Assignment changes responsibility, not
 execution or content ownership. Internal and agent-telemetry exemptions, bootstrap identity,
 transport and token rules are in the [server security model](docs/REMOTE.md#server-security-model).
 
@@ -899,7 +928,6 @@ Sign-in failures retain the server-authored Diagnostic through stage results and
 failed-run records, including the selected runner/account and recovery method.
 A failed cycle carrying that Diagnostic reports result-write or notification
 failure explicitly; its parent does not replace it with a second closure.
-Optional stages keep their existing warning-versus-stop behavior.
 
 ### Agent Contract
 
@@ -918,7 +946,7 @@ Which agent, model and effort a stage runs is configuration: [Per-stage assignme
 Connector planning inputs are captured before routing/refinement under the
 existing story content owner. Retrying that owned execution reuses its complete
 captured input; a later owned edit may capture a new version without deleting
-prior evidence or unrelated links. Capture failure uses the existing planning
+prior evidence or unrelated links. Capture failure uses the planning
 failure/recovery path and preserves the operator's submitted input.
 
 ### Three Paths to Stories
@@ -946,13 +974,6 @@ it; `hashd plan discover` generates a new batch, rather than editing the unsaved
 
 `hashd plan` runs two phases. Phase 1 (discovery) produces actionable suggestions safe to start against current `main` — the same numbered list operators already know. Phase 2 (tech tree planner) auto-chains immediately after, projecting the near-future structure: tech tree suggestions that depend on in-flight stories or actionable suggestions.
 
-**Two distinct planning surfaces, one operator command:**
-
-| Surface | What it produces | Operator can act? | Crosses agent boundary? |
-|---|---|---|---|
-| Main planner (phase 1) | Actionable Suggestions, numbered `[1]`, `[2]` | Yes — `accept` creates a Story | Yes — Suggestions become Stories that agents consume |
-| Tech tree planner (phase 2) | Tech tree suggestions, displayed by title only | No — view-only inspection | No — never reaches any implementer/reviewer/breakdown agent |
-
 The main planner stays conservative: never surfaces work that depends on in-flight stories (their code isn't on `main`; an implementer would build against a foundation that doesn't yet exist). The tech tree planner is where that projected visibility lives.
 
 **Lifecycle:**
@@ -979,13 +1000,17 @@ The main planner stays conservative: never surfaces work that depends on in-flig
   Done
 ```
 
-**Reads:** before reading REQS, discovery brings the REQS checkout up to its remote with the same best-effort sync the REQS writers use, under the REQS lock, and releases the lock before the agent starts. The prompt's REQS and the working tree the agent inspects both come from that synced checkout. A REQS repo with no remote configured is read as it stands. When the checkout cannot be brought current (a failed fetch or pull, a fetch killed by `git.network_timeout`, a rebase in progress, unpublished commits, or a checkout on no branch or off the default branch), discovery stops before it reads REQS, prepares sources or runs the agent, leaves the project's suggestions unchanged, and records a failed run whose Diagnostic names the checkout, the git cause and the step that fixes it; `hashd plan status` shows that Diagnostic whole. After that sync, discovery checks the REQS it read for WIP markers of terminal stories and records any it finds as a `discovery.reqs_stale_markers` Diagnostic in `warnings` on the run's completion or failure record; `GET /plan/status` serves it and `hashd plan status` prints it under the run. A run that stops on a failed sync makes no marker judgment, and the `hashd plan discover` dispatch reports no markers. This sync and read apply only in `repo` and `local`: `external` hands discovery the team's `spec_paths` instead, and `none` refuses it ([Spec Mode](docs/REQS.md#spec-mode)).
+**Reads:** before reading REQS, discovery brings the REQS checkout up to its remote with the same best-effort sync the REQS writers use, under the REQS lock, and releases the lock before the agent starts. The prompt's REQS and the working tree the agent inspects both come from that synced checkout. A REQS repo with no remote configured is read as it stands. When the checkout cannot be brought current (a failed fetch or pull, a fetch killed by `git.network_timeout`, a rebase in progress, unpublished commits, or a checkout on no branch or off the default branch), discovery stops before it reads REQS, prepares sources or runs the agent, leaves the project's suggestions unchanged, and records a failed run whose Diagnostic names the checkout, the git cause and the step that fixes it; `hashd plan status` shows that Diagnostic whole. When git reports that origin has no copy of the default branch the checkout is on (`couldn't find remote ref`), the Diagnostic says "Branch <branch> is not on origin (<repository>)", with the repository's URL shown without credentials. Its steps are, in order: push that branch to origin by its full ref, or set `default_branch` to a branch published on origin that contains REQS, then restore origin's default fetch refspec in the checkout (`git remote set-branches origin '*'`, which a single-branch checkout needs to stop fetching the missing branch), fetch origin and check that branch out; then `hashd plan discover`. A checkout parked off the default branch keeps its checkout step instead. After that sync, discovery checks the REQS it read for WIP markers of terminal stories and records any it finds as a `discovery.reqs_stale_markers` Diagnostic in `warnings` on the run's completion or failure record; `GET /plan/status` serves it and `hashd plan status` prints it under the run. A run that stops on a failed sync makes no marker judgment, and the `hashd plan discover` dispatch reports no markers. This sync and read apply only in `repo` and `local`: `external` hands discovery the team's `spec_paths` instead, and `none` refuses it ([Spec Mode](docs/REQS.md#spec-mode)).
 
 **Concurrency:** discovery and tech-tree generation share one per-project workflow.
 A second discovery dispatch while that workflow is open is refused; it does not
 cancel and replace the first. The discovery endpoint clears the in-memory tech
 tree before attempting dispatch, so even a refused duplicate can clear that
 projection. There is no separate operator cancellation of phase 2.
+While any suggestion is still being drafted into a story, the discovery
+endpoint refuses the dispatch with a 409 Diagnostic sourced
+`dispatch.discovery_drafting` and dispatches nothing; the operator retries once drafting finishes. The workflow repeats the check before its agent runs, so a
+suggestion claimed after the endpoint's check ends the run as failed.
 
 **Replacement:** a validated discovery batch replaces the project's available
 suggestions; already-claimed suggestions are retained. A rejected batch preserves
@@ -993,11 +1018,7 @@ the previous suggestions. Tech-tree projections are
 in-memory and cleared when discovery is requested. They are regenerated from
 the accepted batch and in-flight stories.
 
-**Session reuse:** the tech tree agent reuses the discovery agent's session via the existing session-resume primitive (same mechanism used by `review_resume`). Avoids reloading project context twice.
-
-**Web:** the Tech tree tab shows a read-only dependency list, including empty and unavailable states. Discovery/reconnect refreshes replace its contents without changing the selected tab. Projected nodes use titles; `#N` refers to a phase-1 suggestion, not a projected-node number.
-
-**Visualization:** see `DAS_PLAN.md > Story Dependencies, Thin Slicing, and the Tech Tree` for the full TUI rendering spec — unified tree panel, gradient dimming by level, multi-parent `*` marker, `t` toggle, level cap with `... (N more)` collapse.
+**Session reuse:** the tech tree agent reuses the discovery agent's session via the session-resume primitive (same mechanism used by `review_resume`). Avoids reloading project context twice.
 
 **Agent boundary invariant:** tech tree output never reaches any agent. Implementer, reviewer, breakdown, planning-edit, refinement — none receive tech tree content in prompts, context, or any other input. The boundary is enforced by a test fixture; adding tech tree data to any agent input is a test failure.
 
@@ -1011,55 +1032,74 @@ acceptance; acceptance permits execution and breakdown. See the [planning walkth
 
 ### Questions and Answers
 
-Hashd has two distinct question/answer lifecycles with different operator UX. Both share the same storage table (`clarifications`), discriminated by which entity owns the row: `story_number` set (story-planning; reads serve textual `story_id`) or `workstream_id` set (workstream-runtime).
+A question is one row in `clarifications` (a CLQ). Either the planner asks it
+about a story (`story_number` set), or the implementer asks it during a run
+(`workstream_id` set).
 
-**Vocabulary:**
-- **Clarification** / **CLQ** — generic database term, any row in the `clarifications` table.
-- **Story open questions** — operator-facing term for story-scoped CLQs. Bundled emission, bundled answer.
-- **Workstream CLQs** — operator-facing term for workstream-scoped CLQs. Multi-emit, bundled answer via `hashd answer <workstream-id> "..."`.
+| | Planning question | Runtime question |
+|---|---|---|
+| Asked | All at once, in the planner's structured output, during planning or an edit | As a batch in `clarifications_needed`, blocking the current micro-commit |
+| States that take an answer for the whole set | `draft` or `pending` (`approved` for a breakdown decision), whatever a linked workstream does; a `pending` story lands back in `pending` | `active`, `implementing` or `awaiting_human_review` |
+| Answering the set | Dispatches a story edit, then marks the captured questions answered. A refused dispatch leaves them pending; a mark that fails afterwards reports that the edit is in flight | Saves the answers, then dispatches a run, so the resumed run cannot block on them again. A refused dispatch leaves them saved |
+| Answering one | Saved first. The last blocking one dispatches the edit with the round's saved answers; a refused dispatch says the answer is saved, and an edit retries with it | Saved; dispatches nothing |
+| Read by | The edit's planner | The next implement prompt |
 
-#### Story-planning questions
+The planner receives the current round's saved question and answer pairs,
+however they were answered. Older rounds stay in the database; the story content
+is the planner's source of truth for them. There is no limit on rounds. Story
+ownership, drafting protection, workflow singletons and the PM and REQS locks
+apply to every answer. Any other state refuses, naming the command that applies.
 
-Created by the **planning agent** during story drafting (or re-drafting via edit). When the planner identifies ambiguity in REQS that it can't resolve on its own, it emits questions as part of its output.
+A story's question read and its linked workstream's return the same combined
+set; a standalone workstream's returns its own. Under either name, pending
+planning questions are answered before runtime ones, and one answer takes one
+path. A linked or held workstream and its verdict gates do not block planning;
+the guards that do apply refuse without falling through to implementation. With
+no planning question pending (owed verdict-gate records aside; standing verdict
+gates hold), either name takes the workstream path. The advertised `answer`
+actions follow the same decision.
 
-| Aspect | Detail |
+Links from a question to its story store the story's number within the row's
+project, and counts, lists, superseding, applied stamps and edit restoration use
+it. Unresolved text, blank, unknown and deleted targets included, stays recorded
+and never becomes a match on read. Arc operation and execution bindings keep the
+exact IDs of the operation and the asking attempt.
+
+**Questions whose answer runs something.** Both routes, for the entity and for
+one question, run the same operation:
+
+| Kind | Operation |
 |---|---|
-| Created by | Planning agent (during suggestion-backed planning or `hashd story edit`) |
-| Stored in | `clarifications` table, project-scoped `story_number` set, `workstream_id` null; reads serve textual `story_id` |
-| Emission shape | Bundle — planner emits all open questions at once in its structured output |
-| Operator UX | Answer the bundle together, or answer individual questions in the web UI |
-| Operator answers via | `hashd answer STORY-XXX "Q1: ..., Q2: ..."` (TUI: `a` key on story detail), or an individual question's answer form |
-| Trigger on submit | Bundle answers dispatch an edit and mark the captured questions answered. Individual answers are saved first; answering the final blocking planning question dispatches an edit with the current round's saved Q&A. Runtime questions, informational answers, and split proposals do not trigger this story redraft. |
-| Consumed by | Edit-flow's planner invocation (re-drafts the story with the bundled answers as context) |
-| Loop | Planner may emit new questions if answers were incomplete. Old answered story open questions are preserved as historical context. Loop continues until the planner is satisfied or the operator gives up. |
+| `breakdown_proposal` | `yes` applies the split transactionally; `no` rejects; other feedback requests a revision. An Arc-shaped proposal's `yes` requests an Arc proposal instead. |
+| `repository_proposal` | `yes` moves the story to the proposed repository, `no` keeps it; either plans it again there. Any other answer is refused. |
+| `breakdown_refused` | `proceed` prepares and resumes breakdown; `hold` records the decision and leaves it stopped. |
+| `requirements_conflict` | Dispatch the amendment deriver with the ruling; the question remains pending until the workflow records its outcome. |
+| `ac_edit_proposal` | `yes` dispatches amendment apply; `no` closes the proposal and resumes with the ruling as guidance. |
+| Judge `CANT_TELL` | Run the selected existing run, replan or close command, preserving that command's guards and complete refusal. |
+| `merge_gate_recovery` | Dispatch the recovery-answer workflow; FIX generation stays outside the request. |
 
-Resolved clarification story links store the target's number within the row's
-project. Counts, lists, superseding, applied stamps and edit restoration use
-that project and number. Unresolved text stays recorded, including blank,
-unknown and deleted-target references, and never becomes a numeric match on
-read. Row reads and mutation returns serve the target's stored textual ID,
-its STORY label if deleted since conversion, or the kept text. Arc operation
-and execution bindings retain the exact IDs of the operation and asking attempt.
+A numbered option resolves against the handler's own words (`yes`/`no`, or
+`proceed`/`hold`); one it does not support is refused before anything is saved.
+A story set that mixes a breakdown proposal with other questions is refused whole; answering the proposal by its ID addresses it alone. An Arc-shaped one may stand beside ordinary questions, but not beside another executed decision. Workstream breakdown and
+amendment decisions refuse a mixed set too. A recovery answer targets only the
+recovery question, leaves ordinary ones pending, and never falls through to
+plain feedback in another state or beside another executed decision.
 
-**Answer context and recovery.** The planner receives the current round's saved
-question/answer pairs, including when an operator answers some individually and
-the rest as a bundle. Older rounds remain in the database; the story content is
-the planner's source of truth for earlier rounds. There is no clarification-round
-limit. If automatic edit dispatch fails after an individual answer is saved, the
-error preserves the dispatch diagnostic and says that the answer is saved.
-`hashd story edit STORY-XXX` retries with the current round's saved answers;
-the operator does not need to answer an already-answered question again.
-Story ownership, drafting protection, workflow singletons, and the PM/REQS locks
-still apply.
+**Split proposals.** A `breakdown_proposal` links its source story by number
+(`data.source_story_id`). It is inserted only if the story's content hash still
+matches the content it was planned from and the content is not locked; otherwise
+none lands and the split fails with `plan_split.source_changed`. The same checks
+refuse, at apply, a proposal whose story changed since. An ordinary split holds
+no story ownership; the content hash is its whole fence.
 
-**Arc-planning questions.** An Arc proposal planner that asks for a missing
-product fact stores its questions as ordinary story clarifications bound to
-the owning Arc attempt (`arc_operation_id`, `arc_execution_id`), answered on
-the same two routes: `POST /clarifications/{id}/answer` per question and
-`POST /stories/{id}/answer` for every pending question of the round. The
-answer is input to the planner, saved as typed, never control flow: it
-decides no proposal and starts no story edit. The answer that completes the
-round resumes that attempt as a new `resume` attempt (see **Arc proposal**).
+**Arc-planning questions.** An Arc proposal planner stores its questions as
+story questions bound to the asking attempt (`arc_operation_id`,
+`arc_execution_id`), answered on the same two routes. The answer is input to the
+planner, saved as typed: it decides no proposal and starts no story edit. The
+one that completes the round resumes that attempt as a new `resume` attempt (see
+**Arc proposal**).
+
+#### The requirements a draft claims
 
 Discovered stories (`discovery` and any other origin that must anchor) require a
 REQS region. Ad-hoc stories (`manual`, `bug`, `split`, `tracker`, `deferred`,
@@ -1080,8 +1120,7 @@ is the server's, the region as the apply marked it. The scope passes the check
 a split's scope does (`plansplit.CheckReqsScope`: both parts non-empty,
 `retained` unlike the source, no WIP markers) before the marking commit, so a
 failed check writes nothing and the planner retries. Drafting still writes
-only the markers. The scope is stored on the story (`story_data.reqs_scope`)
-and shown whole with the draft, in the TUI story detail and the web Overview.
+only the markers. The scope is stored on the story (`story_data.reqs_scope`).
 A later planning or edit replaces it, and one without a scope removes it.
 Approving the draft (`hashd approve`) writes it through a split's own narrow
 (`reqs.ReconcileSplitScope`), in a split's order. A scope REQS no longer matches
@@ -1093,68 +1132,25 @@ scope's content. A narrow that fails after the commit
 (`approve.reqs_scope_unwritten`) leaves the story approved with the scope kept,
 and approving it again finishes the write; the scope is removed once REQS holds
 it. Until then the story does not start implementation (`start_impl`'s guard
-`story_reqs_scope_written`), and the TUI and web say the narrowing is not yet
-written. The raw `accept` transition
+`story_reqs_scope_written`). The raw `accept` transition
 refuses a draft with a scope (`approve.reqs_scope_pending`), and a split of the
 story, an Arc decision among them, removes it. An Arc and a story under Arc review
 never narrow. Deferred
 work whose requirement text lies inside the claimed region goes to `excluded`,
 so the archive's burn of the story's region leaves it in REQS.
 
-#### Workstream-runtime questions (CLQs)
-
-Created by the **implement-stage agent** during workstream execution. When the implementer agent needs operator input mid-task to proceed (e.g., "which approach should I take for X?"), it emits one or more clarification requests and the workstream blocks.
-
-| Aspect | Detail |
-|---|---|
-| Created by | Implement-stage agent (during `hashd run` execution) |
-| Stored in | `clarifications` table, `workstream_id` set |
-| Emission shape | Multi-emit — the implementer emits one or more questions in `clarifications_needed: [...]`; the runner persists the batch as blocking CLQs for the current micro-commit and stops for an answer |
-| Operator UX | Bundle answer — operator reads every pending CLQ for the workstream, submits one combined answer string. The CLQ-NNN ids are hidden as an *address*, not as a label: `hashd answer` refuses a `CLQ-` prefix so the operator only ever types a story or workstream id, while `hashd show <workstream>` prints `CLQ-041 [BLOCKING] ...` and the web's clarification cards read `CLQ-041 · round 2`. |
-| Operator answers via | `hashd answer <workstream-id> "..."` (TUI: `c` key on workstream detail) |
-| Trigger on submit | Every pending CLQ on the workstream flips to `answered` with the bundled answer text and the next agent run auto-dispatches (start_impl from `active` or `awaiting_human_review`). |
-| Consumed by | The implement-stage prompt context on the next workstream run picks up the answered CLQs as part of the implement prompt |
-| Loop | Implement agent emits new workstream CLQs as further ambiguities surface across runs. Each CLQ persists independently in storage; operators always see them grouped by workstream. |
-
-**Why bundle (operator side).** Even though storage tracks CLQs individually, operators answer them together most of the time — partial-state ("answered some, dispatched, then more arrived") was a regular source of confusion. The single bundle answer + auto-dispatch keeps the lifecycle one operator action wide.
-
-#### Why the same storage, different operationally
-
-| | Story-planning | Workstream-runtime |
-|---|---|---|
-| Discriminator | `story_id` set, `workstream_id` null | `workstream_id` set |
-| Submit trigger | Bundle answer or final individual blocking planning answer dispatches edit-flow | Bundle answer dispatches workstream run (start_impl) |
-| Re-emit on next round | Planner emits replacement bundle; old answered CLQs preserved as context | Implement emits new CLQs as needed |
-| Operator surface | TUI 'a' (story_detail) → bundle modal | TUI 'c' (workstream_detail) → bundle modal |
-| CLI surface | `hashd answer STORY-X "..."` | `hashd answer <workstream-id> "..."` |
-
-The single entry point `hashd answer` routes by ID prefix: a `CLQ-` id is
-rejected outright (operators address stories and workstreams, never questions),
-`STORY-`/`BUG-` goes to the story path, and every other id goes to the
-workstream path. Story bundle answers dispatch first, then flip the captured
-questions. Individual story answers save first, then dispatch when the final
-blocker is answered. Workstream bundle answers also save first so the resumed
-run cannot immediately re-block on an unanswered CLQ.
-
-A story's question read includes pending questions from its own workstream;
-question alerts open `hashd answer show STORY-X --project=…`. When only
-workstream questions are pending, `hashd answer STORY-X "..."` uses the existing
-workstream answer path and its exact pending scope. Story-only questions keep
-the story answer path and its admission. If both scopes are pending, the bundle
-is refused without saving or dispatching: answer the workstream questions first,
-then the story questions only when the story's admission permits it. Otherwise
-the Diagnostic explains why the workstream holds the story's own questions.
-The advertised story `answer` action follows this same server decision; clients
-render that row without their own routing rules.
-
 ### Story Scope Management
 
 What each scope change does to the story's claim on REQS, stage by stage, is in [docs/REQS.md](docs/REQS.md#a-storys-claim-stage-by-stage). The rule every change to requirement text follows, a minimal edit that a person approves, is [there too](docs/REQS.md#the-rule-for-changing-requirement-text).
 
 Descoping removes a criterion from active acceptance criteria and excludes it
-from implementation. On a draft, descoping writes any returned REQS prose
-directly and records a final outcome (`recorded` or `no_text`); draft approval
-does nothing with descopes. Merge finalization preserves deferred criteria with
+from implementation. When an editable story claims REQS text, descoping
+starts the edit workflow with `pm_criterion_return` settings and
+credentials. Its draft waits for approval to return the prose and record the
+outcome (`recorded` or `no_text`). Ordinary edits use `pm_edit`. The selected
+stage stays with sequencing (`pm_criterion_return_resume`), retries, session
+recovery and replacement attempts, including their usage and transcript records.
+Merge finalization preserves deferred criteria with
 no recorded outcome in REQS with their source story's provenance after burning
 its WIP sections. See [scope commands](docs/walkthrough.md#adjust-story-scope).
 
@@ -1204,9 +1200,226 @@ Splitting has two paths:
   for a revised split. An Arc request refused before it is reserved leaves the
   proposal pending with nothing written; once reserved, the proposal is
   answered, and a failed or unconfirmed start is reported whole.
-- Deterministic indices mode preserves the existing surgical workflow: selected
+  When more than one repository is writable (`primary` or `active`, as
+  `pm.RoutableRepos` lists them), the split and Arc proposal planners, initial
+  and revised alike, are shown the writable repository names and set every
+  sub-story's or child's `target_repo` to one of them. Where the required
+  changes span several writable repositories they propose one piece per
+  affected repository whatever its size, each requested criterion in exactly
+  one implementing piece; reads alone do not count. An ordinary split's
+  narrowed source keeps its own target, and an Arc keeps the whole feature's
+  criteria while its children carry the implementation. A size-driven split may
+  still put several pieces in one repository. The server refuses a proposal
+  whose piece has a missing, null, blank, unknown or non-writable target before
+  storing it, naming each such piece, so no piece silently inherits the
+  source's repository: an ordinary split's refusal comes after the
+  insert-time source checks, and an Arc attempt's is its planning failure; an
+  Arc answer that asks questions is not held to targets. With one writable
+  repository nothing about targets is shown or checked, and a piece without a
+  target inherits the source's.
+  Accepting a split proposal, by the operator or autonomously, and applying an
+  approved Arc proposal recheck every story the decision leaves to execute --
+  the narrowed ordinary source and each piece, never the Arc itself -- against
+  the repositories as they stand, as a run routes them: a piece lacking a
+  writable target, or a story whose repository is no longer writable, refuses
+  the decision naming it, and nothing is applied.
+- Deterministic indices mode preserves the surgical workflow: selected
   acceptance criteria are extracted into one new `draft` sibling story and
   applied directly.
+
+**Delivery branch preview (operator action, read-only).** Before a split's
+delivery on a shared branch is confirmed, the decision's caller can preview
+the arrangement: `POST /stories/{id}/delivery-preview` takes the branch
+exactly as it would be named and the decision under review -- `split`, the
+manual criteria-and-title split, with the selected 1-based criterion
+positions and the new story's title; `breakdown_proposal`, the affirmative
+answer that applies a pending breakdown proposal, with the proposal's
+clarification ID and the answer exactly as it would be submitted; or
+`arc_proposal`, the approval of the story's stored Arc proposal, with the
+reviewed proposal's execution (`arc_execution`: the story's
+`arc_proposal.history.proposals` entry whose outcome is current) -- and
+answers with where to watch
+-- the story's `deliverypreview:{project}:{number}` workflow, which survives a
+disconnected client. The preview is bound to the decision as reviewed: the
+branch, its own inputs, the source story's snapshot (`reqs.SplitSourceHash`)
+and, for `breakdown_proposal`, the clarification's identity and data
+snapshot; a story that changed since dispatch refuses the
+preview as the run's own outcome, and nothing is reported as previewed; so
+does a story whose split is no longer admitted (locked by a running edit,
+say), its refusal carried whole rather than as a defect; so does a proposal
+gone, answered or replaced, or one whose REQS narrowing REQS as it stands
+no longer takes (the application's own `reqs.CheckSplitScope` refusal) --
+the preview is refused without answering the
+clarification or applying any change, and the pending answer stays pending.
+An `arc_proposal` decision is bound to the reviewed execution instead of the
+source snapshot: a source edited since the proposal was planned leaves it
+approvable, its staleness advisory, so it leaves it previewable, while a
+proposal replaced by another execution's -- a superseded decision -- or one
+already applying or approved refuses the preview, before dispatch or as the
+run's outcome, with nothing approved, retyped or created. It is admitted by the
+approval's own pre-write rules -- the resolver the approval's write runs under,
+the story's open content questions, a readable project mode, and no open Arc
+decision workflow -- never by the approval's applying write.
+The answer is read with the same interpretation the answer route applies,
+labelled blocks stripped and options resolved: only an unconditional yes that
+applies the proposal has a delivery to preview. A rejection, a revision, an
+unsupported selection and an Arc-shaped yes -- which requests an Arc proposal,
+the separate Arc-shaped answer's own route, applying nothing -- are each
+refused naming what the answer would do instead, and an Arc-shaped proposal
+withholds the story's preview row outright. The
+route settles at once every refusal that needs no remote -- the decision's own
+admission (the split admission the manual split uses; the answer admission the
+proposal's individual answer uses, `ClarificationAnswerRefusal`), an invalid
+selection or non-applying answer, a result no
+repository is routed to, and a preview already running (the story's
+`preview_split_delivery` row in `available_actions` follows the decision it
+would run -- the manual split's admission with no proposal pending, the
+pending proposal's answer admission with one, the `approve_arc_proposal` row
+of the same read while an Arc proposal holds the story (its open-run probe
+shared, and offered only while that approval would apply a ready proposal,
+never as the retry of one already applying), and withheld while one
+runs, its outcome row written before the close included, since a start
+against the still-open singleton would fail anyway) -- and takes no
+workstream execution claim and supersedes nothing, pending usage-limit
+retries included: it is a read, not a mutation, even at its loader. The story
+detail read (`hashd show`) reports a confirmed running preview as the story's
+work in flight: the row, the activity flag and the failed-preview fold read
+one probe observation -- the same request-scoped publish probe -- and an
+unread probe withholds the row fail-closed while presenting no activity,
+since it is no evidence a preview runs. The workflow resolves the stories the decision would leave -- the
+narrowed original under its own ID, the proposed stories distinguished by
+their keys (for an Arc approval only its children, each under its proposal
+key: the source becomes the Arc, which runs nothing, and each child is typed
+and targeted as the application gives it once the source is an Arc), projected as the apply leg would create them (the same
+normalization, the breakdown proposal decoded as stored), while the decision binding keeps the inputs as supplied --
+with the repository each would run in, routed as a run routes it, following
+each child's explicit or inherited target, including
+the tracker record that applies to each, and groups them by repository; a
+repository's integration branch is its own default before the project's. It then checks each participating
+repository once, outside story-write transactions: the branch is validated as
+a literal branch name before any authenticated remote access, then read on
+origin with the requester's credentials -- a branch origin has is reused, a
+confirmed-absent one would be created from the repository's integration
+branch, whose exact origin ref must be present; an indeterminate read, a
+credential refusal or an unavailable source refuses, and no local tracking
+ref stands in for origin. The preview is all-or-nothing (the first refusal
+fails it), the decision is resolved again before success, and nothing is
+written to any branch, story, decision or assignment. A preview cancelled
+through the flow-run cancel path still records its ending, titled as
+cancelled, through a disconnected context: the execution never closes with no
+story-linked outcome at all. The run's close is announced with one live
+`story_changed` frame, re-armed at restart, as a note retry's is -- the frame
+that tells the surfaces that refreshed on the outcome row's own publication,
+while the run was still open, to re-read and find the row offered again. Progress rides `delivery_preview` timeline rows
+naming the repository and branch; the outcome is a `delivery_preview`
+operation_result on the story -- the whole preview as its data on success, a
+failure standing as a current error -- and either emits `story_changed`. A
+success retires nothing else: the preview read origins and wrote nothing, so
+it is no evidence that a tracker link or another story operation recovered,
+while the preview's own outcomes replace one another.
+
+**Confirmed split delivery (manual split).** `hashd story split STORY-xxx
+3,5 -t "Title" --base feature/cart` names a shared delivery branch for the
+narrowed story and the new story. Without `--base` the target the story
+carries is inherited: its individual Run choice, else its assignment
+(`storyCarriedDeliveryBase`, served as `delivery_target` on the detail read);
+a configured default branch or a workstream's recorded base is never
+inherited. With neither, a terminal run without `-y` offers the project's
+`suggested_feature_branch` (served only while `auto_feature_branch` is on) to
+accept, replace or decline; declining, an unattended run and `-y` never select
+it, and the split keeps its ordinary delivery. Naming a branch does not depend
+on `auto_feature_branch`.
+
+With a target, the CLI previews it (`decision: split`, above) and prints the
+whole arrangement -- every story with its repository, and each repository's
+reuse, or creation with its verified integration branch -- before it asks.
+Creating a missing branch needs ordinary confirmation: yes at the prompt, or
+`-y`; reuse needs none. Without a terminal and without `-y` a creation is
+refused, saying how to confirm, and declining creates nothing and leaves the
+split unapplied. Confirmed, the CLI creates the branch on each repository the
+preview found missing it, `POST /projects/{name}/repos/{repoName}/branches`
+with `{"branch": ...}` only, then applies the ordinary split. Unattended:
+`hashd story split STORY-0054 3,5,7 -t "Cart" --base feature/cart --yes`.
+
+The branch route checks the name as a literal branch name and refuses a
+reference or ignored repository. It reads origin with the requester's
+credentials (`mergeflow.ReadOriginBranch`): a branch origin has is left
+untouched, and a read that does not answer refuses. A missing branch is
+pushed from the tip of the repository's integration branch on origin
+(`reqs.ResolveRepoDefaultBranch`: the repository's default before the
+project's) under a lease that refuses an existing ref, so a branch created
+meanwhile is never moved, and is read back on origin before its outcome is
+recorded. The route refuses an unknown or read-only repository and an empty
+name at once, then starts the repository's `repobranch:{project}:{repo}`
+workflow -- one at a time per repository, a second start refused -- and
+answers with its `flow_run_id` and `execution_id`; a client that hangs up does
+not stop it. The workflow checks again that the repository is registered and
+writable before it reaches origin, refuses a credential failure with the
+credential's own sign-in steps, posts `repo_branch` progress rows on the
+project as it reads and creates, and records its outcome under the execution
+-- created, already there, refused, cancelled, its worker lost, or failed,
+with its Diagnostic -- as a project-level `repo_branch` operation_result,
+which the CLI awaits over the event stream before it splits. An interrupted
+creation may have left the branch on origin; creating it again leaves that
+branch untouched.
+
+The split takes `base` as its only addition and applies synchronously
+through the ordinary guarded write, assigning the narrowed story and the new
+story in the same transaction (`assignSplitDeliveryBase`): a named base
+supersedes their individual choices, while without one the split carries
+the source's target on and leaves them. A split refused or never sent after
+branches were created leaves them on origin: splitting again previews them as
+reused and needs no confirmation for them.
+
+An answer on a story's pending breakdown proposal takes the same
+preparation, on the story or on a workstream whose answer the server routes
+to it (the snapshot's `answer_routes_to_story`): `hashd answer STORY-xxx yes
+--base feature/cart [-y]`, or with no `--base` the target the story carries,
+else on a terminal without `-y` the suggestion offered as the split offers
+it, previews the proposal (`decision: breakdown_proposal`), confirms and creates
+missing branches as above, then sends the answer, with `base` as its only
+addition when named (`POST /stories/{id}/answer`, `POST
+/workstreams/{id}/answer`), assigned as a split's named base is. Whether the
+answer applies the proposal is the server's reading: beside a target not
+named with `--base`, an answer the preview refuses as applying nothing
+(`story.delivery_preview.answer_not_applying`, judged before a running
+preview's refusal) is sent without preparation.
+The routes refuse a base beside any answer that does not apply an ordinary
+breakdown proposal -- a rejection, a revision, an Arc-shaped proposal's yes,
+other story questions, a workstream's own questions -- before anything is
+written (`answer.base_without_breakdown`); a held workstream's leftover
+question does not refuse it. Repeating an accepted answer with its base
+finishes an owed REQS write and assigns nothing again.
+
+Approving a ready Arc proposal takes the same preparation: `hashd story arc
+approve STORY-xxx --base feature/cart [-y]`, or `hashd approve STORY-xxx`
+with the same flags, or with no `--base` the target the story carries, else
+the suggestion as above, previews the current proposal (`decision:
+arc_proposal`, its `arc_execution`), confirms and creates missing branches,
+then approves with `base` as the approve body's only addition (`POST
+/stories/{id}/approve`). The applying write records the base on the
+operation (`arc_proposals.delivery_base`), and every `DispatchArcDecision`
+run of it assigns that base to every child, never the Arc, as a split's
+named base is. Only a ready proposal is previewed: retrying an application
+that stopped applies the recorded base, readied before the first approval
+was sent, and a retry naming another base is refused unwritten; an approved
+Arc's replay assigns nothing again. Every other approval, the workstream
+route's included, and `--force` refuse a base before anything is written
+(`approve.base_without_arc`).
+
+Whether an answer to a pending breakdown proposal applies it is the server's
+reading: a preview of an answer that applies nothing is refused as
+`story.delivery_preview.answer_not_applying`, and that answer is sent as an
+ordinary one, creating no branch. An answer carrying `base` goes through
+`POST /stories/{id}/answer`, or the workstream route, with `base` as its only
+addition. An owed split's recovery, the workstream's `answer` choice that
+repeats the accepted answer, needs no preview and no base and assigns nothing
+again.
+
+Run creates no missing branch and
+retargets no workstream. hashd does not QA the shared branch, open or merge
+its integration PR, monitor it or clean it up; that integration stays the
+customer's.
 
 Only the Arc proposal operation plans an Arc's children. A split of an Arc,
 agent or deterministic, is refused (`story.split.arc`), including when applying
@@ -1226,8 +1439,21 @@ resolved defaults < system < project, where an unusable value falls back to the
 next lower layer). Bundling is a split reason alongside size: a story whose
 description or criteria list two or more independently deliverable features
 gets `split` (or `arc`) whatever its size, and `fits` with a `reason` saying why
-the features are inseparable when they cannot be delivered separately. The
-stored estimate describes the story as last planned:
+the features are inseparable when they cannot be delivered separately. When
+more than one repository is writable (`pm.RoutableRepos`), the same pass, fresh
+or resumed, keeps the complete requested scope and also judges where the
+changes land: required changes in several writable repositories get `split` (or
+`arc`) with one suggested piece per affected repository, each piece's work
+named, whatever the size or bundling; reads alone, and changes in one
+repository, are sized. When none of those changes is in the story's
+own repository, the verdict is `arc` if the story could become an Arc (in no
+Arc, not one, no workstream: the Arc request's rule without its lifecycle
+check); otherwise it is `fits` with an open question asking the operator to
+correct the target repository, and nothing is narrowed, retargeted or created.
+An existing Arc gets no such rule: it executes nothing, and its estimate is
+never acted on.
+These verdicts are offered, confirmed past and taken autonomously exactly as
+any other. The stored estimate describes the story as last planned:
 planning and an edit store it, a direct operator edit of
 the story's fields or criteria leaves it unchanged, and every other content
 write deletes it. It never blocks acceptance, changes stage or raises a
@@ -1243,13 +1469,8 @@ the estimate offers an action the server would admit right now: a split for a
 pieces stay in that Arc), or making the story an Arc for an `arc` verdict on a
 story in no Arc. The offer follows the action's own refusals, so it is absent
 while the story's content is locked, a hold stands, the story is an Arc, a
-split proposal awaits review, or a split is being planned. The
-operator takes it after a confirm: `S` on the TUI story detail, the banner's
-button on the Web story page, or the command `hashd show` names (`hashd story
-split <ID>` or `hashd story arc <ID>`). A split press requests the planner's
-breakdown proposal, reviewed with `hashd answer` like any other; an Arc press
-requests an Arc proposal (`request_arc_proposal`, below). The client then shows the server's message and re-reads the story;
-the offer goes because the action removed it. In autonomous mode the server
+split proposal awaits review, or a split is being planned. Taking it for a split requests the planner's
+breakdown proposal, reviewed with `hashd answer` like any other; for an Arc it requests an Arc proposal (`request_arc_proposal`, below). In autonomous mode the server
 takes the offer itself after a planning or edit write: a split as the press
 does, its proposal accepted once it lands, and an Arc as a
 `request_arc_proposal` request, which holds the story in `arc_proposal` with
@@ -1261,10 +1482,19 @@ Diagnostic whole, and it is never retried. A story that stored a
 `breakdown_recommended` before this keeps it, shown under Split Recommended,
 until its next planner write.
 
-**Dependency editing (operator action).** `hashd story depends-on <ID> --add
-... --remove ...` (and the TUI and Web dependency editors) changes a story's
-present prerequisite list in one request; `--dry-run` reports what applying
-would do and changes nothing. The server validates the whole resulting list
+**Named-watch Stories stop for human approval.** A Story a named project
+watch created (docs/CONNECTORS.md, **Named project watches**) carries
+`human_approval_required` in its data from its creation, so the mark stays
+with the Story through every planning round, resumed planning included, and
+through later edits or removal of the rule. After each planning or edit write
+of such a Story, autonomous mode takes no size offer of it: the offer stands
+for a person, and the planned draft waits at `draft` for a person's approval
+(`accept`) on every project, as in supervised mode. A named watch never
+accepts a Suggestion, approves a Story or starts implementation. Personal
+watch stories, every other Story and the project's autonomy setting are
+unchanged.
+
+**Dependency editing (operator action).** One request changes a story's present prerequisite list; a dry run reports what applying would do and changes nothing. The server validates the whole resulting list
 (existing, same project, not abandoned, distinct, no self, no cycle -- a story
 may keep an abandoned prerequisite it already lists, which counts as
 nonexistent), then:
@@ -1281,9 +1511,7 @@ refused, as is a stored list that cannot be read. The story read lists each
 dependency with its state, and an `edit_dependencies` row says when editing
 is offered. An edit changes the present list only (DEP-2026-10-01-R1): nothing
 records who set an entry, and a later planning run starts from the current
-list and may reassess it. A story can also be given prerequisites when it is created
-(`hashd plan story|bug --depends-on ...`, and the TUI and Web create dialogs):
-they are validated the same way, recorded before planning starts, and the
+list and may reassess it. A story can also be given prerequisites when it is created: they are validated the same way, recorded before planning starts, and the
 story's first planning run starts from them; it waits in `pending` while one is
 unfinished.
 
@@ -1430,8 +1658,7 @@ flowchart TD
 ```
 
 **The park at the human review gate.** The park writes one explanation on
-its `run_blocked` standing row, and every surface (`hashd show`, the TUI,
-the Web) renders it as written: the park's reason, which stands on its own
+its `run_blocked` standing row, which no client rewords: the park's reason, which stands on its own
 (supervised mode's names its rule -- it stops after every micro-commit
 whatever the review's confidence; the gatekeeper and autonomous reasons
 name the confidence and the threshold it fell short of); the micro-commit
@@ -1442,18 +1669,21 @@ steps for the decision -- approve commits that micro-commit and continues
 with the next micro-commit, or with the final review when the stopped one
 is the plan's last micro-commit, and reject re-implements with the
 operator's guidance. When the cycle carried no review evidence the
-explanation says no review was recorded for the micro-commit and states no
-verdict. No client composes or rewords the text.
+explanation says no review was recorded for the micro-commit and states no verdict.
 
-**Pre-commit hook in the test stage.** After the test stage auto-stages the implementer's work and runs the configured build command, it runs the repository's pre-commit hook on the staged change with `git hook run --ignore-missing pre-commit` in the worktree, then the configured test command. Git resolves the hook from the repository's own configuration. The hook runs whether or not a test command is configured or `tests_skipped` is set. A hook that exits non-zero ends the stage as a test failure: the implementer is retried with the hook's exit status and complete output as its test-failure feedback, under the same adjudication, loop guards and attempt budget, and the output is kept as `stages/pre-commit.log` in the run directory. A repository with no pre-commit hook runs the stage as before. When the installed git has no `git hook run` (older than 2.36), the stage records the skip in its log and goes on to the tests. One `test_timeout` deadline bounds the whole stage body -- the staging, the build, the hook with its git support probe, the tests and the required-verification recheck together -- and the phase that uses it up ends the stage with the stage's timeout report: a build or test kill parks for a human (below), and a staging or hook kill fails the run. Staging retries an `index.lock` collision as the commit stage does; staging that still fails fails the stage, so the hook never judges a stale index. The hook runs once per test-stage execution; an automatic FIX's required-verification recheck does not rerun it, and anything it changes in the worktree stays. The commit stage still runs the hook at commit, as before.
+**Pre-commit hook in the test stage.** After the test stage auto-stages the implementer's work and runs the configured build command, it runs the repository's pre-commit hook on the staged change with `git hook run --ignore-missing pre-commit` in the worktree, then the configured test command. Git resolves the hook from the repository's own configuration. The hook runs whether or not a test command is configured or `tests_skipped` is set. A hook that exits non-zero ends the stage as a test failure: the implementer is retried with the hook's exit status and complete output as its test-failure feedback, under the same adjudication, loop guards and attempt budget, and the output is kept as `stages/pre-commit.log` in the run directory. When the installed git has no `git hook run` (older than 2.36), the stage records the skip in its log and goes on to the tests. One `test_timeout` deadline bounds the whole stage body -- the staging, the build, the hook with its git support probe, the tests and the required-verification recheck together -- and the phase that uses it up ends the stage with the stage's timeout report: a build or test kill parks for a human (below), and a staging or hook kill fails the run.
 
-**Time-bound park in the test stage.** When the project's own `test_timeout` stops the test stage's build or test command, no command has failed, so there is nothing to adjudicate, guard or probe. The run parks at the agent-stop landing under the time-bound report (`Test stage exceeded its time bound; no failing test was detected`): the leg, how long it ran against the bound, and the approve, compare, trim and raise steps. The stage note records it `blocked`, not `failed`. Approve re-runs the same micro-commit and reject re-runs it with the `-f` guidance; nothing is committed for the stop, and an approve that finds no live run commits nothing either. Only hashd's own bound qualifies: a test command that exits non-zero on its runner's internal timeout (Go's `panic: test timed out`) is an ordinary failed command and goes through adjudication like any other. A kill of the staging or pre-commit hook step and a stage with no positive `test_timeout` keep the failed run.
+**Setup in the test stage.** When the repository has a `setup_cmd`, the test stage runs it immediately before each test command it actually executes -- after the staging, the build and the hook, and again before every later test command of the same stage: a fast check, the full command a carried fast check falls back to, an automatic FIX's required verification, a judge-requested re-run of the tests -- and before the committed-breakage probe's test command at HEAD. No success exempts a later test command from it, and nothing caches it. A test command answered by a reused verdict runs no setup, nor does a skipped or deferred test gate, a build, a lint stage or the hook. The verdict a test command records names the setup command it ran after, and only a verdict recorded after the same setup command, none for none, is reused. Each setup run has its own `test_timeout` (none when `test_timeout` sets no limit), and the stage's shared deadline stops while it runs, so setup spends none of the build's, hook's or tests' time and leaves the remaining work what it had. Its whole console is kept as one of the stage's executions. A setup that does not pass -- a non-zero exit, a `test_timeout` kill, a launch it did not get or a run it could not complete -- runs no test: there is no test verdict, test failure, judge, fix round or committed breakage, and the run fails at `test` under failure code `test.setup_failed`, its Diagnostic titled `Setup failed for repository <repo>` with the end of setup's output, its execution, and a `hashd project repo edit <repo>` step to correct or clear the command; the stage is not retried. The stage's activity limit and the housekeeping failsafe of its `test` stamp add `test_timeout` for each of the up to three setup runs a stage makes, and the committed-breakage probe's limit adds it once. Staging retries an `index.lock` collision as the commit stage does; staging that still fails fails the stage, so the hook never judges a stale index. The hook runs once per test-stage execution; an automatic FIX's required-verification recheck does not rerun it, and anything it changes in the worktree stays. The commit stage still runs the hook at commit.
+
+**Setup in merge verification.** When the target repository has a `setup_cmd`, the merge gate and post-rebase verification -- the runner's gate and rebase leg, and the merge workflow's post-rebase verification alike -- run it immediately before each test command they actually execute: the gate's suite, a post-rebase fast check and the full command it falls back to, a required (repair) test verification, a judge-requested re-run of a test, and the red-base comparison's run of the failed test on the base checkout. The build, a regeneration build, the lint check and a build-only verification run no setup, by the role each run has even when its command is the same text as the test command, and their order is unchanged: lint still runs first, and a build still runs before the tests. A test command answered by a recorded pass runs no setup, and only a pass recorded after the same setup command, none for none, answers: the suite's own reuse, the pre-rebase proof and the full+fast pair, a pass carried by clean sync rebases, a base verdict and a landed commit's association all key on it, and the failed run's base comparison and re-run run after the setup command that run followed, whatever the configuration says by then, so a build-only post-rebase decision keeps a carried pass only when that pass was prepared the same way. Each setup run has its own `test_timeout` (none when `test_timeout` sets no limit); a fast decision's shared `test_timeout` stops its clock while setup runs, so setup spends none of the build's, fast check's or fallback's time. A setup that does not pass -- a non-zero exit, a `test_timeout` kill, a launch it did not get or a run it could not complete -- runs no test and stops the operation: there is no test verdict, red-base comparison, judge, repair or fast fallback, only the Diagnostic `Setup failed for repository <repo>` (source `setup.failed`, failure code `test.setup_failed`) with the end of setup's output and a `hashd project repo edit <repo>` step to correct or clear the command. On the runner its whole console is kept as one of the gate's executions, and the gate does not retry it.
+
+**Time-bound park in the test stage.** When the project's own `test_timeout` stops the test stage's build or test command, no command has failed, so there is nothing to adjudicate, guard or probe. The run parks at the agent-stop landing under the time-bound report (`Test stage exceeded its time bound; no failing test was detected`): the leg, how long it ran against the bound, and the Go, compare, trim and raise steps. The stage note records it `blocked`, not `failed`. Go re-runs the same micro-commit and reject re-runs it with the `-f` guidance; nothing is committed for the stop, and an approve that finds no live run commits nothing either. Only hashd's own bound qualifies: a test command that exits non-zero on its runner's internal timeout (Go's `panic: test timed out`) is an ordinary failed command and goes through adjudication like any other. A kill of the staging or pre-commit hook step and a stage with no positive `test_timeout` keep the failed run.
 
 **Build side effects in the test and commit stages.** The test stage stages the worktree, and the commit stage stages it again, through `mergeflow.StageWorktree`, which never stages a path the repo's `build_side_effects` names (`restore`, `clean`, `ignore`). After the build and the tests the stage restores each `restore` path the command changed from clean and removes each `clean` path it created; a path dirty before the command is left alone, and one `build_side_effects` timeline row says what was done. A `restore` path that holds an edit -- an agent's real lockfile change, say, read by the review stage in the checkout on the story's runner -- parks the human review gate with "build-owned path edited: <paths>" in every autonomy mode, autonomous included; `hashd approve` commits it with the change, and the commit stage refuses it without that approval. The implementation's dirty checks leave `ignore` paths out.
 
-**Fast check in the test stage.** The test stage's configured test gate runs one of two checks. The full check is the effective impl-phase test command (`test_cmd`, falling through to `merge_gate_test_cmd`). The fast check is `fast_test_cmd`, handed the files the branch touched. On a single-repo project both keys are project settings; on a multi-repo project each repo row carries its own `fast_test_cmd` and `commit_check` (`hashd project repo edit <repo> --fast-test-cmd ... --commit-check fast|full`, or `--repo-fast-test-cmd` on `hashd project add`), and a workstream runs its target repo's, whose worktree is the one the touched list is taken from. `gates.commit_check` (a repo's `commit_check`) picks: `fast` runs `fast_test_cmd`, `full` runs the full check, and unset runs `fast_test_cmd` when one is set and the full check otherwise. `hashd project config set` refuses a write that would leave a combination the stage cannot run -- `gates.commit_check=fast` with no `fast_test_cmd`, a value other than `fast` or `full`, or either project-level key on a multi-repo project, whose fast check lives in its repo rows -- the repo edit and project create paths refuse the same combinations in a repo's values, and the test stage, after the pre-commit hook, refuses them from a config edited by hand: the stage fails with that Diagnostic, is not retried, and runs no other command. The fast check runs `fast_test_cmd` with the stage's `tests_skipped` handling, deadline, failure parsing, loop guards, baseline exclusion and unresolvable-command skip. Baseline exclusion never passes a run whose build adapter reports that its failures cannot prove the whole build compiled unless the build command passed earlier in the same test-stage run; such a run stays test failed, and its baseline note and failure say why and name `build_cmd`. Its handoff is the list of every path that differs between the workstream's merge base (the same fork point the branch's other evidence uses) and the worktree's content -- the branch's commits, the staged change, the hook's rewrites and non-ignored untracked files -- taken with renames off, so a rename lists both its old and new path, and a deleted file is listed. The list is deduplicated, sorted and written one path per line, newline-terminated, to `stages/touched-files.txt` in the run directory; an empty set is an empty file. The command's environment carries `HASHD_TOUCHED_FILES` (that file's absolute path), `HASHD_TOUCHED_FILES_COUNT`, `HASHD_BASE_SHA` (the merge base), `HASHD_HEAD_SHA` (the worktree's HEAD) and `HASHD_TOUCHED_FILES_INLINE`, the complete list, only when it is at most 32 KiB; a longer list leaves that variable absent, never partial, and the file stays complete. A git failure taking the list fails the stage. When a touched path contains a newline, which the line-per-path list cannot carry, the stage runs the full check instead and records why. The plan's last undone micro-commit runs `merge_gate_test_cmd` as its full check until a passing test-stage run of it is recorded for that micro-commit on the branch head the stage runs on, and takes the fast check after that. A head that only the workstream's recorded clean sync rebases moved since that pass -- publish, story, pre-merge or merge-gate rebases that replayed every commit unchanged, never an AI-resolve, owned-conflict heal or regeneration rebase -- is released by the pass they carried: the stage runs the fast check handed both sides' paths, without the merge gate's post-rebase decision and whatever migrations either side added: the branch's against the current merge base and every path the base changed between the merge base the pass's tested commit sat on and the current one, the whole chain as one range, with each side's count on the touched-file record. Its `check_reason` names the micro-commit, the pass's tested commit and recording time, the head it was carried to and each side's path count. A later round on that head is carried again, since a fast check's evidence never counts as the full run, and a fast check standing in for that run is never handed the branch's paths alone. A passing fast check is accepted only once a `test_verdict_reused` row names the carried full pass, the fast check's pass the verdict store retained and the range the full pass was carried across -- its tested commit and the head. A list that cannot be taken or carried runs `merge_gate_test_cmd` on the head instead; a fast check that fails or cannot resolve its test target, or whose pass is not retained or whose row cannot be recorded, is followed by it on the same tree. Either way the command is executed rather than answered from a recorded pass, with the reason recorded, and that run is the head's own full pass. The record names the check. Every `test_result` row whose verdict a test command produced carries metadata `check` (`fast` or `full`), plus `touched_files` (the count) for a fast check and `check_reason` for a fast configuration's fallback; the row's content takes the same label after its existing qualifiers -- `COMMIT-X - Test PASSED (fast check, 12 touched files)`, `COMMIT-X - Test PASSED (baseline excluded; full check)` -- and `result` keeps its values. An automatic FIX's required verification produces the verdict it records, so that row reads `(required verification; full check)` whatever the configured gate ran first. A hook refusal's row names no check, since no test command ran. `stages/test.log` opens with a `=== CHECK ===` header naming the check, `touched_files` for a fast check, the fallback's `check_reason` and the command, ahead of `=== STDOUT ===` and of any baseline note; the reason and command are Go-quoted with `===` escaped, so no command can add a field or open a section, and a required verification's log reads `full`, as it runs the recorded command. The per-commit reviewer reads the row's metadata (the header when no row landed) and the final reviewer reads that header, and both say in their test results when the result came from a fast check and how many touched files it covered; a full check reads as it always has. When the run's tests were covered by the full+fast pair -- the last test record is a passing fast check for the plan's last micro-commit, and the header's recorded `check_reason` names the full pass that released it, with that pass's tested commit and recording time, written by the same one definition the test stage builds the reason with -- both reviewers' test results cite both records instead, each as recorded: the full suite's pass with its tested commit and recording time, and the fast check's pass on the final tree with its recording time and touched-file count, its time read from the fast check's own result row through the round's prefetched latest-transcript read for that micro-commit. A release carried across clean sync rebases is cited the same way, its `check_reason` read back by the same one definition the test stage writes it with, and the citation also names the clean rebase between the two passes -- the full pass's tested commit and the head it was carried to -- and how many touched paths the branch and the base's move under it each handed the fast check. A miss -- a reason neither reader knows -- keeps the fast-check sentence, and so does a fast check with no recording row to take the fast leg's time from. A fast pass never satisfies an automatic FIX's test-kind required verification: the recorded command always runs after it. The pre-push gate and the finalize gates always run the full suite; the merge gate runs its full suite before any rebase, and what verifies a rebased tree, on the gate's leg and every other path, is the post-rebase check (see Post-rebase check).
+**Fast check in the test stage.** The test stage's configured test gate runs one of two checks. The full check is the effective impl-phase test command (`test_cmd`, falling through to `merge_gate_test_cmd`). The fast check is `fast_test_cmd`, handed the files the branch touched. Each repository row carries its own `fast_test_cmd` and `commit_check` (`hashd project repo edit <repo> --fast-test-cmd ... --commit-check fast|full`, or `--repo-fast-test-cmd` on a multi-repo `hashd project add`), and a workstream runs its target repo's (a one-repository project's, its one row's), whose worktree is the one the touched list is taken from. A repo's `commit_check` picks: `fast` runs `fast_test_cmd`, `full` runs the full check, and unset runs `fast_test_cmd` when one is set and the full check otherwise. The repo edit and project create paths refuse a combination the stage cannot run in a repo's values -- `commit_check` `fast` with no `fast_test_cmd`, or a value other than `fast` or `full` -- and the test stage, after the pre-commit hook, refuses it from a row changed by other means: the stage fails with that Diagnostic, is not retried, and runs no other command. The fast check runs `fast_test_cmd` with the stage's `tests_skipped` handling, deadline, failure parsing, loop guards, baseline exclusion and unresolvable-command skip. Baseline exclusion never passes a run whose build adapter reports that its failures cannot prove the whole build compiled unless the build command passed earlier in the same test-stage run; such a run stays test failed, and its baseline note and failure say why and name `build_cmd`. Its handoff is the list of every path that differs between the workstream's merge base (the same fork point the branch's other evidence uses) and the worktree's content -- the branch's commits, the staged change, the hook's rewrites and non-ignored untracked files -- taken with renames off, so a rename lists both its old and new path, and a deleted file is listed. The list is deduplicated, sorted and written one path per line, newline-terminated, to `stages/touched-files.txt` in the run directory; an empty set is an empty file. The command's environment carries `HASHD_TOUCHED_FILES` (that file's absolute path), `HASHD_TOUCHED_FILES_COUNT`, `HASHD_BASE_SHA` (the merge base), `HASHD_HEAD_SHA` (the worktree's HEAD) and `HASHD_TOUCHED_FILES_INLINE`, the complete list, only when it is at most 32 KiB; a longer list leaves that variable absent, never partial, and the file stays complete. A git failure taking the list fails the stage. When a touched path contains a newline, which the line-per-path list cannot carry, the stage runs the full check instead and records why. The plan's last undone micro-commit runs `merge_gate_test_cmd` as its full check until a passing test-stage run of it is recorded for that micro-commit on the branch head the stage runs on, and takes the fast check after that. A head that only the workstream's recorded clean sync rebases moved since that pass -- publish, story, pre-merge or merge-gate rebases that replayed every commit unchanged, never an AI-resolve, owned-conflict heal or regeneration rebase -- is released by the pass they carried: the stage runs the fast check handed both sides' paths, without the merge gate's post-rebase decision and whatever migrations either side added: the branch's against the current merge base and every path the base changed between the merge base the pass's tested commit sat on and the current one, the whole chain as one range, with each side's count on the touched-file record. Its `check_reason` names the micro-commit, the pass's tested commit and recording time, the head it was carried to and each side's path count. A later round on that head is carried again, since a fast check's evidence never counts as the full run, and a fast check standing in for that run is never handed the branch's paths alone. A passing fast check is accepted only once a `test_verdict_reused` row names the carried full pass, the fast check's pass the verdict store retained and the range the full pass was carried across -- its tested commit and the head. A list that cannot be taken or carried runs `merge_gate_test_cmd` on the head instead; a fast check that fails or cannot resolve its test target, or whose pass is not retained or whose row cannot be recorded, is followed by it on the same tree. Either way the command is executed rather than answered from a recorded pass, with the reason recorded, and that run is the head's own full pass. The record names the check. Every `test_result` row whose verdict a test command produced carries metadata `check` (`fast` or `full`), plus `touched_files` (the count) for a fast check and `check_reason` for a fast configuration's fallback; the row's content takes the same label after its qualifiers -- `COMMIT-X - Test PASSED (fast check, 12 touched files)`, `COMMIT-X - Test PASSED (baseline excluded; full check)` -- and `result` keeps its values. An automatic FIX's required verification produces the verdict it records, so that row reads `(required verification; full check)` whatever the configured gate ran first. A hook refusal's row names no check, since no test command ran. `stages/test.log` opens with a `=== CHECK ===` header naming the check, `touched_files` for a fast check, the fallback's `check_reason` and the command, ahead of `=== STDOUT ===` and of any baseline note; the reason and command are Go-quoted with `===` escaped, so no command can add a field or open a section, and a required verification's log reads `full`, as it runs the recorded command. The per-commit reviewer reads the row's metadata (the header when no row landed) and the final reviewer reads that header, and both say in their test results when the result came from a fast check and how many touched files it covered; a full check reads as it always has. When the run's tests were covered by the full+fast pair -- the last test record is a passing fast check for the plan's last micro-commit, and the header's recorded `check_reason` names the full pass that released it, with that pass's tested commit and recording time, written by the same one definition the test stage builds the reason with -- both reviewers' test results cite both records instead, each as recorded: the full suite's pass with its tested commit and recording time, and the fast check's pass on the final tree with its recording time and touched-file count, its time read from the fast check's own result row through the round's prefetched latest-transcript read for that micro-commit. A release carried across clean sync rebases is cited the same way, its `check_reason` read back by the same one definition the test stage writes it with, and the citation also names the clean rebase between the two passes -- the full pass's tested commit and the head it was carried to -- and how many touched paths the branch and the base's move under it each handed the fast check. A miss -- a reason neither reader knows -- keeps the fast-check sentence, and so does a fast check with no recording row to take the fast leg's time from. A fast pass never satisfies an automatic FIX's test-kind required verification: the recorded command always runs after it. The pre-push gate and the finalize gates always run the full suite; the merge gate runs its full suite before any rebase, and what verifies a rebased tree, on the gate's leg and every other path, is the post-rebase check (see Post-rebase check).
 
-**The lint command's setting.** `lint_cmd` is set where `fast_test_cmd` is: on a single-repo project as a project setting (`hashd project config set lint_cmd '<command>'`, refused on a multi-repo project, whose lint command is per repo); on a multi-repo project per repo, with `hashd project repo edit <repo> --lint-cmd ...`, `--repo-lint-cmd NAME=CMD` or a `--repo-config` file's `lint_cmd` on `hashd project add`, or the Web project form's Lint command row. `hashd project show` and `hashd project repo show` print it when set, the Web merge-gate settings show it, the planner's configured-gate-command section names it, the project-add dry-run runs it and `hashd doctor` checks its tools.
+**Repository commands.** `lint_cmd` and `setup_cmd` belong to each repository row, the sole repository of a one-repository project included. `setup_cmd` is the repository's preparation command, independent of the project's `hooks.setup` workspace hook; empty runs no setup. A value a person gave or cleared stands: no proposal of the detect agent replaces it.
 
 **Lint in the merge gate.** When the scope has a `lint_cmd`, the merge gate runs it before its full suite, and its auto-rebase leg runs it (the full command only) before the fast check or the full command, by the same run, after the leg's documentation commit: stamped `merge_gate_lint` and back to `merge_gate` after it, logged to `stages/merge_gate_lint.log` (`stages/rebase_verify_lint.log` after a rebase), with its own `test_timeout`, and a recorded pass of the lint command for exactly this content standing in. No pass of the test command stands in for it: lint's verdicts carry the configured lint command and the suite `lint`. A lint failure is the gate's failure, titled `Merge gate lint failed (exit N)` with the note that the tests did not run, and its repair re-runs the lint command; the suite does not run. A lint command that passes on its judge-requested re-run, or a lint failure that is accepted, settles lint alone: the suite (after a rebase, the post-rebase tests) then runs before the gate goes on. A lint check runs before every test the verification runs, a recorded repair's required test check included, and the test command's full+fast pair never stands in for it. The lint check runs with an empty baseline.
 
@@ -1474,7 +1704,7 @@ flowchart TD
     GENERATED --> IMPLEMENT["Existing implement/test/review loop"] --> TRIGGER
     MG -->|"Rebase conflict"| CONFLICT[merge_conflicts]
     ASSESS -->|"Unresolved"| VERIFY[merge_test_failed]
-    ASSESS -->|"Agent-output stop: FIX failed, branch build break not FIXABLE, or still failing after the FIX"| STOPPARK["awaiting_human_review (agent stop)<br/>approve re-runs the gate"]
+    ASSESS -->|"Agent-output stop: FIX failed, branch build break not FIXABLE, or still failing after the FIX"| STOPPARK["awaiting_human_review (agent stop)<br/>Go re-runs the gate"]
     STOPPARK -->|approve| TRIGGER
     MGV -->|"Suite, or post-rebase build or tests, stopped by hashd's own test_timeout"| TIMEPARK["awaiting_human_review (time-bound park)<br/>no comparison, ruling or FIX"]
     TIMEPARK -->|"approve: re-run the gate on the unchanged head"| TRIGGER
@@ -1522,7 +1752,9 @@ test, and nothing rebases the branch before the verdict. The leg runs, in order 
 5. The gate's verify phase on the prepared head: after any rebase the verify
    phase performs and before the full test, in `spec_mode repo` when the
    configured merge mode is PR, the verify phase writes the story's SPEC update
-   and (when the requirements destination is the workstream's repository and base
+   -- omitted when `spec_repo` names another repository, whose SPEC the code PR
+   cannot carry and the archive publishes separately after the merge -- and
+   (when the requirements destination is the workstream's repository and base
    branch) REQS burn as one ordinary workstream commit (`merge_doc_update`) in the
    workstream checkout, holding no merge lock or cross-workstream lock. It writes nothing in
    any other spec mode or merge mode, in the prepare or legacy whole-gate
@@ -1550,7 +1782,7 @@ test, and nothing rebases the branch before the verdict. The leg runs, in order 
    leaves it stale, and the run goes round to the next cycle without
    announcing.
 7. When the reconcile found the PR open, the PR publish of exactly the
-   revision the full test passed, through the existing publish and its guard;
+   revision the full test passed, through the publish and its guard;
    review bots see that tested tree. What to publish is read from the branch
    as the gate left it, so a gate rebase or commit is published, and a PR
    already carrying it is up to date. Before anything is pushed the push
@@ -1558,13 +1790,166 @@ test, and nothing rebases the branch before the verdict. The leg runs, in order 
    past it (`PRPushInput.TestedHead`); otherwise it pushes nothing and the run
    goes round to the next cycle, back through the gate's rebase, build and
    full test, publishing only what that pass tested.
-8. A merge-gate repair's deferred readiness (below), then the run row marked
+8. When the run was dispatched with `workflow.qa_verification` (default
+   false), the `qa_verification` step below.
+9. A merge-gate repair's deferred readiness (below), then the run row marked
    passed and `run_complete` (`ready_to_merge`).
 
 Merge and PR create from `ready_to_merge` stay refused while the gate runs
 after the approval: the run's live claim and stamp fail `no_active_work`.
 `runner_stage` reads `test` during the end-game commit's build, `final_review`
-during the review and `merge_gate` while the gate runs.
+during the review, `merge_gate` while the gate runs and `qa_verification`
+during that step.
+
+**QA verification.** An optional step for QA's per-criterion evidence
+report. The run takes `workflow.qa_verification` from the project config when
+it is dispatched (`WorkstreamRunInput.QAVerification`) and carries it through
+its continuations; a run dispatched without it, and every history recorded
+before the field, schedules no step, so the off path runs no activity, agent
+call, evidence read or prompt and asks for no approval. When on, every
+approval that reaches step 8 -- an approving review, a nit-only dismissal, an
+operator-approved continuation and a verified repair alike -- runs it: the
+`qa_verification` stamp (an outer-leg stage, so the run reads `running` and
+structural commands are refused), then the final-review whole stage in its QA
+mode (`RunnerFinalReviewInput.QAVerification`, naming the approval, its
+reviewer session and the revision the gate verified), on the workstream's
+runner with the owner's credentials. It holds no merge lock or queue slot, and
+it runs under final review's agent settings and `stages.final_review.timeout`
+(the review floor applies; housekeeping reaps the stamp at the `final_review`
+row), never the gate's test deadline. The reviewer resumes the approval's
+session, or a fresh reviewer starts when that session is gone (a
+`review_session_fallback` transcript row says why), with the same rendered
+`qa_verification` prompt: the story's criteria by id and recorded text, the
+verified revision, the branch inventories and the build and test evidence --
+each planned commit's results and the merge gate's executions since the
+approval -- and the story's delivery history across every run, read whole in
+one snapshot (`review.LoadQAHistory`): its story and workstream Activity
+(without `stage_changed`), intent versions (criterion, descope, plan,
+micro-commit and requirement-input lineage), every review round with its
+superseded or current standing, every intent capture with the versions,
+rulings and tracker captures it was handed and the planning intent in force,
+the latest applied planner output, the saved content of those tracker
+captures (never refreshed from the tracker), every clarification whole (planning
+rounds, the workstream's own and any an invocation was handed), human gate
+decisions with their feedback and author, the chat actions executed on the
+story (never the chat's messages, attachments or connector reads), each invocation's saved prompt (checked against its capture's
+digest), the captures a split or Arc decision applied from another story, operator guidance with its
+consumption, PR review threads, recorded commits, commit transformations with
+each origin's disposition and origin-result links, and the parent Arc's scope, plus what the
+records cannot say. Its JSON carries the review verdict and a `verification` report
+naming the story, the approval, the verified revision, the assessed scope and
+one entry per applicable criterion (its id and text, fulfillment, what the
+reviewer inspected, evidence of kind `review_only`, `passed`, `failed`,
+`skipped`, `accepted_baseline`, `reused` or `unavailable` -- a test result
+names its test, a reused result or accepted baseline its source -- and the
+human checks left, each with its reason), the `changes` that reconcile the
+delivered diff with that history (each a criterion, commit, fix, rework,
+reset, manual edit, conflict resolution, documentation or unlinked change,
+delivered, omitted, replaced, unmatched or unavailable, citing the history
+refs or decisions it rests on), the `decisions` it assessed (source, scope,
+applicability -- `applies`, `superseded` with what superseded it,
+`not_applicable` or `unmatched` -- and assessment; every guidance row and PR
+thread among them), and, for an Arc's child, the Arc's scope beside the
+child's contribution, the criteria and human checks staying the child's. The
+step saves beside it a digest of the decisions it was given (directives,
+acknowledged concerns, clarifications, executed chat actions, guidance and PR threads) and the
+change hash it assessed, neither published, so a review read marks the report
+stale once any of them changes or the branch's content, or what landed, is
+not what it assessed. The
+report is validated with the
+output: an incomplete one is repaired in the same session up to the review's
+output-repair budget, then fails. A missing automated check or an outstanding
+human check is not a defect. An approve saves the report on the approved
+review's `reviews.verification`; a criterion the branch does not meet is a
+reject, persisted as a final review with concerns, its outcome row and the
+report in one transaction,
+and taken through the final-review concerns step as a review's concerns are:
+an automatic FIX round, a park at `final_review_with_concerns`, or a nit-only
+dismissal that proceeds. An error, a cancel or a failed write fails or
+interrupts the run at `qa_verification` with the step's diagnostic, saves
+nothing and leaves any earlier report as it was -- a failed history read and a
+prompt over the reviewer's input limit included; the approval stays current
+and merge stays offered, and `hashd run` is offered beside it
+(`needs_final_review_or_merge_gate` passes after a run failed at
+`qa_verification`) and runs the end game again. An operator-approved
+continuation resumes the session the approved review recorded
+(`reviews.data.session_id`). Every enabled cycle writes a fresh report, the
+revision unchanged included: a saved report replaces the review's earlier
+snapshot whole, so the latest complete snapshot is the one shown. It stays inside hashd: the review read serves it only to a reader of the project, with the step on, and marks it stale or current.
+
+**QA evidence PR comment.** `workflow.qa_verification_pr_comment` (default
+true, and only with `workflow.qa_verification` on) publishes a summary of the
+saved report as a top-level **QA Evidence** comment on the workstream's PR,
+rendered directly and deterministically from the report, which was scrubbed
+before it was saved: the verified revision, the story's id and stored title,
+the report's saved scope, for an Arc child the Arc's id and stored title with
+the saved parent scope and the child's contribution, the applying decisions
+and exceptions, every criterion by its recorded id and text with each piece of
+evidence -- its kind (passed, failed, skipped, reused, unavailable, accepted
+baseline or review only), named test, outcome as recorded, the inspection for
+review-only evidence and a revision other than the assessed one -- and each
+outstanding human check with its instruction and reason. It states that it
+reports what was verified at that revision, not what merges or lands, and that
+an Arc child's criteria do not verify the whole Arc. A changed report at the
+same review and revision renders a new body, so it is new evidence.
+
+It is published at two moments, by the same applicability the review reads
+use to show a report as not stale: when a PR opens (after `hashd pr create`
+publishes it) over a workstream already holding an applicable report, and when a successful
+`qa_verification` cycle (an approve) has saved one for an existing PR -- after
+the run released its runner stage and its row reads its end game, bound to the
+review the step saved and the revision the gate verified, so neither the ready
+notification nor an earlier cycle's report counts as this cycle's. A failed,
+interrupted or concerns cycle, a stale report and either setting off publish
+nothing. Each publication reads the PR's comments first: a PR already carrying
+exactly that body is an ordinary repeat and gets nothing, an unreadable list
+posts nothing, and an unanswered post is verified by reading before anything
+is resent. Changed evidence at the same revision renders a new body, posted
+beside earlier comments; no description or earlier comment is edited. Delivery
+that falls short -- refused, unsupported, over the forge's size limit,
+unconfirmed or unreadable -- records a `pr_qa_evidence` warning carrying the
+comment's text, retired only once that same summary is confirmed on that PR,
+never by another operation's success or another summary's confirmation. Both triggers publish as their own workflow's
+last step, after it has given back its runner slot and execution claim, so
+the merge and runner capacity never wait on it and a server restart retries
+the attempt rather than losing it. It never changes the run's outcome, the PR's publication
+or the merge, and takes no merge serialization.
+
+**QA evidence tracker notes.** `workflow.qa_verification_tracker_comment`
+(default false, and only with `workflow.qa_verification` on) sends the same
+summary, whole, as a note to every tracker item linked to the story. Only a
+successful `qa_verification` cycle sends it, at the same moment and bound to
+the same review and revision as the PR comment; a PR opening sends none. It
+goes whether or not the workstream has a PR, whatever
+`workflow.qa_verification_pr_comment` says and however the PR comment fares.
+A linked tracker item is a live attachment to one of the project's configured
+trackers (the ones a story can be linked through, one whose connector still
+declares a tracker -- a reference action, story creation or tracker events --
+but can no longer write, or an item linked as a tracker item, whatever its
+connector declares now); an unlinked item, an
+attachment to any other connector, the project's Slack channel and connector
+events get nothing. Each tracker's own `outbound_notes` still binds it: with
+`enabled: false`, or an `events` list that selects nothing, it gets no QA
+note; an omitted list or one naming any event lets it through. QA evidence is
+not one of the `events` names, and selecting it is not needed. The notes speak
+for the workstream's owner and go through the ordinary note delivery, account
+and destination rules. Every item is delivered on its own: one that cannot
+take a comment -- its connector no longer able to write included -- refuses it, finds it over its size limit or does not confirm
+it is recorded on the story with its destination and reason, the others and
+the PR comment are unaffected, and the run and the merge never change. A
+preparation or recording failure the dispatch could not itself record on the
+story is the publication activity's error, so its retry and, when it
+persists, the unresolved-publication record speak, while the PR comment
+still goes out. A
+repeat of the same report is the same occurrence and is not sent twice; a
+later cycle that saved different evidence is sent again. A queued delivery,
+like a retry of an
+outstanding QA note, re-reads its eligibility at send time and writes only
+while its item is still a live linked
+tracker item whose notes allow it, both settings are on and the note is the
+summary of the workstream's current report; a retry also refuses while any
+delivery of that report is still running. Otherwise nothing is written. No description,
+link or item state is changed.
 
 **Automatic FIX hand-off.** The gate's automatic FIX leaves the merge-ready
 stage in the write that appends it: from `ready_to_merge`,
@@ -1582,8 +1967,7 @@ undone at a merge-ready or PR state whose append made no hand-off (one bound
 before it existed) is handed off by select: the bound-FIX repair admission,
 then `start_merge_gate_fix` to `implementing`, a PR state's auto-merge cleared
 first. From such a state a plain `hashd run` is still refused while the final review is current (`dispatch.run.no_pipeline_forward`); a run dispatched by an offered clarification answer is let past that refusal while the FIX is bound undone, so select hands it off with the answer as its guidance. A refusal fails the run at select with the stage and FIX as they were. The run then
-selects the FIX with the stage already `implementing`, so list, show, the TUI
-and Web read that stage, and merge and PR create are not offered from it. The
+selects the FIX with the stage already `implementing`, so every read shows that stage, and merge and PR create are not offered from it. The
 operator's `add_commit` (whose contract rows return `ready_to_merge` and
 `merge_test_failed` to `active`) and `add_fix_commit` from merge-ready states
 keep their `no_active_work` guard.
@@ -1644,7 +2028,7 @@ The project setting `workflow.final_commit_test` selects `none` (defer),
 `fast_test_cmd` and `full` otherwise, as an unset `gates.commit_check` is. It is
 read once when the test stage starts; changes apply to the next stage. Earlier
 commits keep `gates.commit_check`, and final review, gate and push keep their
-order. Explicit skips and judge re-runs retain their existing semantics.
+order.
 
 **What each review has.** With `none`, the per-commit review of an end-game commit reads
 its build result and that no test of this commit has run yet: the full test
@@ -1668,7 +2052,7 @@ An [unfinished archive](#unfinished-archive) still reads `failed`; that is the
 landed merge's own record, not a run row.
 
 An operator's `reject` appends one FIX and resumes implementation through
-`address_concerns: final_review_with_concerns -> active`. The existing
+`reject: final_review_with_concerns -> active`. The existing
 `workflow.max_review_attempts` budget applies: up to five implement/test/review
 attempts on that same FIX, then the normal human gate on exhaustion. Once the
 FIX commits, a final-review round runs, and the merge gate after its approval.
@@ -1749,7 +2133,7 @@ its CONCERNS verdict and findings; runtime status reads a review its
 dismissal is not a round: it writes no `final_review_selfheal` row and does not
 count toward the cap, though a cap that is 0 or reached parks first. Later final
 reviews receive
-these rulings like an operator's. The merge and reject verbs at `final_review_with_concerns` are unchanged. PR-state
+these rulings like an operator's. PR-state
 concerns (`pr_open`, `pr_approved`) never take a round in any mode. Existing
 plans, reviews, and events are preserved; recorded workflow continuations remain
 replayable.
@@ -1862,7 +2246,7 @@ work; it is not a repair allowance.
 
 Refused go-anyway presents the gate's recorded reasons for each considered route and the complete relevant test-name lists, labelled with their origins and naming kinds. If a historical failure has no recorded reasons, both refusal surfaces say so and name `hashd run <ws>` with the affected workstream substituted to rerun the merge gate and record fresh reasons.
 
-Go-anyway compares only names of the same kind: adapter names with adapter-named baseline failures, and model names with model-named baseline failures. The adapter route retains exact-name membership matching; the model route requires equality of the complete name sets and retains its quoted, counted, build-proven and side-effect checks. When go-anyway is withheld, every applicable reason for each considered route is stored on the existing failure record, with complete name lists and their kinds where relevant. A model-named proper subset is refused because complete-set equality is required, not because it introduces a new failing test.
+Go-anyway compares only names of the same kind: adapter names with adapter-named baseline failures, and model names with model-named baseline failures. The adapter route retains exact-name membership matching; the model route requires equality of the complete name sets and retains its quoted, counted, build-proven and side-effect checks. When go-anyway is withheld, every applicable reason for each considered route is stored on the failure record, with complete name lists and their kinds where relevant. A model-named proper subset is refused because complete-set equality is required, not because it introduces a new failing test.
 
 This policy changes recovery, not the integration checks. Failures occur before merge:
 in the suite, post-rebase verification or required checks. The suite, post-rebase
@@ -1871,7 +2255,7 @@ cleanup and carry them, the exit code and the side-effect policy outcome into
 shared recovery. Required checks always execute as project commands without
 test verdict lookup or recording.
 The runner parks test failures identified as also failing on base when go-anyway
-is unavailable. The existing baseline evaluation supplies that attribution, or
+is unavailable. The baseline evaluation supplies that attribution, or
 the judge carries it explicitly as `fails_on_base`; diagnosis wording is never
 matched. The outcome is `verify_failed`, landing at `merge_test_failed` even
 when agent-stop landing is enabled, with no new question or automatic FIX.
@@ -1881,7 +2265,7 @@ inconclusive fresh-worktree comparison. The model's attribution is labelled
 "named by model". Help offers inspection, a run after correcting the causes,
 an add-commit repair with no recovery question pending, and closing the story;
 it offers neither answering a nonexistent question nor another unchanged
-AI decision. Availability remains controlled by the existing action guards.
+AI decision. Availability remains controlled by the action guards.
 Concrete REGRESSION and OBSOLETE repairs, environment handling, judge-requested
 reruns, and acceptance of eligible baseline-only failures keep their rules.
 A test-kind base run whose recorded test count is zero leaves the base comparison
@@ -2071,7 +2455,7 @@ flowchart TD
   and its FIX path the same repair-ruling section, so neither the judge nor a
   FIX acting on its ruling performs an environment repair. A flaky or
   environment failure is CANT_TELL, and at the merge gate it reaches the
-  existing CANT_TELL park and repair-directed recovery clarification, unless
+  CANT_TELL park and repair-directed recovery clarification, unless
   the base-red stop above applies. An environment repair
   is carried out only when a human's answer to that clarification directs it.
 - Reuse the normal FIX loop, resume/fallback machinery and attempt budget:
@@ -2081,8 +2465,8 @@ flowchart TD
   checks or skipping configured tests cannot bypass it.
 - Authentication, missing configuration/tooling and exhausted timeouts require
   corrective action, not speculative code generation. Infrastructure retries
-  spend their existing budget, not the FIX allowance. Textual merge conflicts
-  retain the existing conflict-resolution path.
+  spend their budget, not the FIX allowance. Textual merge conflicts
+  retain the conflict-resolution path.
 - A gate failure whose every failing test the workstream's baseline recorded
   as failing before the story (named from the repo's build adapter facts
   about the run, a fresh and complete report, never parsed from console
@@ -2098,12 +2482,10 @@ flowchart TD
   the post-rebase verification's or one the gate runs for an otherwise
   eligible failure; never for a build failure) is not this story's to repair: it parks at `merge_test_failed` with no
   judge, FIX or recovery question, and the `run_anyway` availability row
-  offers go-anyway. The park report and the row's note (which the TUI and
-  Web confirmations show) carry what the adapter cannot vouch for: its
+  offers go-anyway. The park report and the row's note carry what the adapter cannot vouch for: its
   report names only these tests, so the command's exit status and the end of
   its raw output are shown, never parsed, for the operator to judge any other
-  failure (another step of the command, lint, a build). `hashd run --run-anyway` (TUI `!`, Web "Go anyway")
-  records `workstreams.merge_gate_acceptance` (tests, tested revision, who,
+  failure (another step of the command, lint, a build). Going anyway records `workstreams.merge_gate_acceptance` (tests, tested revision, who,
   when) with a `merge_gate_failures_accepted` timeline row; the next gate,
   full suite, post-rebase verification or required test check, passes on exactly those failures at
   that revision and states it, and the PR states them (its body at creation,
@@ -2181,21 +2563,20 @@ flowchart TD
     RETRY --> ARCHIVE
 ```
 
-**Test verdict cache.** In the approved-PR chute (`RunMergeApprovedLocked`), a clean rebase selects only the configured build, or no ordinary proof when the build is unconfigured or explicitly skipped. This local execution policy precedes file selection, migration-triggered full-proof rules and ordinary fast/full settings. Migration preparation and review stops still run, and the existing document-only exemption keeps its eligibility and omits the build too. Successful chute AI conflict resolution selects the configured build followed by the target repository’s `fast_test_cmd`, falling back to the existing full merge-gate command when no fast command is configured. This selection needs neither a fresh pre-rebase full-command receipt nor permission from ordinary fast/full settings. It reuses the both-sides touched-file handoff, fast verdict keys; a narrowed fast pass cannot discharge an unrestricted required command, even with identical argv. Resolution provenance is recorded only after the selected verification succeeds. Standalone recovery, earlier merge-gate verification, resolution eligibility and attempt counts remain unchanged; paths outside the chute keep their existing behavior. Further clean preparations in the same hold retain the earlier full-test proof as evidence without requiring a full-command receipt for each rebased tree. A preparation that needed no rebase reuses a recorded pass of the merge-gate test command for exactly the content the branch holds. With none recorded, it is checked as a clean rebase is (build only) when a full pass of that command is recorded on a tree that recorded clean sync rebases alone carried to the branch head (`ReadCleanRebases`, every commit replayed unchanged); a resolved conflict, an AI resolve or a commit since then on the way runs the command. A command that runs there still validates its exit tree, so a pass on content the command changed is not recorded for reuse. The build uses the existing regeneration handling. Required commands remain independent: each preparation refreshes durable obligations, executes unpaid commands through the shared required-check loop and discharges only the commands actually paid. A build-only pass neither claims a full-command verdict nor retires unrelated failures. The `post_rebase_check` timeline and attempt evidence name the selected build or no-proof policy and the actual command executions, without manufacturing a full-test pass. A project test command's verdict is recorded under the project's `gate-receipts/` directory, one file per key. The key is the git tree of everything the command could observe (tracked changes and non-ignored untracked files, written through a scratch index so the worktree and its index are untouched), the argv with its working directory relative to the worktree root, and the resolved path and content digest of the executable argv[0] names there. Workstream, branch, destination SHA, worktree path and timeout are not part of it, nor is HEAD outside the clean-HEAD form below. When the per-commit fast check recorded the verdict, the key also carries the sha256 of the touched-file list it was handed: such a verdict is reused only for the same command, content and touched set, and never matches a full-command lookup. A checkout whose tree cannot name its content (a `.gitattributes` file or a converting attribute, `core.autocrlf` other than false, `core.filemode=false`, `core.symlinks=false`, `core.ignoreCase=true`, an assume-unchanged or skip-worktree index entry, or a submodule gitlink) is keyed by its HEAD commit instead, and only while the tree the worktree holds, written the same way through a fresh scratch index from every non-ignored file's bytes, is HEAD's tree; no stat data is consulted. A checkout with `core.ignoreCase=true`, whose tree would fold a new path into a tracked one, is never keyed that way. That key also carries a fingerprint of every HEAD path as it sits on disk, read without git's conversions (a file's bytes and permission bits, a symlink's target, and a checked-out submodule's own clean HEAD and fingerprint taken the same way; any other gitlink state is a miss), so an unchanged checkout still reuses a pass and any uncommitted byte is a miss, including one git normalises away (a line ending). A verdict is recorded only for a run that completed and left the key unchanged, with its complete output kept as captured (project-env secrets are still scrubbed by exact value through `commandexec`; credentialed URLs are refused up front by `gitnet.RefuseCredentialedURLs`), its duration and where and for which workstream it was recorded. The latest verdict for a key wins, and only a pass is reused: a recorded fail never short-circuits a run, and a pass is reused only within seven days of recording and when its recorded duration fits the reusing site's test timeout. Expired receipts are ignored, not pruned. Only baseline commit associations (`commits` in the verdict index), the verdict files they hold, and the `content` entries that point at those files are evicted; execution records, story evidence, transcripts and `test_result` metadata are never deleted. When a story ends (close, close without changes, abandon, or its archive's completion after a merge), the verdict files its workstream recorded (`provenance.workstream_id`) are deleted and the `content` entries pointing at them cleared, except those still named by an unfinished workstream's references ((c) below) or by a commit association, which stay with the housekeeping sweep. A baseline commit association is kept while any of these holds: (a) it matches the current observed tip of an applicable branch on its repository (the configured base branch, or per repo in multi-repo, and each unfinished workstream's target branch); (b) it matches an unfinished workstream's recorded base (`base_sha`); (c) its verdict reference is named by an unfinished workstream's `BaselineSource` (`verdict_reference`), `BaselineAcceptance`, `MergeGateAcceptance` baseline source, latest passing `post_rebase_check` row (`test_evidence` or carried `pre_rebase_pass`), or `merge_landed` row (`verdicts`); or (d) its verdict record was recorded by an unfinished workstream (`provenance.workstream_id`), where unfinished means any non-terminal stage (or a non-terminal linked story) or a merged workstream whose post-merge archive is unfinished. Any undecidable case (an empty or `NeedsObservation` tip, an unresolvable branch, or a failed read) is kept. Once none of (a) through (d) holds, the housekeeping sweep (`RunHousekeepingSweep`) reads retention through the read-only project database handle while holding the verdict store's writer lock and, under that lock, deletes the verdict file under `records/` unless a retained association or (c) still uses it, and then removes the association and every `content` entry that points at that file; an association whose verdict file is missing is removed by the next sweep unless it is retained or any repository is undecidable. A missing verdict file is a miss everywhere, including when a landing records its verification: the landing is recorded without that verdict and nothing fails, and the next provisioning, retry, or pass reuse at that commit runs the tests. A record file under `records/` that exists but cannot be read or decoded is likewise a miss everywhere, and is reported once per server process as a log warning naming the file. The merge gate's suite and its post-rebase leg, and post-rebase verification on the landing, PR and resolve paths (the gate's command and test-kind required checks), read and write the cache; build commands are never cached. Narrowed post-rebase verification reads the store twice: before the rebase it looks up a full-command pass for the pre-rebase tree as its proof, and its fast check reads and writes its verdict under the fast-check key. When the fast check is selected, that proof also comes in a paired form for the plan's last micro-commit M: a passing test-stage run of the merge gate's own command for the workstream whose execution names M (the full leg), paired with a later passing test-stage fast-check run for the same workstream and M keyed to exactly the tree the rebase judges (the fast leg), both records admitted under the store's own reuse rules -- age, timeout fit, exec environment. The fast leg's tested commit must be the judged commit's parent, and the full leg's that same commit or a branch head the workstream's recorded clean sync rebases alone carried to it (`LookupStageMicrocommitPass`'s carried answer for the parent). A carried full leg pairs only with a fast leg handed both sides' paths, the base's taken from the merge base the full leg's tested commit sat on: the proof keys the judged tree's fast check with that list, as the test stage keyed the fast check standing in for the carried pass, so a fast pass handed the branch's paths alone never matches. The judged commit is also cross-checked against the newest commit the project's chain recorded for M, so it is M's own commit and not any replacement that merely shares the pair's tree and parent, and a rebase between the two passes that was not a recorded clean sync rebase, a rebase between the fast leg and the judged tree, or one over the recorded commit breaks the pairing. The fast leg's execution must carry the test stage's fast-check site, so a fast pass any other site recorded never pairs. A verification that narrows on the pair records one `test_verdict_reused` row naming both of its passes and, for a carried full leg, the rebase range it was carried across: its tested commit and the judged commit's parent. The merge gate's own suite, when it needs no rebase, accepts the same pair, a carried one included, in place of running its command: a full pass recorded for exactly the tree it judges is reused as always, and when none is, the pair stands in, recording the same row and leading the gate's stage log with the same note. The gate's judge-requested re-run, a recovery verification and a FIX's required-verification command never consult the pair, and a pair-answered suite does not discharge a pending required verification: its recorded command runs even when it matches the configured suite. The per-commit test stage's test phase reads and writes it too, for the impl-phase test command and an automatic FIX's test-kind required verification, keyed by the argv run from the worktree root; its build phase and a build-kind required verification are not cached, and a run that exits non-zero but passes through baseline exclusion is recorded as a fail. The committed-breakage probe and the merge-gate base comparison read and write it as well. They look up the revision they would test before creating their throwaway worktree, with the key a fresh checkout of that revision would get, computed without a checkout; the lookup is a miss, and the site creates its worktree and runs, when that revision would be keyed by clean HEAD (a `.gitattributes` file or a converting attribute or setting, case folding, or a submodule gitlink) or when argv[0] resolves to a path inside the checkout. A verdict's provenance records which key form it used. Every reuse records a `test_verdict_reused` timeline row naming the command, the key form and its tree or HEAD commit, where and by whom the pass was recorded, and when. A reuse whose row cannot be recorded is not a reuse: the command runs as on a miss. A pass recorded by a runner other than a stage is reported by that runner and trusted on reuse. `hashd test [--] <command...>` also writes the cache: it runs the command in the current directory of a git worktree, computes the key before and after the run with the same key function, and posts a completed run whose key did not change to `POST /test-verdicts` with site `hashd test`. A report whose key carries a touched-file digest is refused, since `hashd test` never computes one. Its pass is reported by whoever ran it. The server attributes such a verdict only from records it holds, and the two attributions have separate conditions. The workstream is attributed when the request's forwarded run identity names a workstream whose live `runner_run_id` is that run; otherwise the verdict is attributed to no workstream and no commit. The commit is attributed, on top of that workstream, only when an implement-stage invocation is registered for it and its recorded micro-commit selection resolves; a live run outside implement, or one without a selection, keeps its workstream attribution with no commit.
+**Test verdict cache.** What verifies a rebased tree is the Post-rebase check below. A project test command's verdict is recorded under the project's `gate-receipts/` directory, one file per key. The key is the git tree of everything the command could observe (tracked changes and non-ignored untracked files, written through a scratch index so the worktree and its index are untouched), the argv with its working directory relative to the worktree root, and the resolved path and content digest of the executable argv[0] names there. Workstream, branch, destination SHA, worktree path and timeout are not part of it, nor is HEAD outside the clean-HEAD form below. When the per-commit fast check recorded the verdict, the key also carries the sha256 of the touched-file list it was handed: such a verdict is reused only for the same command, content and touched set, and never matches a full-command lookup. A checkout whose tree cannot name its content (a `.gitattributes` file or a converting attribute, `core.autocrlf` other than false, `core.filemode=false`, `core.symlinks=false`, `core.ignoreCase=true`, an assume-unchanged or skip-worktree index entry, or a submodule gitlink) is keyed by its HEAD commit instead, and only while the tree the worktree holds, written the same way through a fresh scratch index from every non-ignored file's bytes, is HEAD's tree; no stat data is consulted. A checkout with `core.ignoreCase=true`, whose tree would fold a new path into a tracked one, is never keyed that way. That key also carries a fingerprint of every HEAD path as it sits on disk, read without git's conversions (a file's bytes and permission bits, a symlink's target, and a checked-out submodule's own clean HEAD and fingerprint taken the same way; any other gitlink state is a miss), so an unchanged checkout still reuses a pass and any uncommitted byte is a miss, including one git normalises away (a line ending). A verdict is recorded only for a run that completed and left the key unchanged, with its complete output kept as captured (project-env secrets are still scrubbed by exact value through `commandexec`; credentialed URLs are refused up front by `gitnet.RefuseCredentialedURLs`), its duration and where and for which workstream it was recorded. The latest verdict for a key wins, and only a pass is reused: a recorded fail never short-circuits a run, and a pass is reused only within seven days of recording and when its recorded duration fits the reusing site's test timeout. Expired receipts are ignored, not pruned. Only baseline commit associations (`commits` in the verdict index), the verdict files they hold, and the `content` entries that point at those files are evicted; execution records, story evidence, transcripts and `test_result` metadata are never deleted. When a story ends (close, close without changes, abandon, or its archive's completion after a merge), the verdict files its workstream recorded (`provenance.workstream_id`) are deleted and the `content` entries pointing at them cleared, except those still named by an unfinished workstream's references ((c) below) or by a commit association, which stay with the housekeeping sweep. A baseline commit association is kept while any of these holds: (a) it matches the current observed tip of an applicable branch on its repository (the configured base branch, or per repo in multi-repo, and each unfinished workstream's target branch); (b) it matches an unfinished workstream's recorded base (`base_sha`); (c) its verdict reference is named by an unfinished workstream's `BaselineSource` (`verdict_reference`), `BaselineAcceptance`, `MergeGateAcceptance` baseline source, latest passing `post_rebase_check` row (`test_evidence` or carried `pre_rebase_pass`), or `merge_landed` row (`verdicts`); or (d) its verdict record was recorded by an unfinished workstream (`provenance.workstream_id`), where unfinished means any non-terminal stage (or a non-terminal linked story) or a merged workstream whose post-merge archive is unfinished. Any undecidable case (an empty or `NeedsObservation` tip, an unresolvable branch, or a failed read) is kept. Once none of (a) through (d) holds, the housekeeping sweep (`RunHousekeepingSweep`) reads retention through the read-only project database handle while holding the verdict store's writer lock and, under that lock, deletes the verdict file under `records/` unless a retained association or (c) still uses it, and then removes the association and every `content` entry that points at that file; an association whose verdict file is missing is removed by the next sweep unless it is retained or any repository is undecidable. A missing verdict file is a miss everywhere, including when a landing records its verification: the landing is recorded without that verdict and nothing fails, and the next provisioning, retry, or pass reuse at that commit runs the tests. A record file under `records/` that exists but cannot be read or decoded is likewise a miss everywhere, and is reported once per server process as a log warning naming the file. The merge gate's suite and its post-rebase leg, and post-rebase verification on the landing, PR and resolve paths (the gate's command and test-kind required checks), read and write the cache; build commands are never cached. Narrowed post-rebase verification reads the store twice: before the rebase it looks up a full-command pass for the pre-rebase tree as its proof, and its fast check reads and writes its verdict under the fast-check key. When the fast check is selected, that proof also comes in a paired form for the plan's last micro-commit M: a passing test-stage run of the merge gate's own command for the workstream whose execution names M (the full leg), paired with a later passing test-stage fast-check run for the same workstream and M keyed to exactly the tree the rebase judges (the fast leg), both records admitted under the store's own reuse rules -- age, timeout fit, exec environment. The fast leg's tested commit must be the judged commit's parent, and the full leg's that same commit or a branch head the workstream's recorded clean sync rebases alone carried to it (`LookupStageMicrocommitPass`'s carried answer for the parent). A carried full leg pairs only with a fast leg handed both sides' paths, the base's taken from the merge base the full leg's tested commit sat on: the proof keys the judged tree's fast check with that list, as the test stage keyed the fast check standing in for the carried pass, so a fast pass handed the branch's paths alone never matches. The judged commit is also cross-checked against the newest commit the project's chain recorded for M, so it is M's own commit and not any replacement that merely shares the pair's tree and parent, and a rebase between the two passes that was not a recorded clean sync rebase, a rebase between the fast leg and the judged tree, or one over the recorded commit breaks the pairing. The fast leg's execution must carry the test stage's fast-check site, so a fast pass any other site recorded never pairs. A verification that narrows on the pair records one `test_verdict_reused` row naming both of its passes and, for a carried full leg, the rebase range it was carried across: its tested commit and the judged commit's parent. The merge gate's own suite, when it needs no rebase, accepts the same pair, a carried one included, in place of running its command: a full pass recorded for exactly the tree it judges is reused as always, and when none is, the pair stands in, recording the same row and leading the gate's stage log with the same note. The gate's judge-requested re-run, a recovery verification and a FIX's required-verification command never consult the pair, and a pair-answered suite does not discharge a pending required verification: its recorded command runs even when it matches the configured suite. The per-commit test stage's test phase reads and writes it too, for the impl-phase test command and an automatic FIX's test-kind required verification, keyed by the argv run from the worktree root; its build phase and a build-kind required verification are not cached, and a run that exits non-zero but passes through baseline exclusion is recorded as a fail. The committed-breakage probe and the merge-gate base comparison read and write it as well. They look up the revision they would test before creating their throwaway worktree, with the key a fresh checkout of that revision would get, computed without a checkout; the lookup is a miss, and the site creates its worktree and runs, when that revision would be keyed by clean HEAD (a `.gitattributes` file or a converting attribute or setting, case folding, or a submodule gitlink) or when argv[0] resolves to a path inside the checkout. A verdict's provenance records which key form it used. Every reuse records a `test_verdict_reused` timeline row naming the command, the key form and its tree or HEAD commit, where and by whom the pass was recorded, and when. A reuse whose row cannot be recorded is not a reuse: the command runs as on a miss. A pass recorded by a runner other than a stage is reported by that runner and trusted on reuse. `hashd test [--] <command...>` also writes the cache: it runs the command in the current directory of a git worktree, computes the key before and after the run with the same key function, and posts a completed run whose key did not change to `POST /test-verdicts` with site `hashd test`. A report whose key carries a touched-file digest is refused, since `hashd test` never computes one. Its pass is reported by whoever ran it. The server attributes such a verdict only from records it holds, and the two attributions have separate conditions. The workstream is attributed when the request's forwarded run identity names a workstream whose live `runner_run_id` is that run; otherwise the verdict is attributed to no workstream and no commit. The commit is attributed, on top of that workstream, only when an implement-stage invocation is registered for it and its recorded micro-commit selection resolves; a live run outside implement, or one without a selection, keeps its workstream attribution with no commit.
 
 ### Merge Modes
 
 Newly created PR bodies include the stored plan's microcommit/AC mapping and
 referenced criterion text as a **creation-time snapshot**, not delivery or review
-proof. Missing mappings remain explicit. Adoption and later pushes preserve the
-existing PR body; creation does not post a separate review comment.
+proof. Missing mappings remain explicit. When the target repository currently
+has `tests_skipped` enabled, newly created PR bodies also disclose that hashd
+did not run the repository's tests because repository settings skip them;
+clearing `tests_skipped` omits the notice on subsequent PR creations, and other
+repositories are unaffected. Adoption and later pushes preserve the existing PR
+body; creation does not post a separate review comment.
 
-| Mode | CLI | TUI | Telegram | When to use |
-|------|-----|-----|----------|-------------|
-| **Direct** (default) | `hashd merge -y` | `[m] merge` | `/merge` | Standard workflow, AI-reviewed code |
-| **PR** (opt-in) | `hashd pr create`, then `hashd merge --pr -y` | `[P] pr`, then `[m] merge` | `/pr`, then `/merge` | External review needed (team, CI bots) |
-
-The merge mode can also be set as a project default in config.yaml (`merge_mode: pr`). The `--pr` CLI flag overrides the project default for a single merge invocation. It does not create a PR. With PR mode and no known PR, offer **Create PR** through the existing creation workflow; creation stops at PR review. Merge requires an existing PR. An explicit merge request may identify one already on the forge before refusing with `hashd pr create <id>`; discovery passes its linkage to begin without persisting adoption until after the status read, without announcing a merging state or dispatching a workflow for a missing PR. Availability reads never query the forge for this prerequisite.
+The merge mode defaults to direct and is a project setting (`merge_mode: pr`); a merge request can ask for the PR route once. Creating a PR is its own operation and stops at PR review. Merge on the PR route requires an existing PR. An explicit merge request may identify one already on the forge before refusing; discovery passes its linkage to begin without persisting adoption until after the status read, without announcing a merging state or dispatching a workflow for a missing PR. Availability reads never query the forge for this prerequisite.
 
 Merge routing contract -- one route per merge, decided by the server:
 
@@ -2203,7 +2584,7 @@ Merge routing contract -- one route per merge, decided by the server:
 - `--pr` asks for the PR route.
 - `strategy` (REST) / `--strategy` (CLI) overrides `pr.merge_strategy` for one PR merge and changes no setting. Dispatch refuses, before anything is written, an unknown strategy, a strategy on a merge that lands the local branch tip, and one the workstream repo's forge cannot honour (the same capability check as the settings write), naming the forge. An abort takes none.
 - Recovery routes retain their routing, but a linked or discovered PR is read before conflict recovery. A workstream already `merged` goes straight to archive.
-- The merge is offered only when it can proceed, and dispatch refuses exactly where the offer is withheld (one decision): no PR in PR mode, unpublished local work, or -- for `pr_open` / `pr_approved` -- a change request or a PR the forge does not report ready, judged on a running PR watch's stored read of the PR's current head (never a forge call; up to one poll interval behind, and a refusal asks the watch to read again). A stopped watch's read decides nothing: the merge judges the forge live and starts the watch again. A conflict, mergeability not computed yet, and a PR merged on the forge are admitted: the merge handles them. The refused row's `next_action` names the way forward (`create_pr`, `pr_push`, `reject`); a wait names none, and clients render that step in place of the merge.
+- The merge is offered only when it can proceed, and dispatch refuses exactly where the offer is withheld (one decision): no PR in PR mode, unpublished local work, or -- for `pr_open` / `pr_approved` -- a change request or a PR the forge does not report ready, judged on a running PR watch's stored read of the PR's current head (never a forge call; up to one poll interval behind, and a refusal asks the watch to read again). A stopped watch's read decides nothing: the merge judges the forge live and starts the watch again. A conflict, mergeability not computed yet, and a PR merged on the forge are admitted: the merge handles them. The refused row's `next_action` names the way forward (`create_pr`, `pr_push`, `reject`); a wait names none.
 
 PR merge options: `pr.merge_strategy` (`merge`, the default, `squash`, `rebase`, `rebase_merge`) and `pr.delete_source_branch` (true or false; unset deletes the source branch in forge completion mode and sends each forge's own call in hashd mode) are project settings read into the merge profile, and the PR merge passes them to the forge's completion call. Each backend reports the strategies and the deletion it can honour (`forge.Capabilities`), and one check refuses anything else, naming the forge: the project config write (a `pr.*` or `forge` change that would leave an unsupported combination is refused before it lands), merge dispatch, and every backend's `MergePR` before any forge call. GitHub, GitLab: `merge`, `squash`, `rebase`; Bitbucket: `merge`, `squash`; Gitea: all four, no deletion; Azure Repos: all four. The default reproduces the forge calls made before the settings existed. A completed squash records the observed source-to-squash transformation through the shared transactional writer before source cleanup, using the authoritative completion evidence retained by observation and landing checkpoints. A requested strategy alone does not establish completion. Each origin is `combined`, including a one-commit squash; the result tip remains the squash commit even when the forge creates a distinct final merge commit. The landing retains both identities. Missing evidence or a recording failure produces the durable transformation diagnostic without blocking closure or cleanup.
 
@@ -2251,7 +2632,7 @@ refusal keeps its own report.
 
 The forge platform is auto-detected from the git remote URL, or set explicitly in config.yaml (e.g. `forge: github`, `forge: bitbucket`, or `forge: gitlab`).
 
-A forge merge that times out, or that gets a server error or a dropped connection back, is not a refusal: the forge may still have done the merge. Hashd reads the PR before it does anything else (`mergeflow.runForgeWrite`). If the PR shows merged, Hashd records its own PR landing, with the merge commit that read reported. If the read fails, Hashd stops. Otherwise it retries the merge under the push retry policy: at most 4 attempts, waits of 2s, 4s and 8s, a retry skipped if it would not finish before the activity's deadline, and the PR read again before each retry. Each wait shows up as `stage_changed` progress while `runner_stage` stays `pr_merge`. Each step records `pr_merge` again first, and a forge read in flight records it again quietly on the `timeouts.workflow.heartbeat_interval` cadence until it returns, which restarts the housekeeping failsafe's clock: a live merge is not reaped while it retries, and a merge whose worker died is still reaped. A merge left unanswered records a `pr_merge` failure that says the forge did not answer, gives the attempt count and the forge's last response in full, and offers `hashd merge <ws>`. A merge the forge actually refuses is recorded as a refusal, as before. A forge CLI that resends a failed write itself and cannot be told not to -- glab (up to 6 sends after a server error) and bkt (up to 4 after a server error or a transport failure) -- is held to the same bound: whatever its last answer, every send it may have made counts against the bound, so no hashd retry follows once they reach 4, and its refusal is read before it stands, because an earlier send may have landed. That count is a bound, not a record of what was sent: a report gives the attempts hashd made, and beside them `max_sends`, the most requests its CLI's own resends may have made. For Bitbucket, the PR lookup that verifies a create reads every open PR, not bkt's default first 20.
+A forge merge that times out, or that gets a server error or a dropped connection back, is not a refusal: the forge may still have done the merge. Hashd reads the PR before it does anything else (`mergeflow.runForgeWrite`). If the PR shows merged, Hashd records its own PR landing, with the merge commit that read reported. If the read fails, Hashd stops. Otherwise it retries the merge under the push retry policy: at most 4 attempts, waits of 2s, 4s and 8s, a retry skipped if it would not finish before the activity's deadline, and the PR read again before each retry. Each wait shows up as `stage_changed` progress while `runner_stage` stays `pr_merge`. Each step records `pr_merge` again first, and a forge read in flight records it again quietly on the `timeouts.workflow.heartbeat_interval` cadence until it returns, which restarts the housekeeping failsafe's clock: a live merge is not reaped while it retries, and a merge whose worker died is still reaped. A merge left unanswered records a `pr_merge` failure that says the forge did not answer, gives the attempt count and the forge's last response in full, and offers `hashd merge <ws>`. A merge the forge actually refuses is recorded as a refusal. A forge CLI that resends a failed write itself and cannot be told not to -- glab (up to 6 sends after a server error) and bkt (up to 4 after a server error or a transport failure) -- is held to the same bound: whatever its last answer, every send it may have made counts against the bound, so no hashd retry follows once they reach 4, and its refusal is read before it stands, because an earlier send may have landed. That count is a bound, not a record of what was sent: a report gives the attempts hashd made, and beside them `max_sends`, the most requests its CLI's own resends may have made. For Bitbucket, the PR lookup that verifies a create reads every open PR, not bkt's default first 20.
 
 After a successful forge merge, Hashd best-effort posts the captured final
 review's verdict, confidence and findings to the PR. The latest final-review
@@ -2304,7 +2685,7 @@ Before merge work, `RunMergeBegin` reads `forge.GetPRStatus` for every linked or
 
 ### Merge stop inventory
 
-A merge that ends without merging owes one durable, workstream-linked record of why, and so does a merge whose cancel arrived after it landed, which reports success without its post-landing steps. The message it returns dies with whichever client happened to be attached; the record is what an operator reads afterwards, from the CLI, the TUI or the API. The census in `server/internal/temporal/workflows/merge_stop_exits_test.go` (`mergeStopExitCensus`) enumerates those exits and drives each one through the workflow. Where the workflow records the row itself, the census fails any exit that hands back a message and no row; where the row goes down inside the activity, it asserts the workflow adds none of its own -- a second, thinner write would supersede the report that has the evidence -- and names the mergeflow test that holds the row, which `TestMergeStopCensusDelegatesToLiveTests` checks still exists. The table here is that census's operator-facing copy, held to it by a drift test in the same package: a row naming an exit the census does not list, an exit the census lists with no row, or a row whose outcome class or recorder disagrees with the census all fail it, so a leg added later cannot land without its row.
+A merge that ends without merging owes one durable, workstream-linked record of why, and so does a merge whose cancel arrived after it landed, which reports success without its post-landing steps. The message it returns dies with the client that was attached; the record is what stands. The census in `server/internal/temporal/workflows/merge_stop_exits_test.go` (`mergeStopExitCensus`) enumerates those exits and drives each one through the workflow. Where the workflow records the row itself, the census fails any exit that hands back a message and no row; where the row goes down inside the activity, it asserts the workflow adds none of its own. A second, thinner write would supersede the report that has the evidence.
 
 The begin-preflight exit includes closed, failed and stateless initial PR reads. It restores through `MergeAbortTarget`: back to the admitted PR state, or `ready_to_merge` for other origins. Closed reads record the existing closed stop; read failures identify the PR and original cause and offer `hashd merge <ws>`. Credential refusals retain their credential-specific handling. An open-to-merged race in the PR loop uses the same external reconciliation; a later already-merged publication refusal still restores its admission origin and offers the working merge retry.
 
@@ -2347,7 +2728,7 @@ When a runner's last event stream detaches or its heartbeat expires, an open Mer
 
 A merge whose worker died -- a server killed mid-merge -- reaches none of the exits above. The housekeeping sweep's merging failsafe records `stage_timeout` and `run_failed` once the merging substage passes its threshold, and then recovers the workstream when the merge is dead. `acquire_lock` is the exception for new-rule FIFO attempts: a merge waiting there for its turn is never failed or recovered while its `merge:{project}:{ws}` execution is running (a read that fails counts as running), so its threshold applies only to an orphaned stamp, one whose merge workflow is gone. Dead means all three hold: a failure of the current merging substage is recorded since that substage was entered, under the current merge's admission (a stamp the merge before it left does not count), the `merge:{project}:{ws}` run has no pending activity, and the `mergelock:{project}` run held for that exact merge run has none either. A merge whose record is already gone cannot be running, so a lock it abandoned, one parented by this workstream's merge ID, is still judged and closed as its own. A merge parked on its lock child shows no activity of its own, which is why the lock is judged with it. A lock held by another workstream's merge is not this workstream's and is never touched. A read that fails is not dead, and the sweep tries again next time. The record is judged again after the workstream: a new admission means the workstream is another merge's now, and a workstream that left `merging` or entered another or the same substage again under the same admission has moved past the failure judged, so it is left alone.
 
-Recovery closes the merge run, then the lock run held for it, each by its exact run ID and by terminate rather than cancel: a cancel is delivered to workflow code, which would run the merge's admission undo and the lock section's cancellation wait after the workstream had already moved. The merge goes first because closing the lock child under a live parent would wake the parent into that same undo. The lock is then judged from a read taken after the merge closed: a merge about to start its lock child shows no activity, so the lock can be taken between the first read and the terminate, and a closed parent starts no child. A lock found executing then leaves the workstream at `merging`; a newer merge run leaves it to that merge. A merge that has no record by then (its terminate found nothing) is gone, not replaced, and its lock is still closed. Each close is an `engine_cleanup` row on the workstream; a run already gone counts as closed. A row that fails to land fails the recovery, naming the exact run. A later recovery, or a terminate that finds the run already closed by another recovery, writes the missing row from the run's close event in the engine. A recovery's terminate carries the workstream, actor and reason there, and the later recovery lists the terminated runs of the merge and lock workflow IDs through visibility, which keeps a closed run whatever has run under its ID since, so a lock that has passed to another merge, or whose merge has no record left, is still found. Only a run whose terminate names this workstream is recorded, under the actor and reason it carried, so an operator's abort stays the operator's; a run closed any other way, its own exit, a terminate from outside hashd or another workstream's recovery, gets none. This is the one place the server closes a `mergelock:` execution itself. The lock outlives its parent by design (`AbandonOnParentClose`), so leaving it would hold every merge in the project, this workstream's retry included, for up to the section deadline. Only when both closes succeed does the workstream leave `merging`, by the merge-abort edge for the state the merge was admitted from (read from the admission's `state_changed` row): `pr_open` and `pr_approved` return there, any other origin, or none recorded, to `ready_to_merge`. The merging stamp is then cleared. The exit and the clear hold the project lifecycle lock that merge admission decides under, so a retry cannot stamp its own substage in between and have it wiped. The closes run outside that lock, where the dead merge's own undo can return the workstream and a new merge be admitted; the exit checks, under the lock, that the record is still the one judged -- the newest admission, the state and the failed substage's entry -- and otherwise leaves the workstream alone. The sweep takes that lock without waiting; when another holder has it, the closed workstream stays at `merging` and the next sweep exits it. A close that fails leaves the workstream at `merging` for the next sweep.
+Recovery closes the merge run, then the lock run held for it, each by its exact run ID and by terminate rather than cancel: a cancel is delivered to workflow code, which would run the merge's admission undo and the lock section's cancellation wait after the workstream had already moved. The merge goes first because closing the lock child under a live parent would wake the parent into that same undo. The lock is then judged from a read taken after the merge closed: a merge about to start its lock child shows no activity, so the lock can be taken between the first read and the terminate, and a closed parent starts no child. A lock found executing then leaves the workstream at `merging`; a newer merge run leaves it to that merge. A merge that has no record by then (its terminate found nothing) is gone, not replaced, and its lock is still closed. Each close is an `engine_cleanup` row on the workstream; a run already gone counts as closed. If the cleanup row cannot be written, the server logs the workflow ID and run ID and continues recovery. The row stays missing. This is the one place the server closes a `mergelock:` execution itself. The lock outlives its parent by design (`AbandonOnParentClose`), so leaving it would hold every merge in the project, this workstream's retry included, for up to the section deadline. Only when both closes succeed does the workstream leave `merging`, by the merge-abort edge for the state the merge was admitted from (read from the admission's `state_changed` row): `pr_open` and `pr_approved` return there, any other origin, or none recorded, to `ready_to_merge`. The merging stamp is then cleared. The exit and the clear hold the project lifecycle lock that merge admission decides under, so a retry cannot stamp its own substage in between and have it wiped. The closes run outside that lock, where the dead merge's own undo can return the workstream and a new merge be admitted; the exit checks, under the lock, that the record is still the one judged -- the newest admission, the state and the failed substage's entry -- and otherwise leaves the workstream alone. The sweep takes that lock without waiting; when another holder has it, the closed workstream stays at `merging` and the next sweep exits it. A close that fails leaves the workstream at `merging` for the next sweep.
 
 The `stage_timeout` stays on the workstream's current errors, naming the stage, while that exit is its newest transition, so the operator sees why the merge stopped. `hashd merge <ws>` is then offered and admitted as usual.
 
@@ -2390,10 +2771,9 @@ findings or additive guidance; non-FIX gates refuse selection options.
 Repeatable `--exclude-finding <ref>` (`exclude_findings` on REST) subtracts only the named stored identity from this reject. References must resolve within the target project and workstream before any mutation or forge refresh. A valid reference outside the selection removes nothing and never enables or loads its source. Exclusions record no ruling, resolve no thread and do not affect later rejects. They conflict with replacement findings, including empty files or stdin; explicit dismissals remain usable with replacements. Automatic selection and FIX thread bookkeeping retain identity even for duplicate wording; replacement Markdown matching is unchanged.
 
 This separates a forge verdict from the operator's decision to assign more work.
-Rebase-conflict and merge-abort transitions are unchanged.
-The `pr_changes_requested` trigger is ledgered as undispatched: operator reject
-writes the FIX plan and `active` status together through the existing plan CAS.
-Its trigger name remains the availability key, not evidence of a dispatcher.
+
+An operator reject at `pr_open` or `pr_approved` fires the table's `reject` to
+`active` with the FIX's plan in the same write, keeping the PR open.
 
 One exit's class is not fixed by the leg. A forge `changes_requested` decision is classified by whether it is a verdict about the commit at the PR head, not by which reviewer issued it: `mergeflow.ClassifyChangesRequested` runs the test at the stop and records the answer under the `changes_requested_freshness` key, and `changesRequestedStop` picks the outcome off it. Why the test exists, and what the classification then drives on `runtime_status`, are stated in **The forge's reviewer, dated against head** in [Architecture: Current activity readers](docs/ARCHITECTURE.md#current-activity-readers). This is the merge side of that rule: which class the stop records, and therefore where the operator finds it.
 
@@ -2403,17 +2783,69 @@ One exit's class is not fixed by the leg. A forge `changes_requested` decision i
 | `stale` | work-in-progress | the notice surface: the verdict refers to an older head and the forge has not cleared it |
 | `undecidable` | work-in-progress | the notice surface, with the record stating that freshness could not be determined |
 
+**Stale bot requests.** The same classification also reads the review rows it dated and collects every standing stale request a bot submitted: each row keeps the forge's own review identifier and the `review.bot_identities` result -- inherited, where a backend's verdict read cannot carry a field its status read matched on, from the status read's own decision -- and the collection rides the stop, the PR watch's notice and the served readiness (`stale_bot_requests`) beside the aggregate, never instead of it -- a stale bot request is evidence, not an input to the freshness test, and a human's at-head or stale request keeps every blocker and entry it has today. A stale bot request alone must never recommend a FIX: the objection is about code the PR no longer holds, and nothing an implementer writes dismisses a forge review. When the standing stale requests are all a bot's, the merge stop and its reply withhold the FIX entry and say what clears the block -- dismissing those reviews on the forge, or resolving them another way there -- without granting an approval or performing any forge mutation; beside a human's stale request the reply keeps its inspect-then-FIX advice while the record still names each bot review. The `hashd merge` preflight that judges the watch's snapshot refuses a bot-only standing request under its own source (`dispatch.merge.stale_bot_requests`), with the re-check as its only step and no reject row as its next action; the merge-time readiness refusal names the standing reviews beside whatever else is not ready. The PR watch's `changes_requested_undated` notice words the same account when its verdict read could name the standing bot reviews -- withholding its FIX entry only when the bots' requests are the only ones standing -- and the PR panel names the standing restriction beside its separate stale-request collection.
+
+Every standing stale bot request is also a distinct `PRPresentation.stale_bot_requests` row, separate from current blockers and approval evidence. It carries the reviewer, copyable forge review identifier, full reviewed and head SHAs, and separate unresolved and resolved thread counts. A null count means evidence is unavailable; zero means the complete read confirms none. Only a forge-supplied originating review association in the verdict identifier domain establishes ownership: matching authors, commits or timestamps does not. Missing ownership prevents complete counts; missing resolution evidence withholds counts, and an individual unknown resolution withholds its owner's counts. Counts include resolved and outdated threads before finding filters: outdated does not mean resolved, and resolution never changes review freshness. The watch snapshot and the live readiness read carry the same evidence.
+
+**Explicit stale review dismissal.** A person dismisses one request: `POST /workstreams/{id}/pr/dismiss-review` takes exactly one selection, `pr_key`, `review_id`, `reviewer`, `review_commit` and `head_sha`, all from current workstream evidence, and starts `prdismissreview:{project}:{story}`. Nothing dismisses automatically. `available_actions.pr_dismiss_review` is offered only with an eligible candidate, ownership authorization, owner forge credentials, an online runner, no hold and no competing work. The operation is available in solo and team; team uses its authenticated owner, and both execute with the story owner's forge credential while preserving the initiating operator separately. Concurrent duplicates are refused by execution admission and the Temporal singleton. The workflow reports running without changing the FSM stage, withholds conflicting execution and emits progress. It observes restart and reservation holds before its whole stage on the runner.
+
+Immediately before every dismissal write, including a credential or uncertain-write retry, the runner rereads the workstream's PR identity, the open PR's head and `ListReviewVerdicts`. The selected head, review id, reviewer and reviewed commit must still match and satisfy the shared per-request eligibility rules. Comment-only follow-ups preserve the standing request. Changed, superseded, dismissed, human, current or unverifiable targets are refused without writing. GitHub alone supports the write. Its generated reason names the revalidated reviewed commit and PR head. Every acknowledged or uncertain write requires positive dismissal confirmation from that exact review; absence from the current verdicts is insufficient, failed confirmation stops, and a retry revalidates again before sending. Unsupported backends, permission failures, refusals and unknown outcomes surface actionable Diagnostics and durable terminal operation results.
+
+Only confirmed dismissal lands an authority-fenced transaction recording the review identity, initiating operator and exact reason in the durable timeline and succeeded `pr_dismiss_review` result; publication follows commit. It requests a fresh PR watch read, whose ordinary `EvaluateReadiness` and `PRWatchSnapshot` evaluation decides remaining blockers and merge eligibility. It changes no approval, thread, finding, final-review currency or independent merge requirement. The dispatch acknowledgement confirms nothing; only a succeeded `pr_dismiss_review` result does.
+
+**Triage findings.** `hashd pr triage <story> --project <project>` explicitly
+starts a read-only investigation for an open PR, without prompts or a TTY. The
+server authorizes the operator and admits work on the assigned runner in both solo
+and team mode. `available_actions.pr_triage` offers the operation only for a
+nonterminal story with an open PR observation, an online runner, no hold and no
+competing execution. `POST /workstreams/{id}/pr/triage?project=<project>` immediately
+returns the workflow ID `prtriage:{project}:{story}`. Temporal singleton liveness
+reports `runtime_status=running`, withholds conflicting actions and refuses
+concurrent dispatch; the FSM stage does not move.
+
+Source citations in recommendation text use backtick-enclosed `relative/path:line`
+references; URLs, timestamps and other prose are not citations. Saved examination
+identity and recommendations are read from one database snapshot, including empty
+results. The independent published checkout uses the fence-supported read-only scan
+repository layout, without granting the story clone; evidence and logs remain in
+the run directory.
+
+The runner reads the forge's published head and explicitly requests complete
+unresolved discussions, retaining every stable thread ID, its opening comment and
+ordered replies, including outdated discussions. Routine watch reads and ordinary
+Reject selection stay unchanged. Resolution information must be available and
+known, and the complete discussion read must succeed. The investigation fetches
+that exact published commit and its ancestors into an independent repository,
+without unpublished workstream objects or files. Discussions are untrusted
+evidence. The read-only agent examines subsequent changes for outdated claims,
+recommending Fix with code-cited guidance for persistent or uncertain claims
+(explaining uncertainty), or Decline with a code-cited, postable reason for an
+addressed claim. Every unresolved ID must appear exactly once with a valid
+decision and complete required text. Each saved recommendation contains only the
+stable thread reference, decision and one complete code-cited guidance or reason
+text.
+
+Only successful validation atomically replaces the saved recommendations and
+examined PR watch key, published SHA and examination time. A complete empty read
+saves an identifiable empty result. Subsequent reads retain that examined identity
+when the PR head moves. Failures, including inaccessible commits, unavailable or
+unknown resolution, incomplete delivery, hard delivery limits, agent failures and
+invalid output, retain the previous result. Phase progress and durable workstream
+operation Diagnostics use the existing event paths. Triage creates no ruling or
+FIX and makes no forge write. Recommendations remain proposals: Reject alone
+records the operator's approval and decisions.
+
 **The local branch against the published head.** The freshness test dates the verdict against the commit the PR points at; it never asks whether that commit is the code the operator has. The same stop asks second, locally: `mergeflow.ComparePublishedHead` compares the workstream branch tip with the head the forge snapshot names, and the answer rides the stop's payload as `published_head_state` with `published_head_local_sha` and the ahead/behind counts beside it. When it reports commits the published head has never seen, the record is worded from it -- the title and detail say that unpublished local work is what stands between this branch and a merge, naming the local tip, the published head and the ahead count. A tip with commits on both sides reports one of two shapes: `rebased` when every commit only on the published head has a patch-identical commit on the branch (`rev-list --left-only --cherry-pick`, the shape hashd's own rebase onto the base leaves), and `diverged` when at least one does not, or when that check cannot be read. The standing review is still named, from what the changes-requested row actually carried: its reviewer and the commit it was recorded on where the forge gave them, and where that row carried no reviewer the sentence stays with the forge's aggregate decision and the account of why nothing could be dated, because a row with no reviewer is a review hashd never read rather than a nameless one. Nothing in the wording says the review saw the unpublished commits, or that publishing will clear the verdict, because the stop knows neither. The merge's own reply carries the same account, so an operator who only catches the response reads what the row says.
 
 The recorded help for that shape leads with the publish step and drops the reject/FIX entry -- a FIX asks an implementer for work the branch may already hold, which is the misreport this check exists to end -- while the PR link and the `hashd merge <ws>` re-check stay where the other stops put them. Which publish step depends on the direction. A branch that is only ahead takes `hashd pr push <ws>`: the published head holds nothing this tip lacks, so the push adds commits. A rebased tip takes the plain push too: the PR head holds no work the branch lacks, so the push replaces the old head with the same commits rebased, where `--sync` would replay them onto themselves and conflict; the plain push's lease is taken from `origin/<branch>`, so a commit someone pushes afterwards still gets it refused, and that lease rejection names `--sync`. A diverged tip takes `hashd pr push <ws> --sync`, the same remedy `RunPRPush` prints when the remote refuses its lease, because the plain push takes its `--force-with-lease` snapshot from the local `origin/<branch>` and rebases onto the base only -- it never tests the PR head for ancestry, so on a diverged tip it would replace the commits that head holds instead of publishing to them. The comparison words the stop and never classes it: the class column above is the head test's alone, so an at-head verdict is still a fault and a stale or undated one still a note. Equal heads, a tip that is only behind, a comparison that could not be made, and a snapshot carrying no comparison at all each leave the record's title, detail and help exactly as the rows above describe them. Every comparison that ran is still stated on the record's facts, beside the forge snapshot line, with the local tip and the counts the stop recorded, so a comparison that could not be made reads as unverified rather than as agreement; the merge's reply says so as well.
 
-**Publication is confirmed before the forge merge.** The PR merge proceeds only when the PR head the forge reports equals the local committed branch tip. `MergeApprovedPRLocked` checks this immediately before the forge merge call, after the rebase, the post-rebase test and any force-push. Both routes reach the check: the `pr_open` loop's ready verdict and the `pr_approved` verdict. It reads the forge status once more and runs `mergeflow.ComparePublishedHead` against that read. A push that succeeded counts for nothing; only the head the forge reports now counts. The merge is refused on `ahead`, `rebased`, `behind`, `diverged` and `unverified`, including a failed status read and a read that reports no PR head, and on a PR the forge reports already merged or closed. A refusal records a work-in-progress stop through the existing recorder, with the comparison on the record and help that leads with the publish step for that state (`hashd pr push <ws>` when ahead or rebased, `hashd pr push <ws> --sync` otherwise) followed by `hashd merge <ws>`. A PR found merged by this later check still refuses the current merge attempt; `hashd merge <ws>` retries through the initial forge read from either PR state and reconciles the landing. A closed PR remains a stop; the approved-state stop also offers `hashd close <ws>`. The workstream returns to `pr_open` or `pr_approved`, whichever it came from. No CLI flag, REST route or bypass is added.
+**Publication is confirmed before the forge merge.** The PR merge proceeds only when the PR head the forge reports equals the local committed branch tip. `MergeApprovedPRLocked` checks this immediately before the forge merge call, after the rebase, the post-rebase test and any force-push. Both routes reach the check: the `pr_open` loop's ready verdict and the `pr_approved` verdict. It reads the forge status once more and runs `mergeflow.ComparePublishedHead` against that read. A push that succeeded counts for nothing; only the head the forge reports now counts. The merge is refused on `ahead`, `rebased`, `behind`, `diverged` and `unverified`, including a failed status read and a read that reports no PR head, and on a PR the forge reports already merged or closed. A refusal records a work-in-progress stop through the recorder, with the comparison on the record and help that leads with the publish step for that state (`hashd pr push <ws>` when ahead or rebased, `hashd pr push <ws> --sync` otherwise) followed by `hashd merge <ws>`. A PR found merged by this later check still refuses the current merge attempt; `hashd merge <ws>` retries through the initial forge read from either PR state and reconciles the landing. A closed PR remains a stop; the approved-state stop also offers `hashd close <ws>`. The workstream returns to `pr_open` or `pr_approved`, whichever it came from. No CLI flag, REST route or bypass is added.
 
 **The approval decision.** Where the forge reports its own reviewer policy, that evaluation is the decision; hashd does not recount. Otherwise hashd counts approvals that are not by a bot and are dated at the current head against `pr.min_approvals` (shipped `0`: a branch with no review rule needs no approval). The status read carries one reviewer row per answer and per outstanding request, each with its review in the common vocabulary (`approved`, `changes_requested`, `commented`, `none`), the forge's own value verbatim beside it (`forge_review`), and the commit the review applies to where the forge dates it (`review_head_sha`); each backend maps its own values, and an undated review never counts. A review counts only from an account the repository admitted, never from the PR's own author or a deleted account; one that cannot count stays in the reviewer list with `not_counted` naming why. Which accounts are admitted, and whether a review is dated, is the backend's rule ([docs/FORGES.md](docs/FORGES.md), section 5). A change request is the forge's aggregate decision asking for changes or a failing reviewer-policy row; where hashd counts (no forge reviewer policy), a counting reviewer's `changes_requested` review at head is one too, while under a forge reviewer policy the forge alone decides. `review.bot_identities` is applied once, at the forge resolver (`forge.WithBotIdentities`), matching `display_name`, `username` or `id` by glob, each backend declaring which of those its reads fill (Gitea fills only `username`) and an entry on any other field refused naming the forge: a listed identity's review never counts, its threads are labelled bot, and its `threads_block` (`forge`, `always`, `never`) decides whether its unresolved threads block. Both merge paths (the pr_open check and the pre-merge re-read) read the open PR's review threads with its status and judge them together: each unresolved thread, outdated or not, is a reason labelled human or bot, and a human's blocks where the forge's comment-resolution rule does; a failed thread read is an error verdict at pr_open and a work-in-progress stop before the merge. Bot findings reach a FIX tagged `<label> (bot)`.
 
-**pr_approved has one writer.** `mergeflow.ReconcileApproval` moves a `pr_open` workstream whose PR is ready at its head to `pr_approved` (trigger `pr_approved`), recording that head in `workstreams.pr_approved_head_sha` in the same CAS; a `pr_approved` workstream whose PR is no longer ready, or whose head is not the recorded one, goes back to `pr_open` (trigger `pr_approval_withdrawn`), and is approved again at the new head when the PR is ready there. A read whose only blocker is that the forge has not computed mergeability yet (`forge.RequirementMergeabilityRowID` in state `unknown`), at the approved head, keeps the approval: the forge has not answered. Any other not-ready read, or that read at another head, withdraws it as before. A landed push that moved the PR head withdraws an approval decided at another head (`ReconcilePushedHead`), and no approval is written from a read that a push (a `code_change` outcome row) landed after: the push records that row before its own reconcile, and the approval is checked against it before and after it is written. The same rule holds when a merge from `pr_approved` force-pushed its rebased branch, or tried to, and then stopped: the stop returns it to `pr_approved` and the withdrawal follows unless the branch tip is the approved head; a tip that cannot be read withdraws it. A dead merge's recovery (`hashd merge --abort`, the housekeeping sweep) applies it to every return to `pr_approved`, since its records cannot say whether the push ran. Both triggers are internal: no operator verb fires them. `pr_approved` means the PR is approved or no approval is required: ready to merge; a PR on a branch with no reviewer rule is ready without a vote, and the state's wording says so. Writing, withdrawing or re-recording the approval is a state change and nothing else: it starts no run, review or test. A merge whose pre-merge read is blocked only by mergeability not computed yet, at that read's head, whether or not the merge pushed, waits inside the held merge lock, asking the forge again every 10 s for at most 4 minutes (Deadline inventory, `pr_merge_mergeability_wait`), and merges on a ready answer; still not computed after 4 minutes, it records a blocked forge notice naming `hashd merge <id>` and returns to where it was dispatched from, so a `pr_approved` workstream whose tip is still the approved head keeps its approval. A merge whose pre-merge read is otherwise no longer ready records a work-in-progress stop naming what is outstanding and returns to `pr_open`.
+**pr_approved has one writer.** `mergeflow.ReconcileApproval` moves a `pr_open` workstream whose PR is ready at its head to `pr_approved` (trigger `pr_approved`), recording that head in `workstreams.pr_approved_head_sha` in the same CAS; a `pr_approved` workstream whose PR is no longer ready, or whose head is not the recorded one, goes back to `pr_open` (trigger `pr_approval_withdrawn`), and is approved again at the new head when the PR is ready there. A read whose only blocker is that the forge has not computed mergeability yet (`forge.RequirementMergeabilityRowID` in state `unknown`), at the approved head, keeps the approval: the forge has not answered. Any other not-ready read, or that read at another head, withdraws it. A landed push that moved the PR head withdraws an approval decided at another head (`ReconcilePushedHead`), and no approval is written from a read that a push (a `code_change` outcome row) landed after: the push records that row before its own reconcile, and the approval is checked against it before and after it is written. The same rule holds when a merge from `pr_approved` force-pushed its rebased branch, or tried to, and then stopped: the stop returns it to `pr_approved` and the withdrawal follows unless the branch tip is the approved head; a tip that cannot be read withdraws it. A dead merge's recovery (`hashd merge --abort`, the housekeeping sweep) applies it to every return to `pr_approved`, since its records cannot say whether the push ran. Both triggers are internal: no operator verb fires them. `pr_approved` means the PR is approved or no approval is required: ready to merge; a PR on a branch with no reviewer rule is ready without a vote, and the state's wording says so. Writing, withdrawing or re-recording the approval is a state change and nothing else: it starts no run, review or test. A merge whose pre-merge read is blocked only by mergeability not computed yet, at that read's head, whether or not the merge pushed, waits inside the held merge lock, asking the forge again every 10 s for at most 4 minutes (Deadline inventory, `pr_merge_mergeability_wait`), and merges on a ready answer; still not computed after 4 minutes, it records a blocked forge notice naming `hashd merge <id>` and returns to where it was dispatched from, so a `pr_approved` workstream whose tip is still the approved head keeps its approval. A merge whose pre-merge read is otherwise no longer ready records a work-in-progress stop naming what is outstanding and returns to `pr_open`.
 
-**The PR watch.** `prwatch:{project}:{ws}:{pr}` is one Temporal workflow per open hashd PR; the last segment is the PR's key within its workstream (its number, after the repository it was opened in when the workstream names one), so a second PR of one workstream is a second watch. It starts when PR create or PR push lands, when either returns without its workflow (a `pr create` that found the PR, a `pr push` with nothing to push), or when a merge is dispatched, and a stage change of a workstream with an open PR starts a stopped watch for its read at the change (**The attention total**), the housekeeping sweep starts it for any `pr_open` / `pr_approved` workstream whose watch is not running, which is how PRs opened before an upgrade are watched; the singleton ID makes a second start a no-op. Each poll reads the PR as the linked story's owner, records one timeline row per kind of change (`pr_head_changed`, `pr_state_changed`, `pr_reviews_changed`, `pr_requirements_changed`, `pr_threads_changed`, each with the before and after), stores the newest snapshot in `pr_watch` (in the change rows' transaction, so no change is recorded twice), runs the approval reconcile, and keeps one standing condition current as a `pr_watch` operation result, written with the condition `pr_watch` records in one transaction: recorded when it appears, withdrawn (outcome `withdrawn`) when it clears. A change is any change to what decides readiness: a review, its head, whether it counts, whether its reviewer is required; a requirement's state and whether it blocks. Each PR's condition stands apart (the standing reader groups `pr_watch` rows by `pr_key`), so an earlier PR's watch withdrawing its own never hides the current PR's, and the watch alone clears it: another operation's success, such as a `pr push` with nothing to push, does not. A merge check dates votes against the watch's snapshot as read before its own forge read. The conditions are: waiting for the owner's forge credential (error; no forge call until one is stored, never another credential), PR closed on the forge (a nonerror human decision; `hashd reject -f` is Rework on the intact branch, `hashd replan` or `hashd reset` restarts the plan and removes the closed PR from the workstream, `hashd close --ref <ref> --reason <reason>` closes the story as `closed_by_person`, or `hashd close` is Abandon; `hashd story add-commit` is refused there, since a new micro-commit cannot go onto a closed PR), changes requested at head (error; `hashd reject`), a blocking requirement failing (error), ready to merge (notice; `hashd merge`; raised, and served, only while the workstream branch carries nothing the PR head lacks and can be compared with it, the hold `pr_readiness` applies), and the archive conditions below for a PR merged on the forge. A PR the forge reports merged is recorded once as a `pr_merged_on_forge` timeline row: who merged it (the forge's merger and whether it is a bot, matched by `review.bot_identities` like any reviewer; on Azure Repos, which declares no bots, the identity that enabled auto-complete when one did, else the user who closed the PR, so a build service that sets auto-complete needs its own `review.bot_identities` entry), the people whose approval counts at the merged head, the commit that landed and when, and the hashd work the merge left unfinished, read in the record's write before the generation advances from what the workstream already records and only where it is running by runtime_status's rule (its `runner_stage` while that stamp's owner runs, probed just before the write, and its `active_agent_invocations` rows whose holder is alive, a final review in progress for one), or none when nothing was running. A close parks the workstream at `awaiting_human_review` without closing the story or changing its branch. The park, the existing `abandoned` standing closure record and the command-generation advance commit together. Rework appends a FIX with the supplied guidance, consumes the closure decision and resumes at `active`; Abandon uses story close. Reopening a PR on the forge does not leave this park. The closure raises one human-decision alert carrying PR closed and the recorded closure facts, with no duplicate generic review alert; other blocked operation results do not alert. The merge record, like the `abandoned` condition when it records a close (once per close: raised again after another condition replaced it, with no change of the PR's state seen since, it is the same close), advances the workstream's command generation in its own write and carries the generation it advanced to (unless that write finds hashd's own merge running: the merge owns the PR and records its own landing or stop, so a merge on the forge is then not recorded and a close neither parks nor advances anything), so a stage running when the PR ended on the forge has its result refused naming the record (who merged it and when, or when the close was seen), while the archive dispatched after it runs. A person stands behind the merge when the forge names a merger who is neither a bot nor an account a `review.bot_identities` entry could not check (the field it matches was not reported), or when a person's approval counts at the merged head (an approval dated to an older iteration, or one no read dated, does not). With a person behind it, the watch dispatches hashd's archive (`hashd merge`'s workflow) as the story owner, once per record whatever the dispatch answers, and the landing row names the record (`forge_merge_id`). That archive ends the story `closed_by_person` (from `approved` or `implementing`), never `implemented`: its closure (kind `forge_merge`, actor the PR watch) is built from the record -- the PR, the landed commit, the forge's merger and merge time, each `unavailable` when the forge supplied none and never filled from the operator, the watch or the time it was seen, plus when the watch saw it (`observed_at`), the approvers and the unfinished work -- and stored in the transition's own write. The requirement is burned, as the archive burns it for any merge; no story-implemented note is published (a `closed_by_person` story publishes none), and the one transition raises the `forge_merge` alert (see Alerts). The watch and the external-merge stages atomically look up or create one `pr_merged_on_forge` record per workstream and `PRWatchKey`; existing evidence wins unchanged, including after the database is reopened. The watch yields to an active merge; that merge records under its assignment fence without advancing its own command generation. Events publish after commit. The archive reads the merge from the workstream's landing row (`forge_merge_id`), or from the `external_merge_reconciled` link committed with that move if execution stopped before the landing row, so a re-run the janitor or `hashd merge` dispatches ends it the same way; a re-run, or the merge seen again, finds the story `closed_by_person` and changes nothing; a merge through hashd's own full flow, including its auto-merge, still ends the story `implemented`: the evidence retains the set decision at the merged head even after the completion notice is retired. The auto-merge decision retains the strategy only when the forge acknowledges the set request successfully; an ambiguous acknowledgement verified merely as armed or completed establishes no requested strategy. Archive classification and strategy attribution select the same latest decision for the matching PR and source actually merged, respecting explicit withdrawal and preserving completion-notice retirement. Later project strategy settings supply no completion evidence. Authoritative completed-read strategy, merged head and squash identity remain independent forge facts and take precedence over decision-derived strategy. Evidence and landing checkpoints retain whether strategy came from acknowledged request options, so a later completed-read strategy supersedes those options through canonical replay and archive recovery. Finding the PR already completed before setting auto-merge records the observed completion without acknowledging the requested options. A previously unattended observation that later establishes the gated merged head gains hashd auto-merge provenance and admits its first archive dispatch under the original record identity. Configured bot identities label both the merger and reviewers before either command path creates canonical evidence. A delayed watch observation of hashd's completed merge cannot replace a missing hashd landing with a person's ending. Recording, closure and archive recovery do not require current final-review evidence. A dispatch refused raises `merged_dispatch_refused` (notice). Its recovery stop is derived from the canonical merge, durable refusal, admission receipts and latest unfinished attempt, independently of the watch condition: withdrawal, idle-stop, restart and repeated observations neither erase newer outcomes nor revive a stale refusal. It reports blocked while unresolved with no archive running, running while the archive executes, the latest unfinished outcome when it stops, and no recovery stop after completion. Before admission spends the automatic allowance, help explains the janitor attempt and offers `hashd merge <STORY>` when current admission permits; afterward, or after personal admission supersedes it, help describes personal recovery without promising more automatic attempts. A missing worktree retains its guard cause and recovery step and withholds Merge. An initially admitted archive that stopped without landing raises `archive_stopped` (error). The watch dispatches neither again; a refused dispatch is eligible for the janitor's later attempt under the [unfinished archive recovery rule](#unfinished-archive), while an initially admitted `archive_stopped` archive is not. A refusal that a credential gap replaced stands again when the credential returns, since that archive never started. With nobody behind it, the watch archives nothing and raises `merged_unattended` (notice) naming `hashd merge`, which records the merge and archives the workstream. The readiness is one server object, `pr_readiness`: `GET /workstreams/{id}` and `/snapshot` embed the watch's latest from `pr_watch` with no forge call (verdict, summary, reasons, approval, reviewers with each review's freshness against the head, requirements, `last_poll_at`, `next_poll_at`, `watch_state`), `GET /workstreams/{id}/pr/threads` carries the same object judged from its own live read, and a `pr_readiness_changed` frame follows every poll the watch completes or fails, carrying the verdict with that same hold; it is publish-only, so it refreshes open panels and raises no notification, toast or message. Each read also carries `presentation`, the PR panel the server composes (title, blockers, current reviews and findings, the next step, folded details). `hashd show`, the TUI forge review section and the web forge-review panel render it; none of them judges readiness. It polls at `pr.watch.interval_active` while a blocking check runs or the forge has not settled a state, at `pr.watch.interval_idle` while the PR waits on people, and after a failed read at the active interval doubled per failure up to the idle one. `hashd merge` starts it if it is not running (afresh if its PR's idleness stopped it) and signals it to poll at once. It holds at a restart-hold boundary before each poll, acknowledged, and a restart hold asks it to check its holds at once (`execution-hold-requested`), so it never keeps one waiting. A restart hold also asks a watch whose workstream has left the PR states but that has not stopped yet: it stops only at its next poll, which the hold keeps from running, so it acknowledges at once and its first poll after the release ends it. It holds no execution lock; its writes serialize with operator decisions under the project lifecycle lock. It never merges, approves or pushes, dispatches no merge on readiness, and stops once the workstream has left `pr_open`, `pr_approved` and `merging`, withdrawing its condition except for an undecided PR-closed park. That closure stays standing when the watch stops and through housekeeping, credential-condition replacement and restart. Repeated observations neither park again nor undo an accepted Rework. It also stops when the PR goes longer than `pr.watch.max_age` without a change it sees, counted from the watch's start or its last timeline row, including while its reads fail or no credential can make one: then it leaves a `watch stopped: PR idle N days` notice in place of its condition, naming the condition it last saw and why its last read failed, the housekeeping sweep leaves an ordinary idle stop alone (renewable credential recovery is the exception below), and a PR create, a PR push or a merge dispatch starts a fresh watch, whose first poll replaces the notice. The same verbs on a PR whose watch is running restart its idle clock, and an idle stop a poll decided before such a verb does not land (the stop is conditional on the watch's `generation`), so a watch a verb finds running stays watching; the housekeeping sweep is no verb and does not reset a running watch's idle clock. The sweep withdraws that notice once the workstream leaves the PR states, or when the workstream's next PR starts its own watch; a start for the next PR also asks a still-running earlier PR's watch to poll at once, which stops it.
+**The PR watch.** `prwatch:{project}:{ws}:{pr}` is one Temporal workflow per open hashd PR; the last segment is the PR's key within its workstream (its number, after the repository it was opened in when the workstream names one), so a second PR of one workstream is a second watch. It starts when PR create or PR push lands, when either returns without its workflow (a `pr create` that found the PR, a `pr push` with nothing to push), or when a merge is dispatched, and a stage change of a workstream with an open PR starts a stopped watch for its read at the change (**The attention total**), the housekeeping sweep starts it for any `pr_open` / `pr_approved` workstream whose watch is not running, which is how PRs opened before an upgrade are watched; the singleton ID makes a second start a no-op. Each poll reads the PR as the linked story's owner, records one timeline row per kind of change (`pr_head_changed`, `pr_state_changed`, `pr_reviews_changed`, `pr_requirements_changed`, `pr_threads_changed`, each with the before and after), stores the newest snapshot in `pr_watch` (in the change rows' transaction, so no change is recorded twice), runs the approval reconcile, and keeps one standing condition current as a `pr_watch` operation result, written with the condition `pr_watch` records in one transaction: recorded when it appears, withdrawn (outcome `withdrawn`) when it clears. A change is any change to what decides readiness: a review, its head, whether it counts, whether its reviewer is required; a requirement's state and whether it blocks. Each PR's condition stands apart (the standing reader groups `pr_watch` rows by `pr_key`), so an earlier PR's watch withdrawing its own never hides the current PR's, and the watch alone clears it: another operation's success, such as a `pr push` with nothing to push, does not. A merge check dates votes against the watch's snapshot as read before its own forge read. The conditions are: waiting for the owner's forge credential (error; no forge call until one is stored, never another credential), PR closed on the forge (a nonerror human decision; `hashd reject -f` is Rework on the intact branch, `hashd replan` or `hashd reset` restarts the plan and removes the closed PR from the workstream, `hashd close --ref <ref> --reason <reason>` closes the story as `closed_by_person`, or `hashd close` is Abandon; `hashd story add-commit` is refused there, since a new micro-commit cannot go onto a closed PR), changes requested at head (error; `hashd reject`), a blocking requirement failing (error), ready to merge (notice; `hashd merge`; raised, and served, only while the workstream branch carries nothing the PR head lacks and can be compared with it, the hold `pr_readiness` applies), and the archive conditions below for a PR merged on the forge. A PR the forge reports merged is recorded once as a `pr_merged_on_forge` timeline row: who merged it (the forge's merger and whether it is a bot, matched by `review.bot_identities` like any reviewer; on Azure Repos, which declares no bots, the identity that enabled auto-complete when one did, else the user who closed the PR, so a build service that sets auto-complete needs its own `review.bot_identities` entry), the people whose approval counts at the merged head, the commit that landed and when, and the hashd work the merge left unfinished, read in the record's write before the generation advances from what the workstream already records and only where it is running by runtime_status's rule (its `runner_stage` while that stamp's owner runs, probed just before the write, and its `active_agent_invocations` rows whose holder is alive, a final review in progress for one), or none when nothing was running. A close parks the workstream at `awaiting_human_review` without closing the story or changing its branch. The park, the `abandoned` standing closure record and the command-generation advance commit together. Rework appends a FIX with the supplied guidance, consumes the closure decision and resumes at `active`; Abandon uses story close. Reopening a PR on the forge does not leave this park. The closure raises one human-decision alert carrying PR closed and the recorded closure facts, with no duplicate generic review alert; other blocked operation results do not alert. The merge record, like the `abandoned` condition when it records a close (once per close: raised again after another condition replaced it, with no change of the PR's state seen since, it is the same close), advances the workstream's command generation in its own write and carries the generation it advanced to (unless that write finds hashd's own merge running: the merge owns the PR and records its own landing or stop, so a merge on the forge is then not recorded and a close neither parks nor advances anything), so a stage running when the PR ended on the forge has its result refused naming the record (who merged it and when, or when the close was seen), while the archive dispatched after it runs. A person stands behind the merge when the forge names a merger who is neither a bot nor an account a `review.bot_identities` entry could not check (the field it matches was not reported), or when a person's approval counts at the merged head (an approval dated to an older iteration, or one no read dated, does not). With a person behind it, the watch dispatches hashd's archive (`hashd merge`'s workflow) as the story owner, once per record whatever the dispatch answers, and the landing row names the record (`forge_merge_id`). That archive ends the story `closed_by_person` (from `approved` or `implementing`), never `implemented`: its closure (kind `forge_merge`, actor the PR watch) is built from the record -- the PR, the landed commit, the forge's merger and merge time, each `unavailable` when the forge supplied none and never filled from the operator, the watch or the time it was seen, plus when the watch saw it (`observed_at`), the approvers and the unfinished work -- and stored in the transition's own write. The requirement is burned, as the archive burns it for any merge; no story-implemented note is published (a `closed_by_person` story publishes none), and the one transition raises the `forge_merge` alert (see Alerts). The watch and the external-merge stages atomically look up or create one `pr_merged_on_forge` record per workstream and `PRWatchKey`; existing evidence wins unchanged, including after the database is reopened. The watch yields to an active merge; that merge records under its assignment fence without advancing its own command generation. Events publish after commit. The archive reads the merge from the workstream's landing row (`forge_merge_id`), or from the `external_merge_reconciled` link committed with that move if execution stopped before the landing row, so a re-run the janitor or `hashd merge` dispatches ends it the same way; a re-run, or the merge seen again, finds the story `closed_by_person` and changes nothing; a merge through hashd's own full flow, including its auto-merge, still ends the story `implemented`: the evidence retains the set decision at the merged head even after the completion notice is retired. The auto-merge decision retains the strategy only when the forge acknowledges the set request successfully; an ambiguous acknowledgement verified merely as armed or completed establishes no requested strategy. Archive classification and strategy attribution select the same latest decision for the matching PR and source actually merged, respecting explicit withdrawal and preserving completion-notice retirement. Later project strategy settings supply no completion evidence. Authoritative completed-read strategy, merged head and squash identity remain independent forge facts and take precedence over decision-derived strategy. Evidence and landing checkpoints retain whether strategy came from acknowledged request options, so a later completed-read strategy supersedes those options through canonical replay and archive recovery. Finding the PR already completed before setting auto-merge records the observed completion without acknowledging the requested options. A previously unattended observation that later establishes the gated merged head gains hashd auto-merge provenance and admits its first archive dispatch under the original record identity. Configured bot identities label both the merger and reviewers before either command path creates canonical evidence. A delayed watch observation of hashd's completed merge cannot replace a missing hashd landing with a person's ending. Recording, closure and archive recovery do not require current final-review evidence. A dispatch refused raises `merged_dispatch_refused` (notice). Its recovery stop is derived from the canonical merge, durable refusal, admission receipts and latest unfinished attempt, independently of the watch condition: withdrawal, idle-stop, restart and repeated observations neither erase newer outcomes nor revive a stale refusal. It reports blocked while unresolved with no archive running, running while the archive executes, the latest unfinished outcome when it stops, and no recovery stop after completion. Before admission spends the automatic allowance, help explains the janitor attempt and offers `hashd merge <STORY>` when current admission permits; afterward, or after personal admission supersedes it, help describes personal recovery without promising more automatic attempts. A missing worktree retains its guard cause and recovery step and withholds Merge. An initially admitted archive that stopped without landing raises `archive_stopped` (error). The watch dispatches neither again; a refused dispatch is eligible for the janitor's later attempt under the [unfinished archive recovery rule](#unfinished-archive), while an initially admitted `archive_stopped` archive is not. A refusal that a credential gap replaced stands again when the credential returns, since that archive never started. With nobody behind it, the watch archives nothing and raises `merged_unattended` (notice) naming `hashd merge`, which records the merge and archives the workstream. The readiness is one server object, `pr_readiness`: `GET /workstreams/{id}` and `/snapshot` embed the watch's latest from `pr_watch` with no forge call (verdict, summary, reasons, approval, reviewers with each review's freshness against the head, requirements, `last_poll_at`, `next_poll_at`, `watch_state`), `GET /workstreams/{id}/pr/threads` carries the same object judged from its own live read, and a `pr_readiness_changed` frame follows every poll the watch completes or fails, carrying the verdict with that same hold; it is publish-only, so it refreshes open panels and raises no notification, toast or message. Each read also carries `presentation`, the PR panel the server composes (title, blockers, current reviews and findings, the next step, folded details). It polls at `pr.watch.interval_active` while a blocking check runs or the forge has not settled a state, at `pr.watch.interval_idle` while the PR waits on people, and after a failed read at the active interval doubled per failure up to the idle one. `hashd merge` starts it if it is not running (afresh if its PR's idleness stopped it) and signals it to poll at once. It holds at a restart-hold boundary before each poll, acknowledged, and a restart hold asks it to check its holds at once (`execution-hold-requested`), so it never keeps one waiting. A restart hold also asks a watch whose workstream has left the PR states but that has not stopped yet: it stops only at its next poll, which the hold keeps from running, so it acknowledges at once and its first poll after the release ends it. It holds no execution lock; its writes serialize with operator decisions under the project lifecycle lock. It never merges, approves or pushes, dispatches no merge on readiness, and stops once the workstream has left `pr_open`, `pr_approved` and `merging`, withdrawing its condition except for an undecided PR-closed park. That closure stays standing when the watch stops and through housekeeping, credential-condition replacement and restart. Repeated observations neither park again nor undo an accepted Rework. It also stops when the PR goes longer than `pr.watch.max_age` without a change it sees, counted from the watch's start or its last timeline row, including while its reads fail or no credential can make one: then it leaves a `watch stopped: PR idle N days` notice in place of its condition, naming the condition it last saw and why its last read failed, the housekeeping sweep leaves an ordinary idle stop alone (renewable credential recovery is the exception below), and a PR create, a PR push or a merge dispatch starts a fresh watch, whose first poll replaces the notice. The same verbs on a PR whose watch is running restart its idle clock, and an idle stop a poll decided before such a verb does not land (the stop is conditional on the watch's `generation`), so a watch a verb finds running stays watching; the housekeeping sweep is no verb and does not reset a running watch's idle clock. The sweep withdraws that notice once the workstream leaves the PR states, or when the workstream's next PR starts its own watch; a start for the next PR also asks a still-running earlier PR's watch to poll at once, which stops it.
 
 A PR watch interrupted specifically by a renewable Entra binding keeps the owner's id, credential key, account and tenant in `pr_watch.credential_recovery_json`, separately from its visible condition and whole failure diagnostic. An idle stop retains this continuation even when its notice replaces the credential notice. Housekeeping reads committed credential state (`ssocred.ProjectedState`), without contacting Entra or the forge, and recovers it when the current owner can use that same credential key. Another owner or an account not bound to that key cannot release the wait. An explicit reassignment uses the new owner's credential; rebinding the key to a usable account, or replacing the binding with a stored static token, can continue observation. A static token beside an unusable binding never substitutes for it. The current PR identity, PR lifecycle, owner removal and `pr.watch.enabled` are checked again; superseded PRs and work that left the PR states retire the stopped continuation with its condition.
 
@@ -2444,16 +2876,18 @@ only to the parent of its boundary, so the earlier micro-commits stay in Git.
 
 A full `hashd replan` starts over on the base as it stands: its reset goes to
 the head of the base branch, not the branch's fork point, and that head becomes
-the recorded baseline. In the same replan every question still pending on the
-workstream is superseded (`reqs.SupersedeLaneClarifications`), since each is about the
-work it discards; a gate's own record goes with the park's exit first, as on any
-exit. A story-scoped question is not the workstream's and stays. `--from-commit`
-rewinds within the branch as before and retires no question. Either form clears
-the workstream's rulings (`acknowledged_concerns`) and its directives: after a replan
-only the criteria and the code reach a coder or a reviewer. The replans the
-plan-defect judge's answer and a breakdown refusal's answer make keep their own
-path: a fork-point reset, and the rulings, directives and questions as they
-are.
+the recorded baseline. `--from-commit` rewinds within the branch to before the
+selected commit, keeping earlier micro-commits and their records. Either form
+clears the workstream's rulings (`acknowledged_concerns`) and its directives --
+after a replan only the criteria and the code reach a coder or a reviewer --
+and retires every question still pending on the workstream
+(`reqs.SupersedeLaneClarifications`) along with its latest blocked run
+(`ClearLatestBlockedRunForWorkstream`), since each is about the discarded
+implementation work; a gate's own record goes with the park's exit first, as on
+any exit. A story-scoped question is not the workstream's and stays, and
+already-answered records stay answered. The replans the plan-defect judge's
+answer and a breakdown refusal's answer make keep their own path: a fork-point
+reset, and the rulings, directives and questions as they are.
 
 **A replan returns the story to planning.** The replan verb's replan, either
 form, moves the story to `draft` (story trigger `replan`, from `implementing`,
@@ -2531,13 +2965,13 @@ POST /workstreams/{id}/replan {feedback?, from_commit?}
   close run:{project}:{ws} (confirmed closed)
   revalidate: status, plan, worktree, trigger,   refuse 409: nothing reset; names the close
               singleton; from_commit selectable
-  reset worktree: full -> base head (the verb's;  refusals from here name the close
+  reset worktree: full -> base head (the verb's; refusals from here name the close
                   the judge's: fork point)
                   partial -> parent of boundary  and the reset, with the exact retry
   plan CAS: full -> story skeleton
             partial -> plan with boundary.. unmarked
   discard records, record pending boundary, clear rulings + directives (the verb's),
-  transition, retire the workstream's pending questions (the verb's full replan),
+  transition, retire the workstream's pending questions + blocked run (the verb's),
   emit state_changed + plan_changed
   backup cleanup
   then record the approved replan                  one workstream_guidance row, kind replan:
@@ -2586,6 +3020,10 @@ the settled failure offers `run` under its normal guards (withheld while a run
 of the workstream is live), and that run breaks the story down again, landing
 valid output with no manual plan edit. A partial breakdown's refused second
 answer keeps its own recovery, the question on the boundary above.
+
+**Existing PR evidence during execution.** A workstream that records a PR receives its complete current changes against its recorded target on first breakdown and every full or partial replan, independent of micro-commit numbering. Breakdown and implementation (ordinary, FIX, retry and interrupted-session resume) resolve a fresh HEAD and effective fork point for each prompt and include the full file inventory and binary-capable patch, including retained tracked worktree edits. A replan's read-only cleanup preserves pre-existing edits. This is supplemental starting-state evidence: accepted requirements and operator decisions remain authoritative, unrelated changes add no scope, and agents distinguish completed work from remaining work. Required evidence bypasses optional diff summaries; an unreadable comparison, an override that drops evidence, or a hard input delivery limit stops before agent execution. Other bounded diff consumers keep their policy.
+
+A PR-bearing first breakdown may answer `[]` when nothing remains, even when numbering starts at 001. It takes the same no-changes outcome and autonomy behavior as a full replan below: supervised and gatekeeper leave the decision to the operator, autonomous closes as no changes needed. An ordinary first breakdown keeps its empty-answer failure. Partial replans keep their empty-tail continuation to final review.
 
 **Breakdown after a replan.** A workstream broken down before -- the verb's replan
 and a breakdown-refusal answer's alike, but not a replan at a PLAN_DEFECT gate
@@ -2637,7 +3075,7 @@ verdict, and a partial replan's regenerates the rejected tail from the
 boundary (`include_breakdown_replan_regeneration.md`) with the plan's
 micro-commit texts, the replan feedback, the verdict and the boundary
 clarification's answer; planning nothing is the breakdown's failure or the
-boundary's question, as before. The kept-commits section
+boundary's question. The kept-commits section
 (`include_breakdown_kept_commits.md`) and the numbering are the other
 replans' only.
 
@@ -2685,77 +3123,16 @@ and the next `hashd run` breaks it down again. A reset, a full replan or a later
 pending partial replan's feedback the same way, so it is never read as standing
 guidance or delivered to another breakdown.
 
-There is no preview request or confirmation token, and the short race this
-leaves is accepted: the plan can still move
-between the CLI's last read of it and the replan request -- after the second
-read that follows a terminal confirmation, on the `-y` path, and for an
-unlisted boundary, which can become selectable before the request lands and
-is then rewound from with no prompt. The commit selection the
-CLI shows before the operator confirms (`hashd replan <ws> --from-commit
-<COMMIT-ID>`, STORY-0614) is read from the workstream read it already makes
-(the `GET /workstreams/{id}/snapshot` `hashd show` renders): the rewind
-boundary, the kept micro-commits before it and the discarded ones from it on,
-IDs and whole titles, then a prompt on a terminal -- `-y` confirms without
-prompting and is required without one, and an unlisted boundary skips the
-lists and the prompt for the server's own refusal. Instead of a token, a
-terminal confirmation is followed by a second read of the plan through that
-same read, immediately before sending: if the boundary or either list differs
-from what was shown, nothing is sent, a Diagnostic says the plan changed since
-it was shown, and the lists as they now stand are shown and asked about again
-(with no terminal to ask at, or with the boundary gone from the plan, the CLI
-exits non-zero with that Diagnostic). `-y` waits on no one and acts on the
-plan as it is, with no second read. The TUI's `N` replan dialog and the Web
-replan dialog each pick the boundary from the plan's list, read from the
-workstream read they already make, before the operator confirms, and send it
-as `from_commit`. Safety rests on replan running only on a stopped workstream
+There is no preview request or confirmation token: the plan can move between a client's last read of it and the replan request, and that race is accepted. Safety rests on replan running only on a stopped workstream
 (the `replan` trigger's `no_active_work` guard) plus the execution-time
 revalidation above: a status, plan or worktree that moved during the close,
-or a boundary no longer selectable, is a 409 with nothing rewound. Every
-refusal past the close names the exact retry. A partial replan's is
-`hashd replan <ws> --project <p> --from-commit <commit>` (no `-y`: re-running the
-command shows the kept and discarded lists against the plan as it then stands
-and asks again). Its feedback goes through a fresh file written with the exact
-text first (`(f=$(mktemp) && trap 'rm -f "$f"' EXIT && printf %b '<feedback>'
->"$f" && hashd replan ... --feedback "$f")`, backslashes doubled and NUL bytes
-as `\0000`, which no shell argument can hold): `--feedback` reads any value
-naming an existing client file, a bare name like `.env` included, as that
-file, so only a file repeats the text. The subshell removes the file when the
-command ends, whether it succeeds or fails, and exits with the command's
-status. Blank feedback, which `--feedback` refuses as an empty file, is
-passed inline from a fresh empty directory instead, where it names no file.
-A first-commit replan's retry past its plan write is the same
-`POST /workstreams/{id}/replan` without `from_commit`. The did-you-mean names
-`--from-commit`. The server cannot know an explicit `--server` selection, so the CLI
-rebuilds each replan retry a refusal names from its own request (a full
-replan's backup-cleanup re-run included) and pins the selection onto it, and
-names that server in a last help line for what it leaves whole: a raw POST and
-any other command.
+or a boundary no longer selectable, is a 409 with nothing rewound. Every refusal past the close names the exact retry.
 
-**Replan past a limit.** `hashd replan` reads the workstream snapshot for
-the full form too, through the same read and bound to the workstream it
-returns, as `--from-commit` is. While that read carries the replan convergence (the
-workstream has reached its limit of approved replans, or a not-converged stop
-stands; see "Replan convergence"), both forms print the convergence warning
-before anything is sent: the plan has not converged, another replan may
-discard landed work and fail the same way, and every approved replan oldest
-first, as `hashd show` lists them. No count or limit is named. `--from-commit` prints
-it above its kept and discarded lists and confirms as before; the re-read after
-a terminal confirmation compares the warning with the lists, so approved
-replans that changed while the prompt waited send nothing and are asked about
-afresh. The full form
-then confirms the same way: `-y`/`--yes` proceeds, a terminal asks with no
-default (Enter alone asks again), and without either it sends nothing and exits non-zero with a Diagnostic
-(`replan.confirmation`) naming the exact `-y` command, with any `--feedback`
-as typed and an explicit `--server`. After a terminal confirmation it reads
-the workstream again and sends nothing once a story reference reaches another
-workstream (`workstream.resolve.identity_changed`). Without the convergence the full form
-sends without asking. The route takes no confirmation: a raw
-`POST /workstreams/{id}/replan` runs as it always has, and a confirmed replan
-past a limit runs and is recorded as an approved replan like any other.
+**Replan past a limit.** The snapshot carries the replan convergence (see "Replan convergence") once the story's approved replans have reached their limit. The route takes no confirmation: a replan past the limit runs and is recorded like any other.
 
 Full `hashd reset` and `hashd replan` retire the merge-gate repair record under
 the workstream's story key, even when an earlier workstream owns the record; a workstream
-without a story uses its existing workstream recovery key. Retirement happens
+without a story uses its workstream recovery key. Retirement happens
 after the Git reset and guarded plan write succeed. Deleting the record and
 writing one `merge_gate_repair_retired` timeline entry containing the whole
 record are one transaction, published only after commit. Earlier refusals or
@@ -2769,7 +3146,7 @@ specified above. Each retiring verb always archives the whole row, even when
 earlier events contain failure excerpts. Shared attempt disposal for
 requirements approval and the run's own breakdown only detaches the FIX
 binding, retaining commands, failure evidence and the spent allowance;
-`reject --reset` and close retain their existing behavior. Answering a breakdown
+`reject --reset` and close retain their behavior. Answering a breakdown
 refusal with `proceed` also keeps binding-only disposal, including when it reuses
 replan preparation to replace the plan.
 
@@ -2796,20 +3173,6 @@ would report the recorded baseline as the fork point. When that read fails --
 origin unreachable, no `origin` remote, the branch missing -- the reset refuses.
 So reset/replan work wherever they are offered, a merge-gate rebase included.
 
-**Surface map** (every operation reachable in the surfaces that had it):
-
-| Operation | CLI | TUI | Telegram | Slack |
-|-----------|-----|-----|----------|-------|
-| Regenerate plan | `hashd replan [id] [-f ".."] [--from-commit <COMMIT-ID>] [-y]` (past a replan limit: warns, and the full form confirms too) | `N` (replan dialog: pick the rewind commit on the list) | — *(not exposed; the bot has no reset/replan)* | — *(not exposed)* |
-| Redo implementation | `hashd reset [id]` | `R` | — *(not exposed)* | — *(not exposed)* |
-| Discard stopped or parked implementation attempt, retain completed micro-commits | `hashd reject <id> --reset` | — *(not exposed)* | — *(not exposed)* | — *(not exposed)* |
-| Gate reject / approve | `hashd reject [id] [--reset]` / `hashd approve [id]` | `r` / `a` | `/reject` / `/approve` | Reject / Approve on a story alert's direct message |
-
-The Telegram bot exposes the human-gate verbs (`/approve`, `/reject`), but has
-no reset or replan controls. A Slack alert message about a story carries its
-approve and reject as buttons while the story offers them to the recipient;
-reject takes its feedback from a short form.
-
 ### The workstream's target branch
 
 Every step that acts on a workstream's base -- provisioning, PR create and
@@ -2822,21 +3185,98 @@ reopen, baseline recovery, hooks and review context -- reads one answer:
 default branch or a row's recorded `base_branch` outside it, unless the site
 is listed with its reason.
 
-The base is fixed in `base_branch` when the workstream is created: the branch
-`hashd run STORY --base BRANCH` named, or else the target repo's default at
-that moment. Whether it was named or defaulted is not stored, since nothing
-acts on it. Every step uses the recorded `base_branch`; changing the repo
-default does not redirect existing workstreams. Provisioning validates the
-name with `git check-ref-format --branch`. A base that does not exist fails
+Before a run is attempted, the story's reads (`GET /stories/{id}`,
+`GET /stories/{ref}/show`) carry `target_repo_status`, resolved exactly as a
+run resolves the target, so a read and a run agree: `healthy` names the
+repository a run would use, `broken` carries the refusal a run would give,
+whole, and `unread` carries a read failure and never claims the story broken.
+An Arc executes nothing and carries no status.
+
+A story whose broken target a run would refuse -- approved waiting to start,
+or implementing waiting to resume -- or whose planning failed is recovered with `hashd story repo set
+<story> <repo>` (`POST /stories/{id}/repo`), which records that repository as
+the story's target and changes nothing else. The reads offer it as `repo_set`
+in `available_actions`, with the eligible destinations as its choices, exactly
+where the mutation accepts it; healthy stories, other stages, Arcs, unowned
+stories and a failed first draft whose tracker item names its repository get
+no offer. A story whose run uses its linked workstream (an
+implementing story's resume, or the planning lane a replan left an approved
+story) accepts only that workstream's effective repository; removing the
+workstream is the way to retarget, and no offer is made when that repository
+cannot host the run. Destinations the project does not register, or registers
+as reference or ignore, are refused naming the repositories that can host the
+run. The run's target-repository refusals name the command when an eligible
+destination exists, and otherwise the prerequisite.
+
+The base is fixed in `base_branch` when the workstream is created: the branch the run request names, or else the story's effective default -- its recorded individual Run choice
+(`stories.delivery_base_choice`), else the delivery target a split assigned it
+(`stories.delivery_base`), else the target repo's default at that moment. An
+assignment holds across the stories a decision covers, so related stories start
+on the branch chosen for the group rather than each drifting to whatever the
+repository's default is then; the individual choice outranks it, and an
+explicit `--base` outranks both. A run request that names no base leaves the choice to the server: an assigned or chosen base stays as recorded whatever the repository's default does, while an ordinary default is resolved from the target repo at that moment. Direct workstream resumes (`run_workstream`), implementing-story resumes, and
+approved stories with a retained workstream take no base, because the workstream's `base_branch` is fixed at creation and preserved across resumes.
+Whether the base was named explicitly is stored: a run that names one records
+it as the story's individual choice in the same claim that creates the
+workstream -- including when its name equals the configured default -- so the
+choice survives for the story and its later target-free splits; no production
+path retires it. The split-apply binding's explicit replacement branch
+(`splitApplyBinding.deliveryBase`) -- a target its caller has already
+confirmed ready, which outranks inheritance and clears the individual choice
+on each story it assigns -- is internal-only in this release: no production
+split, split-proposal acceptance or Arc approval supplies, confirms or
+applies a replacement branch (production selection and remote readiness are
+deferred to STORY-1227); only the test helper exercises replacement. An
+ordinary default records
+nothing, since only a choice or an assignment is acted on. Every step uses the recorded
+`base_branch`; changing the repo default does not redirect existing
+workstreams. Provisioning validates the name with `git check-ref-format --branch`. A base that does not exist fails
 provisioning as missing (`base_branch.missing`), naming it, never falling back
-to another branch. To choose another base, close the workstream and run the
-story again. CLI, TUI and Web show the base; there is no base editor.
+to another branch -- an assigned base no less than a named one. To choose another base, close the workstream and run the
+story again.
 Reopen measures the last-known origin tracking ref, or the local branch when
 no tracking ref exists. If neither exists, it refuses with the fetch command
 to run on the server before retrying; the synchronous reopen does not fetch.
 
 REQS lands on the requirements workspace's own branch whatever the target
-(`mergeflow/archive.go`); SPEC is updated on the branch the work merged into.
+(`mergeflow/archive.go`); SPEC is updated on the branch the work merged into,
+or, when `spec_repo` names another repository, on that repository's default
+branch, separately from the code PR. There the project setting `spec_delivery`
+selects the delivery: `commit_merge` (the default; an unset or reset value
+selects it) pushes the prepared commit directly onto that branch; `pr_manual`
+publishes it on a deterministic story branch based on that branch's current tip
+and opens or adopts a pull request against it for the team to review and merge;
+and `pr_merge` does the same and then merges that pull request at once with the
+project's merge settings. The choice applies only to SPEC in the repository `spec_repo`
+names in `repo` and `local`; every other SPEC destination keeps its delivery, and both settings may be saved in either order
+([Spec Mode](docs/REQS.md#spec-mode)).
+
+For `pr_manual`, opening the pull request completes SPEC delivery: the story
+finishes with no standing archive failure, the pull request identifies the
+story and links its recorded code pull request when there is one, and the code
+story's own forge identity and lifecycle never change. A failed branch push or
+a pull request that cannot be established keeps the unfinished-archive
+recovery: the prepared SPEC commit stands, and a re-run of `hashd merge`
+pushes and adopts the pull request without generating anything.
+
+For `pr_merge`, SPEC delivery completes once hashd's one merge attempt on the
+opened or adopted pull request has a confirmed outcome. An accepted merge is
+checked against the pull request as the forge reads it afterwards: merged is
+recorded as `spec_pr_merged` with its URL. The forge's own refusal of the merge
+(its review, check, rule or state, as the forge backend establishes from the
+forge's answer) leaves the pull request open: the archive timeline records
+`spec_pr_opened` for the team with the URL and the forge's refusal, the story
+finishes with no standing archive failure, and hashd neither asks again nor
+watches the pull request. A merge the forge accepted but has not completed (a
+merge queue) is recorded the same way, left to the forge. Any other failure --
+a server error, a read before the merge request, a permission -- is not a
+refusal and keeps the delivery owed. A stored credential's refusal
+keeps its diagnostics, and a merge whose outcome stays unknown keeps the
+unfinished-archive recovery: the re-run reads the pull request first, records
+a merge that landed, and merges only one still open. REQS keeps its
+own destination and delivery, including when it shares the spec repository, so
+an open spec pull request never delays the REQS burn. A standalone
+`hashd docs` update in the same destination follows the same choice.
 
 ### The recorded `base_sha` and the derived fork point
 
@@ -2950,84 +3390,6 @@ rows stored before that boundary are not covered by it, which is why the diff,
 `/changes` and cost readers still carry an unusable-base arm
 (`RecordedBaseUnusable`, `workreads/source.go`).
 
-### Question & Answer Commands
-
-`hashd answer` is the entity-level CLI surface for clarification Q&A. A CLQ-NNN
-id is hidden as an *address* and shown as a reference label. As an address it is
-refused: `hashd answer` rejects a `CLQ-` prefix, so the operator talks to
-entities (stories and workstreams). The server fans out an ordinary bundle
-answer across the pending questions on that entity, dispatching a story edit
-or workstream run. As a label it is printed wherever a question or a ruling
-has to be named — `hashd show <workstream>` lists `CLQ-041 [BLOCKING] ...`,
-`hashd show <story>` cites the ids a criterion was derived from, and the web's
-clarification cards read `CLQ-041 · round 2`.
-
-The web UI also accepts individual answers. Ordinary answers are saved first;
-the final blocking story-planning answer dispatches a story edit with the current
-round's saved Q&A. Non-final, informational and ordinary runtime answers remain
-saved without dispatch. Executed questions use the same specialized operation
-from both the entity and individual-ID routes:
-
-| Kind | Operation |
-|---|---|
-| `breakdown_proposal` | `yes` applies the split transactionally; `no` rejects; other feedback requests a revision. An Arc-shaped proposal's `yes` requests an Arc proposal instead. |
-| `breakdown_refused` | `proceed` prepares and resumes breakdown; `hold` records the decision and leaves it stopped. |
-| `requirements_conflict` | Dispatch the amendment deriver with the ruling; the question remains pending until the workflow records its outcome. |
-| `ac_edit_proposal` | `yes` dispatches amendment apply; `no` closes the proposal and resumes with the ruling as guidance. |
-| Judge `CANT_TELL` | Run the selected existing run, replan or close command, preserving that command's guards and complete refusal. |
-| `merge_gate_recovery` | Dispatch the recovery-answer workflow; FIX generation stays outside the request. |
-
-Numbered option selections are resolved against the decision handler's actual
-vocabulary (`yes`/`no`, or `proceed`/`hold`). An unsupported selection is refused
-before an answer is saved, with a Diagnostic explaining why and naming an
-accepted command. An ordinary story bundle mixing a breakdown proposal with
-other questions is refused before any answer or edit is saved or dispatched;
-answering the proposal by ID addresses only that proposal. Workstream breakdown
-and amendment decisions retain their existing mixed-set refusal. Recovery
-questions cannot fall through to generic feedback in another state or beside
-another executed decision. Admitted recovery answers target only the recovery
-question and leave ordinary questions pending. Arc-shaped split bundles keep their per-question answer blocks for
-ordinary questions, but refuse a mix with other executed decisions. Ordinary
-story and Arc question-round feedback semantics are unchanged.
-
-Story clarifications can also carry `breakdown_proposal` payloads from
-`hashd story split STORY-xxx`. Their independent `data.source_story_id` link
-stores the source's number within the clarification's project when resolved,
-and keeps unresolved text otherwise. Answer saves preserve that integer exactly.
-Answer `yes` to apply the parent revision and create
-sub-stories transactionally, `no` to reject without changes, or any non-yes/no
-feedback to request a revised proposal. A proposal is inserted only if the
-story's content hash still matches the content it was planned from and the
-story's content is not locked; otherwise none lands and the split fails with
-`plan_split.source_changed`. The same hash and lock checks refuse, at apply, a
-proposal whose story changed after it was inserted. An ordinary split holds no
-story ownership; the content hash is its whole fence.
-
-| Command | Description |
-|---------|-------------|
-| `hashd answer` | Show help. |
-| `hashd answer list` | List entities with pending clarifications (stories + workstreams). |
-| `hashd answer show <entity>` | Show pending question text for one entity. |
-| `hashd answer <entity> "<text>"` / `hashd answer <entity> -f <file>` | Submit an entity-level answer. A file path given as the answer (positional or `-f/--feedback`) is read on the client machine and its content sent. Ordinary question bundles record the answer and dispatch a story edit or workstream run; proposal decisions follow their own apply, reject, or revision path. |
-
-**State requirements.** Stories must be in `draft` or `pending` (no linked
-workstream) for `hashd answer`; a pending story's answer edit lands back in
-`pending`. Workstreams must be in `active`, `implementing`, or `awaiting_human_review`. Other
-states return a structured diagnostic that names the right next command.
-
-**Failure semantics.** For an ordinary story bundle, dispatch happens before
-the captured questions flip to `answered`. Dispatch failure leaves those
-questions pending; a flip failure after dispatch reports that the edit is already
-in flight. Ordinary workstream bundles save their answers before dispatch, so a
-dispatch failure can leave answers saved without a new run.
-
-Ordinary individual answers also save before any dispatch. If the final blocking planning
-answer is saved but its edit cannot be dispatched, the error explicitly says the
-answer was saved and retains the dispatch diagnostic. Resolve that error, then
-use `hashd story edit STORY-XXX` to retry with the saved current-round answers;
-do not resubmit an already-answered question. Answers that do not trigger dispatch
-remain saved without starting work.
-
 ## Directives
 
 Directives are durable standing guidance, included explicitly in the stages
@@ -3048,12 +3410,11 @@ never retried.
 An interrupted AI resolve retains its execution claim when undo cannot confirm preservation,
 abort and the original branch tip. Successful owned undo takes `resolve_failed` to
 `merge_conflicts` and releases only that claim. For a confirmed ended resolve,
-supervised and gatekeeper workstreams offer the existing AI Resolve action while their
+supervised and gatekeeper workstreams offer the AI Resolve action while their
 original runner is connected and compatible: restore first, then start a fresh resolve.
 Autonomous workstreams use their recorded run autonomy (project autonomy when absent);
 housekeeping performs only the undo when that runner is ready. It neither queues
-recovery on an unavailable runner nor starts a conflict agent. Ordinary behavior at
-`merge_conflicts` is unchanged. Workspace identity and ownership are checked under
+recovery on an unavailable runner nor starts a conflict agent. Workspace identity and ownership are checked under
 the workspace lock; an unrelated or unproven rebase is left untouched.
 
 A workstream's runtime position is described by two orthogonal fields: **stage** (where in the lifecycle) and **status** (what's happening at that stage right now). For stages with internal sequencing, a third field — **substage** — tracks position within the stage.
@@ -3076,15 +3437,33 @@ a `baseline_unparsed` standing row ("Baseline failed (output not parsed)" or
 recommended next step is a retry (`hashd run`),
 which first refreshes the target branch as the story owner: when the branch
 has moved it rebases the checkout onto the new head, records it as the base and
-judges the baseline there through provisioning, and when it has not it runs the
-baseline again and replaces the record with the new result; the alternatives
-are accepting it (`hashd run --run-anyway`) and `hashd close`.
+judges the baseline there through provisioning, and when it has not,
+provisioning does not stand on the recorded incomplete evidence: it reads the
+shared verdict index past the workstream's own source, inherits a usable
+verdict there (a clean pass replaces the record and its source without running
+the command), and otherwise waits for an earlier matching running baseline
+(**Waiting for a matching running baseline**) or runs the baseline again and
+replaces the record with the new result; the alternatives are accepting it
+(`hashd run --run-anyway`) and `hashd close`.
+A stop with named failures (`baseline_failures`) takes the same refresh on a
+plain Go. When the branch has moved, the checkout is rebased onto the new head,
+which is recorded as the base, and the stop clears to `active`
+(`override_baseline`). When it has not moved, Go clears the stop only if the
+shared verdict index's current entry for the recorded base and the selected
+baseline command is a clean pass: same repository and argv, recorded by a
+provisioning baseline, merge gate, post-rebase check or test stage, with no
+observed, accepted or known failures, and not superseded by a newer failure.
+The checkout is then indexed and its plan seeded, and the pass becomes the
+workstream's inherited baseline source. The failure list is cleared, and the
+move to active says that a clean verdict was reused, not that the branch
+advanced. Without such a pass, Go is refused with `dispatch.run.baseline_failed`
+and the failure list is kept. Dispatch does not wait for another workstream's
+running baseline.
 When no build adapter fact and no console parse names a failure, the
 `failing_tests` agent stage reads the output: its names are recorded as the
 baseline's failing tests, "named by model" (`baseline_failures_named_by_model`
 on the workstream, written and cleared with the list, and `named_by_model` on
-the acceptance; the standing notices, the TUI panel and the PR's baseline
-section say so), only when every name it returned is in the output and the
+the acceptance; the standing notices and the PR's baseline section say so), only when every name it returned is in the output and the
 runner's summary line it quoted is a line of the output stating how many it
 named; otherwise the baseline stays unparsed. The test stage's retry feedback
 gets the same labelled names after the output, and they never enter the
@@ -3270,18 +3649,19 @@ artifact the PR already delivered: SPEC is skipped when `landing.SourceCommit`
 is recorded as `merge_doc_update`, or the merge gate's documentation step
 completed on it -- by committing documentation or by finding nothing to change,
 recorded in `merge_gate_docs_checks` -- including clean rebase replays of
-either, and REQS is
+either, never when `spec_repo` names another repository, whose separate SPEC
+obligation the code PR cannot satisfy, and REQS is
 skipped when the requirements destination is the workstream's repository and base
 branch and `reqs.RemoveStorySections` extracts the story's text at
 `landing.TargetCommit` and finds none at the landed commit (`MergeSHA`, or
 `SquashCommit` for a squash) in the repository's already-fetched objects,
-recording that extracted text in the existing burn checkpoint instead of
+recording that extracted text in the burn checkpoint instead of
 running `DeleteRequirements` and `AppendDescopedToReqs`. When nothing remains
 to write, archival finishes without committing or pushing to the base branch.
 Any artifact the merge did not deliver, any case where the archive cannot
 establish what merged (no landing, empty `SourceCommit` or `TargetCommit`, or a
 failed read), REQS in another repository or branch, direct merges, and
-`spec_mode` `local`, `external`, and `none` keep the existing post-merge writer
+`spec_mode` `local`, `external`, and `none` keep the post-merge writer
 unchanged.
 
 The archive finishes locally before it delivers any documentation. Under the
@@ -3320,7 +3700,11 @@ regenerated commit conflicts too. Then the burn is recorded, the story
 finalized, the implementation worktree removed, the current-workstream state
 cleared and the agent streams retained. Each step is checkpointed, and the
 local completion last. Only then is each SPEC and REQS destination pushed, or
-advanced locally when the archive does not push. A delivery that fails, a
+advanced locally when the archive does not push; a destination `spec_delivery`
+selects `pr_manual` or `pr_merge` for is published on its story branch with its
+pull request opened, and the pull request's opening -- never the branch push
+alone -- is that destination's delivery, with `pr_merge`'s merge attempt
+settled first. A delivery that fails, a
 protected-branch refusal among them, returns its Diagnostic and keeps the local
 completion. Its destination stays unconfirmed, and its prepared worktree,
 commit records and refs stay with it. A re-run delivers what is still owed. It
@@ -3456,10 +3840,8 @@ The state and liveness contracts above describe their current boundaries.
 
 #### Workstream action availability
 
-Workstream controls read the server's `available_actions`: a row's availability,
-label and note govern both the displayed control and its keyboard acceptance.
-Missing or unrefreshed rows do not offer mutations. State and runtime fields
-remain display facts; clients do not use them to invent additional action gates.
+Clients offer an action from the server's `available_actions`: a row's availability,
+label and note decide it, and a missing row offers nothing. State and runtime fields add no gate of their own.
 Replan is withheld at a merge-gate stop once every micro-commit is complete.
 
 Go uses the `run` row and dispatches `hashd run`, including at
@@ -3488,9 +3870,7 @@ work runs too -- and `merged` and closed workstreams (`closed`,
 `closed_no_changes`) refuse it (`lane.position.merged` / `lane.position.closed`),
 because no agent will read guidance appended there. It
 stays available while execution is held, subject to ownership. Editing a microcommit remains a
-separate action. Labels and action notes come from the server on CLI, TUI and Web.
-Skip microcommit has a native control on both
-interactive surfaces. Close abandons the linked story; it does not return that
+separate action. Close abandons the linked story; it does not return that
 story to the approved queue.
 
 At `final_review_with_concerns`, the proceed decisions are **Merge anyway**
@@ -3504,18 +3884,16 @@ confirmation (`hashd approve <story> -y`; the row's `confirm` names the count),
 is refused without it with every open finding named, and once confirmed records
 an `approve` ruling setting each open finding aside.
 The server withholds Go and Go anyway with the reason and refuses either run
-command before dispatch; neither means re-run final review. Clients render these
-server decisions and labels.
+command before dispatch; neither means re-run final review.
 
 #### Stopped-operation records
 
 Diagnostic content is normalized once by the server from its owning review,
-clarification, provisioning, run or operation record. The existing FSM and
+clarification, provisioning, run or operation record. The FSM and
 operation-result selectors still own currentness and retirement; normalization
 adds no lifecycle. Recorded help remains available as advice in expanded
 diagnostics, while executable controls use `available_actions` and its guards.
-The field and evidence contract, including the unchanged merge-retry visibility
-disagreement between server and TUI, is in `docs/ARCHITECTURE.md`.
+The field and evidence contract is in `docs/ARCHITECTURE.md`.
 
 An async operation that stops -- a merge waiting on a review, an add-commit the
 planner declined, a plan split that failed -- records an `operation_result`
@@ -3573,7 +3951,12 @@ PR panel recommendation or reject selection sees it.
 
 - **Latest per operation.** Only a later row of the SAME operation replaces
   one. A merge stop and an add-commit decline are independent. A publication's
-  confirmation replaces no story rebase landing (see **Rebase**).
+  confirmation replaces no story rebase landing (see **Rebase**). On story
+  reads, `story_note` rows are partitioned before per-operation reduction and
+  folded per note by `(<event_id>:<note_index>)` against `story_note` `retired`
+  resolutions, so every outstanding note from every grouped failure is served
+  in `outstanding_notes` without duplicating a grouped `story_note` row in
+  `current_errors` or sweeping unrelated story operations.
 - **A newer declared code change** retires a row that classed itself
   `invalidated_by: code_change` (below) -- and nothing else does. Such a row is
   an answer about one specific commit, so only the branch moving can have
@@ -3603,7 +3986,7 @@ PR panel recommendation or reject selection sees it.
   workstream and regardless of when the row was recorded: it will not run them
   again. The rule is an allowlist for the same fail-safe reason
   `plan_changed`'s is: every other story operation -- `ac_amendment`,
-  `criterion_return`, `tracker_link`, and any added later -- keeps its outcome
+  `tracker_link`, `delivery_preview`, and any added later -- keeps its outcome
   standing until something that speaks for it lands. The workstream read never
   applies it.
 - **A landed `succeeded`** retires older FAULTS across operations -- the only
@@ -3615,9 +3998,12 @@ PR panel recommendation or reject selection sees it.
   rows either: a `pr push` whose remote already matches head short-circuits and
   records a success having pushed nothing, and an at-head verdict is still
   standing on the forge over a byte-identical branch. Only a declared code
-  change retires those, through the rule above.
+  change retires those, through the rule above. A `delivery_preview` success
+  is exempt with cleanup's: it read origins and wrote nothing, so it is no
+  evidence that another story operation recovered, while the preview's own
+  outcomes still replace one another.
 
-**A failure started again (the live-retry fold).** A standing operation FAULT counts as started again when the deterministic workflow singleton of the row's own operation has an open execution that started strictly after the row's `created_at`. On a workstream these are `pr_create` (`prcreate:{project}:{ws}`), `pr_push` (`prpush:`), `merge` (`merge:`), `story_rebase` (`rebase:`), `pr_reopen`, `add_commit` (`addcommit:`), `ai_resolve` (`resolve:`) and `recovery_answer` (`recovery-answer:`, keyed by the clarification the row records); on a story, `planning`, `edit`, `plan_split`, `tracker_link` and `criterion_return`, by the number-keyed IDs dispatch mints (`plan:`, `edit:`, `plansplit:`, `tracker-link:`, `criterionreturn:{project}:{number}`). Each row is matched only to its own operation's workflow. While that holds, the workstream reads (detail, snapshot, list) and the story show read serve the row folded (a folded recovery answer leaves its pending question standing): on `current_notices`, not `current_errors`, carrying `retried_at`, the retry's start time as an RFC3339 instant. A folded row is counted nowhere a current error is: not in an error count or the dashboard badge, not red in `runtime_status` (a folded at-head merge stop does not hold `changes_required`), not the stop line, no alert tier. This is not a retire: nothing is written, the event row stays in the timeline, and the next read with no such execution serves the row as an error again. The run case: a failed or blocked run counts as started again when a live runner claim names a newer run that started (its row's `started_at`, else its recorded `run_started`) strictly after the failed run ended. The newest run that is not the claimed run is then served folded the same way on the detail, snapshot and story show reads (the list serves no row for a running workstream either way), with no probe; once the claim ends the ordinary selection applies again, so a new failed run replaces it and a successful one leaves nothing. A retained run failure kept while a different operation recovers from it (`LiveOperationOverRetainedRun`, which holds no runner claim) is not folded and stays an error. It runs after every retire, so a retry that fails replaces the row (a newer row of the same operation) and one that succeeds retires it. The answer comes from the publish-liveness probe and its per-request memo, so a probe that fails, times out, runs out of batch budget or reports no start time folds nothing. Notices, conditions no operation retries (`pr_watch`, runner access stops, automation waits, the archive-failure stop, cleanup and landing records), and other operations are unaffected. A PR create or push workflow that is cancelled, or ends on an activity error it can still observe, records a `failed` row for its operation titled as cancelled or interrupted before completing, with the cause in its explanation, so the latest attempt's ending is the one served. An execution that closes without recording anything (terminated, worker gone) leaves the previous fault standing.
+**A failure started again (the live-retry fold).** A standing operation FAULT counts as started again when the deterministic workflow singleton of the row's own operation has an open execution that started strictly after the row's `created_at`. On a workstream these are `pr_create` (`prcreate:{project}:{ws}`), `pr_push` (`prpush:`), `merge` (`merge:`), `story_rebase` (`rebase:`), `pr_reopen`, `add_commit` (`addcommit:`), `ai_resolve` (`resolve:`) and `recovery_answer` (`recovery-answer:`, keyed by the clarification the row records); on a story, `planning`, `edit`, `plan_split`, `tracker_link` and `delivery_preview`, by the number-keyed IDs dispatch mints (`plan:`, `edit:`, `plansplit:`, `tracker-link:`, `deliverypreview:{project}:{number}`). Each row is matched only to its own operation's workflow. While that holds, the workstream reads (detail, snapshot, list) and the story show read serve the row folded (a folded recovery answer leaves its pending question standing): on `current_notices`, not `current_errors`, carrying `retried_at`, the retry's start time as an RFC3339 instant. A folded row is counted nowhere a current error is: not in an error count or the dashboard badge, not red in `runtime_status` (a folded at-head merge stop does not hold `changes_required`), not the stop line, no alert tier. This is not a retire: nothing is written, the event row stays in the timeline, and the next read with no such execution serves the row as an error again. The run case: a failed or blocked run counts as started again when a live runner claim names a newer run that started (its row's `started_at`, else its recorded `run_started`) strictly after the failed run ended. The newest run that is not the claimed run is then served folded the same way on the detail, snapshot and story show reads (the list serves no row for a running workstream either way), with no probe; once the claim ends the ordinary selection applies again, so a new failed run replaces it and a successful one leaves nothing. A retained run failure kept while a different operation recovers from it (`LiveOperationOverRetainedRun`, which holds no runner claim) is not folded and stays an error. It runs after every retire, so a retry that fails replaces the row (a newer row of the same operation) and one that succeeds retires it. The answer comes from the publish-liveness probe and its per-request memo, so a probe that fails, times out, runs out of batch budget or reports no start time folds nothing. Notices, conditions no operation retries (`pr_watch`, runner access stops, automation waits, the archive-failure stop, cleanup and landing records), and other operations are unaffected. A PR create or push workflow that is cancelled, or ends on an activity error it can still observe, records a `failed` row for its operation titled as cancelled or interrupted before completing, with the cause in its explanation, so the latest attempt's ending is the one served. An execution that closes without recording anything (terminated, worker gone) leaves the previous fault standing.
 
 Record producers preserve whether an outcome depends on the published commit;
 changing a branch does not clear an unrelated repository or infrastructure fault.
@@ -3757,22 +4143,6 @@ and subject; a list that cannot be read, or that would push either record's
 whole encoded input past the activity payload limit, is stated as such on
 that record (with the `git log` that reads it), never omitted or clipped.
 
-#### State announcement toasts
-
-Final-review concerns (including the marker at an unchanged PR stage) and
-blocked merge announcements are warnings, using the existing Notice expiry.
-The server serves their delivery and withdrawal keys on the live event stream
-(`notify.FrameStateToast`). Web and TUI withdraw the matching announcement
-when its committed state changes: a FIX, reset, close or admitted merge retry.
-A transition between PR states alone does not answer internal review concerns;
-a subsequent approved final review does. An unchanged stage/progress update or
-refused action does not withdraw anything. Ready-to-merge good news retains
-its existing delivery and is withdrawn when superseded too.
-
-Withdrawal removes visible and held copies, without dismissing alerts or
-acknowledging history. A later occurrence announces again; reconnects and
-rereads never replay announcements. Desktop and Telegram have no withdrawal.
-
 #### Stored-reference notice
 
 Once per run, hashd checks each stored reference the story reads -- the newest
@@ -3820,7 +4190,7 @@ any kind a producer declares has no entry.
 In team mode, project visibility is checked before an alert is raised for a
 recipient and again when existing alerts or event frames are read. Removing a
 private-project membership ends its future delivery, including on open streams.
-Owners and admins retain visibility; solo delivery is unchanged.
+Owners and admins retain visibility.
 
 Alerts are raised by events, never by observing state. The publisher
 hands every committed frame to one mapping (`eventbus/alerts.go`), which
@@ -3829,13 +4199,10 @@ system database (`api/alerts.go`).
 
 **Source.** Every alert records what raised it: a story (a workstream's frame
 naming its story), a conversation, an account, a tracker watch, or the server
-itself (`system`), with that source's id. Every surface names the alert by
-it: the subject is the source's label, composed when it is read, so a retitle
+itself (`system`), with that source's id. The subject is the source's label, composed when it is read, so a retitle
 or a rename reads current. A story reads `<label> · <title>`; a conversation
 `<project> · Chat: <title>`, or `<project> · Chat <id>` while it has none; the
-server `hashd server`. Where the source has a page the Web opens it from the
-toast and the Notification Center row: a conversation opens on its story, or
-the dashboard for a project chat, with the dock on it.
+server `hashd server`.
 
 **Key.** `kind:<source id>`. Message text is never part of it. One row is
 active per recipient, project and key: a raise while it is active merges into
@@ -3849,22 +4216,36 @@ to every active owner and admin. A gate-age reminder goes to its story's
 owner while that user is `active` and can view the project; with no owner,
 or an owner who is not active or cannot view the project, it goes to every
 active owner and admin, since a stale gate with
-nobody to act on it is the case the reminder exists for. In solo mode all go
+nobody to act on it is the case the reminder exists for. A stored
+credential's expiry notice goes to its owner (none for an unowned credential),
+and a project's own connector account's to every active owner and admin, who
+may replace it, whoever set it; one demoted since its raise no longer reads it
+or is sent it. A harness release notice is a system alert held to the same
+current-authority rule: only an active owner or admin is sent it, reads it
+(active or in history) or dismisses it, one by one or in bulk, and one
+promoted since is sent a standing notice at once, by the reconcile the
+promotion queues. In solo mode all go
 to the solo user. A
 watch alert goes to the watch's owner within its project, subject to project
-visibility in team mode, and to the solo user in solo mode.
+visibility in team mode, and to the solo user in solo mode; a named project
+watch's goes to its credential holder, whose account the failed scan read
+with, never to every administrator, and its next failure after a credential
+transfer ends the former holder's row.
 
 **Urgency.** `low` and `normal` expire after the `ordinary` (20 s) and
 `bigger` (60 s) display durations above; `critical` stays until dismissed or
-cleared. Expiry is a read filter; a row becomes visible 1 s after its raise,
+cleared. A story failure alert (the `<operation>` and `run_failed` rows below)
+is the exception: its urgency stays `normal`, but it does not expire,
+standing until its failure resolves or is superseded, or a person dismisses
+it. It is still served with an `expires_at` its urgency's display duration after it first showed. Expiry is a read filter; a row becomes visible 1 s after its raise,
 so one raised and cleared within that second is never shown.
 
 | kind | raised by | urgency | cleared by |
 |---|---|---|---|
-| `<operation>` | `operation_result` `failed` or `declined` (`blocked` and `code_change` raise nothing, except `pr_closed` and `mcp_owner_auth:"{server}"` below) | normal | a later `succeeded` of the same operation and story |
+| `<operation>` | `operation_result` `failed` or `declined` (`blocked` and `code_change` raise nothing, except `pr_closed` and `mcp_owner_auth:"{server}"` below), raised only while the story's operation-result reduction (the one its standing errors read, **Stopped-operation records**) still serves that occurrence, so a raise delivered after its failure resolved, or after a newer failure of the operation, raises nothing; a planning failure before any workstream exists included. It does not expire. A repeated delivery of the same failure merges into its row; each later failure, a retry failing again within seconds included, is a new occurrence, ending the row it replaces as cleared and delivered anew | normal | the reduction no longer holding the failure, checked on every `operation_result` and timeline entry of the story, every `state_changed`, `run_started`, `plan_changed` and resolved `clarification_changed` of it or its workstream, and every `story_changed` in its project (another story's move can retire it): another operation's success, a later planning attempt superseding the earlier one, the story closing, the archive completing, an Arc's dependents released. A `runner_access_stop` ends per placement. An outcome of the same operation that is no fault clears it only when the reduction agrees (an archive failure stands through a blocked merge stop). A failure folded under a live retry still stands. A dismissed row stays dismissed, its first end kept in history, and the resolution still ends its automation condition; a distinct later failure raises a new row |
 | `mcp_owner_auth:"{server}"` | `operation_result` `blocked` when an owner-authenticated repository MCP server is omitted; action `hashd connector login mcp --destination <url>` | low | nothing; it expires |
-| `connector_watch_scan` (`connector_watch_scan:watch:{owner}:"{connector}"`) | a failed scan's `operation_result` | critical | the next scan that ends without failure |
-| `run_failed` | `run_failed` | normal | `run_complete` |
+| `connector_watch_scan` (`connector_watch_scan:watch:{owner}:"{connector}"`; a named project watch's `connector_watch_scan:watch:@{name}:"{connector}"`, the rule's own whoever holds it) | a failed scan's `operation_result`, reported once per scan run; a scan of a rule saved since reports nothing | critical | the next scan of that watch or rule that ends without failure, which clears no other watch's or rule's |
+| `run_failed` | `run_failed`, raised only while the workstream's standing rows still hold that run's failure (as its run row, a provisioning error or a failure event the run recorded, such as a substage timeout); it does not expire, like `<operation>` | normal | `run_complete`, or the workstream's standing rows no longer holding a failed run, checked on the same frames as `<operation>` |
 | `question` | `clarification_changed` to `pending` | critical | any other status, once no question of the story is pending |
 | `chat_reply` (`chat_reply:CHS-x`, a conversation's) | `chat_turn_changed` `finished` in any conversation, a project chat's included, while it is still unread; action `hashd chat session show <session>` | critical | its read mark moving, a send in it, or its deletion |
 | `arc_decision` | `arc_proposal_awaiting_decision` | critical | a `story_changed` the Arc proposal's phase writer records (`arc_proposal_move`): every move of the proposal, a decision included |
@@ -3872,68 +4253,29 @@ so one raised and cleared within that second is never shown.
 | `review` | `state_changed` into `awaiting_human_review` | critical | `state_changed` out of it |
 | `gate_age:<gate>` (`gate_age:<gate>:STORY-x`, one per story and gate) | a recorded gate-age crossing whose reminder is due, written by the housekeeping sweep until its write succeeds (Gate age), raised only while its occurrence is open, titled by the event (story, gate, level and wait); action `hashd approve <story>` for `draft`, `hashd answer show <story>` for `question`, `hashd show <story>` for the other gates; no automation condition. Each crossing replaces the key's row: red ends amber's row as cleared and inserts a new row, never merging into it | critical | the first housekeeping sweep after the item leaves the gate (its occurrence closed, or its story deleted) or re-enters it as a fresh occurrence, whose own crossings then raise anew; and red's raise, replacing amber |
 | `engine:degraded` (system) | `engine_degraded` | critical | `engine_recovered` |
+| `harness_release` (`harness_release:harness:"{agent}":"{release}"`, system; one per agent and exact `latest_version`, server-wide) | each committed runner setup observation, server startup, a successful write or reset of `upgrade.auto_harnesses`, a promotion to admin, and an invited user's activation (setup key, join link or company sign-in) reconciles the notices from every unrevoked runner's stored report, the local runner's and disconnected runners' included, with no check-in needed, while `upgrade.auto_harnesses` is off (on, it changes nothing: suppression is neither resolution nor erasure of recipient history). A release any conclusive reading names as the newest published one, or whose notice stands, is a candidate; every installed tool of the agent is measured against it by its installed version, so a retained report naming an older release counts, and one older installation raises it. An installation whose version cannot be compared (and whose own reading does not name that release), or a report that observed no agent tools, raises nothing but keeps the agent's standing notices and is listed in them as uncertain; consent given while a reconcile runs is read again in each write. The message lists every installation whole: runner, machine, installed version, observation time, whether the connected runner confirmed it or it is the last known report, the update the runner read offers or hashd's refusal with its reasons and help, and the declaration's manual command; action `hashd runner tool update --all` when any update is offered, else `hashd runner list`. A recipient holding the key's active row or a person's retained dismissal gets no new row: active rows are rewritten in place without another delivery or count; a row a clear ended does not count, so a release outstanding again notifies again, as it does once retention prunes a dismissal: a missing row reads as never notified, and the next reconcile delivers from the reports still stored. Lost evidence differs: once a later report overwrote the reading and no notice of the release stands, only a fresh conclusive observation raises it | critical | the reconcile, only when no installation is older than that release or uncertain: each updated to it or later, the tool missing, or its runner revoked or removed |
+| `credential_expiry` (`credential_expiry:account:{owner}:"forge":"{key}"`, `credential_expiry:account:{owner}:"connector:{connector}":"{destination}"`, or `account:project:"{project}":...` for a project's account, in that project; one per credential) | the housekeeping sweep, for a stored forge token or connector account whose learned expiry reads close to expiry or expired (Credential expiry notices, docs/ARCHITECTURE.md): once per registration and crossing, a first sweep after expiry raising expiry alone; titled and worded as `hashd status`'s warning, whole; action the command that replaces it (`--type` for a self-hosted forge), or for a project's account `hashd connector <connector> configure --project <project>`, which shows where the project points it now. Expiry merges into a standing advance warning, updating it without another delivery, and after a dismissal raises a row of its own; a dismissed crossing is never raised again | critical | the commit that replaces or removes the credential or changes its sign-in method, or removes its user or project, in that commit's own transaction |
 
 Each row names its title and message from the event and the command to act,
 the event Diagnostic's first next step or the kind's own (answer, show, log,
 doctor). A merge keeps the row's first visibility and moves only its poll
-cursor. Expiry and a person's dismissal end a toast, not the condition an
-automation acts on: the sweep keeps handing that condition to the engine until
+cursor. Expiry and a person's dismissal do not end the condition an automation acts on: the sweep keeps handing that condition to the engine until
 a clear ends it on every row of the key.
 
 **Dismissal.** A person dismisses one row (`POST /alerts/{id}/dismiss`) or all
-of theirs (`POST /alerts/dismiss`), recording who, where (`tui`, `web`, `cli`)
-and when; a clear is the same update by `system`. Clients poll
-`GET /alerts?since=<the previous poll's now>` every 10 s, which serves the
-rows that became visible or were dismissed since then (only active ones for an
-empty since), and an `alert_dismissed` frame to the recipient's streams takes
-toasts down sooner. The TUI and the Web toast each alert until it expires or
-is dismissed; closing a toast dismisses the alert on the server, so it never
-comes back, and a toast that runs out dismisses nothing. Each TUI and Web
-toast, for an alert or an event, shows only the server's one-line `line`: the
-subject's label, what needs attention, and the next command. The full message
-and action stay on the Notification Centers, the history read, Telegram and
-the desktop. The Web
-notification center at `/ui/notifications` (framed by a project the viewer
-can read, chromeless with none, and linked from the project gate) lists the
-viewer's active alerts (newest raise first) and then `GET /alerts?history=true`'s
-retained rows. It covers every project the viewer can read plus their system
-alerts, whatever project is selected, refreshes on the 10 s alert poll tick
-and on `alert_dismissed`, raises no toast and does not move the toast poll
-cursor, and is separate from attention History (`/ui/history/{project}`). It
-offers Dismiss on each active row and Dismiss all on the active section, both
-via `web` and without a confirmation prompt; Dismiss all sends no ids, so the
-server dismisses whatever is active when it runs, rows raised since the
-center's last read included. History rows offer neither. A confirmed dismissal
-rereads the center at once; a refused one shows the server's Diagnostic and
-changes no row. A center left open across a sign-in or sign-out in another
-tab clears its rows and count as soon as the browser's session cookie changes
-(hashd-web keeps a script-readable copy of its scope beside it), never applies
-a read requested for the previous session, and refuses Dismiss all, which
-carries the session it was rendered for. The Web primary nav carries a Notifications entry on every
-page, whatever project is selected, that opens the center and shows the
-viewer's active-alert count from the same active read as the center: hidden
-at zero, marked unavailable (never zero) when the read fails or the session
-changed, and refreshed on the 10 s alert poll tick and `alert_dismissed`
-without moving the toast poll cursor. Three delivery
-channels send a new alert row once and mirror no dismissal: the server host's
-desktop gets each new row of the server owner (the solo user) once it shows,
-and none cleared or dismissed before then,
-the Telegram bot polls the same way under its own credential and sends
-each newly visible row of its project, and each system row, to its configured
-chat, and Slack sends each new row of a person who linked their Slack
-account and has messages on, once it shows, as a direct message from the
-bot over the server's connection -- the alert as the Notifications page
-serves it, with a link into the Web UI when `web.public_url` is set to a
-reachable origin. Slack alone marks the end: when a row with a message is
-cleared or dismissed, the bot edits that message in place to add one line
-in the Notifications page's words for how it ended (`Cleared.`,
-`Dismissed by <who> (<surface>).` or `Expired.`), at most once, and only while the person is still linked with
-messages on. Good news (merged,
-implemented, approved) stays the event toasts above. The housekeeping sweep
-hands the messages of rows that expired, or ended while their message was
-being sent, to be marked off its own path, so it never waits on Slack, and
-prunes rows dismissed or expired more than 90 days ago, keeping a row until
-its message reference is consumed.
+of theirs (`POST /alerts/dismiss`, which names no rows, so it takes whatever is
+active when it runs); who, where and when are recorded. A clear is the same
+update by `system`.
+
+**Delivery.** `GET /alerts?since=<the previous poll's now>` serves the rows that
+became visible or were dismissed since then, or only the active ones for an empty
+since, and an `alert_dismissed` frame goes to the recipient's streams. A client
+that shows an alert and lets it run out dismisses nothing; an alert ends by its
+clear, its expiry or a person's dismissal. The desktop, the Telegram bot and
+Slack each send a new row once, and Slack alone marks how it ended, off the
+sweep's own path. Good news (merged, implemented, approved) raises no alert. The
+housekeeping sweep prunes rows dismissed or expired more than 90 days ago, and
+keeps a row until its Slack message reference is consumed.
 
 `GET /alerts?history=true` reads every retained row that has ended, whatever
 its age within that 90-day prune, with how it first ended in `end`: a row
@@ -3943,15 +4285,10 @@ clear after expiry, change nothing); otherwise a clear (`dismissed_via`
 `system`) ended it `cleared`, or a person's dismissal ended it `dismissed`
 with their `by` and `via`. A row whose first end is before it became visible
 is left out, as the poll never served it. Rows come newest end first, then
-highest id, each with its recorded message and action rather than the toast's
-copy, so a failure's reason and a cleared PR closure's facts are kept. The read is authorized as the active read is: the viewer's own
+highest id, each with its recorded message and action. The read is authorized as the active read is: the viewer's own
 rows, of projects they can see now, so a lost project grant drops its rows on
 the next read, and a system row is served only to its own recipient. It
-writes nothing, and `end` is null on a poll. A history read cannot carry a
-since: one is refused (`alerts.history_since`). The since polling the TUI, the
-Web and Telegram use is unchanged.
-
-**TUI Notification Center.** `f2`, or the palette's `notifications` command, opens it from every screen, apart from attention History (`ctrl+y`). It lists the viewer's active alerts, newest raise first and then highest id, followed by their retained history in the server's order, across every project they can see now and their system alerts, whatever project is selected. It reads `GET /alerts` with an empty since and `GET /alerts?history=true`, and rereads both every 10 s, on each `alert_dismissed` frame and on each stream connect; a row in both reads is shown once, in history. Opening, browsing and rereading write nothing and leave the toast poll's cursor and toasts alone. `x` dismisses the selected active alert and `X` all of the viewer's, with `via` `tui`; history offers no dismissal. Every footer shows the viewer's active-alert count beside `f2`, shows nothing at zero, and says the count is unknown when its last read failed.
+writes nothing, and `end` is null on a poll. A history read cannot carry a since: one is refused (`alerts.history_since`).
 
 #### Gate age
 
@@ -4001,7 +4338,7 @@ reminders, never the events table or closed occurrences.
 | `draft` | the story enters `draft` | the story leaves `draft` |
 | `awaiting_human_review` | the workstream enters `awaiting_human_review`: the `review` alert's raise (a `pr_closed` entry too, whose alert the PR watch raises instead) | the workstream leaves it: the `review` alert's clear; or it is removed |
 | `final_review_with_concerns` | the workstream enters `final_review_with_concerns` | the workstream leaves it, or is removed |
-| `question` | the first of the story's questions goes pending: the `question` alert's raise. Its own questions and those raised on its workstream count; a verdict-gate record takes no answer and counts as none | none is pending: the `question` alert's clear. Answered, superseded or cancelled questions, and the questions a workstream's deletion takes with it, leave pending |
+| `question` | the first of the story's questions goes pending: the `question` alert's raise. Its own questions and those raised on its workstream count; a verdict-gate record takes no answer and counts as none | none is pending: the `question` alert's clear. Answered, superseded or cancelled questions, and the questions a workstream's deletion takes with it, leave pending. A story that ends (implemented, closed_by_person, abandoned) supersedes every question of it still pending, its own and its workstream's, in the end's own transition |
 | `arc_decision` | an Arc proposal records its `arc_proposal_awaiting_decision` marker: the `arc_decision` alert's raise. A generation already marked records nothing again | the proposal's next move (`arc_proposal_move`): the `arc_decision` alert's clear. A proposal back at ready and marked again opens a fresh occurrence |
 | `ready_to_merge` | the workstream is at `ready_to_merge` with no final review and no merge queued or running: final review's `run_complete` with verdict `ready_to_merge` (written with that row), or a merge that ends leaving it there (`merge_aborted`, or the merge's execution claim cleared, released or retired), or a rebase admitted from it returning there (`rebase_return_ready_to_merge`, landed, refused or cancelled). Entering the stage otherwise does not start it: hashd's final review runs there | a merge or a final-review run is dispatched there (the claim write made before its start is sent), or the workstream leaves the stage (`start_merge` included), or is removed |
 
@@ -4121,9 +4458,9 @@ From version `agent-stage-waits-for-cancel` the agent-stage legs are waited for 
 
 The wait reaches `hashd close`, `hashd workstream remove`, replan and reset, which cancel the run and do nothing destructive until it is confirmed closed. A run inside its merge gate or a waited agent stage closes only once that activity has heard of the cancellation at a heartbeat and stopped, so those commands wait for it within the `dispatch_rpc` bound (130s). The CLI's mutations wait longer than that; a client that gives up first (the Python and web clients, at 120s) ends the wait with the request. Either way an unconfirmed close changes nothing -- workstream, records and worktree stay as they were -- and the refusal reports only what the handler observed, naming the command to re-run with its id, `--project` and the flags that shaped the request -- a close's `--keep-branch`, its `--no-changes` or a story close's `--ref` (shell-quoted), and its shell-quoted `--reason`, an abandonment's included; a replan's shell-quoted `--feedback` -- never adding a confirmation the operator did not give. A run still stopping means a read-back after the cancel answered that the run was running: the cancellation is already requested and the same command succeeds once the run has stopped. A read-back that failed or never answered, a cancel request that ended before temporal answered it (so a cancel may already be pending), and a cancel that never reached the run all point at the sidecar check first.
 
-**Abandoning a story.** An abandonment through the existing close (`hashd close <story>`, with or without its options) first runs the close's checks that change nothing: FSM eligibility, an Arc's refusal, the mid-merge refusal and the confirmation a rebase that cannot be undone asks for (answered with `-y`/`--force`). A close refused there leaves the story as it was. Uncommitted or untracked changes in the story's checkout are never a refusal: the close removes the checkout forced, reading the changed paths under the same hold just before the removal, and once the removal succeeds names every one in its answer's warnings and in a `close.discarded` warning on the story's record. The workstream close (`POST /workstreams/{id}/close`) and a re-run that finishes a closed workstream's teardown do the same. An admitted abandonment moves the story to `abandoning` (`begin_abandon`) before anything else, and from there: it terminates the story's and its workstream's workflows (planning, plan split, criterion return; run, merge, resolve, add-commit, story rebase), kills their in-process stages on the server and kill-stops every started runner attempt on its runner, all at once and with no grace or timer; deletes the terminated runs' hold acknowledgements; closes the workstream as a close does, discarding its checkout's unfinished work, its implementer session, implementation checkpoint and runner claim, and its stage inputs on the runner that holds the checkout; removes every active agent registration of the story and its workstream; discards the story's delivery inputs on the server (STORY-0749's `inputs/` in its planning and run directories); and only then moves the story `abandoning` -> `abandoned` and announces it. Transcripts, usage, requirements, decisions, lifecycle evidence and stored references stay. A step that fails -- a kill, a termination, an unreachable runner, a checkout the teardown keeps, a registration removal or a discard -- leaves the story `abandoning`, records the failure on its timeline and answers with that step's Diagnostic; re-running the same close finishes the remaining steps, without repeating the checks it passed. An unconfirmed workflow closure is no longer a refusal before the close: termination is a step of the abandonment. While a story is `abandoning` or `abandoned`, the story FSM admits no transition but `abandon`, and the workstream refuses every transition but its close, every execution admission but the close's and every agent registration; the only verb offered is the close. A cancel or an edit-gate abandonment keeps its direct edge to `abandoned`.
+**Abandoning a story.** An abandonment through the close (`hashd close <story>`, with or without its options) first runs the close's checks that change nothing: FSM eligibility, an Arc's refusal, the mid-merge refusal, a workstream still starting, a restart hold, saved human edits, an open checkout operation and the confirmation a rebase that cannot be undone asks for (answered with `-y`/`--force`). A close refused there leaves the story as it was. Uncommitted or untracked changes in the story's checkout are never a refusal: the close removes the checkout forced, reading the changed paths under the same hold just before the removal, and once the removal succeeds names every one in its answer's warnings and in a `close.discarded` warning on the story's record. The workstream close (`POST /workstreams/{id}/close`) and a re-run that finishes a closed workstream's teardown do the same. An admitted abandonment moves the story to `abandoning` (`begin_abandon`) before anything else, and from there: it terminates the story's and its workstream's workflows (planning, plan split, criterion return; run, merge, resolve, add-commit, story rebase), kills their in-process stages on the server and kill-stops every started runner attempt on its runner, all at once and with no grace or timer; deletes the terminated runs' hold acknowledgements; closes the workstream as a close does, discarding its checkout's unfinished work, its implementer session, implementation checkpoint and runner claim, and its stage inputs on the runner that holds the checkout; removes every active agent registration of the story and its workstream; discards the story's delivery inputs on the server (STORY-0749's `inputs/` in its planning and run directories); and only then moves the story `abandoning` -> `abandoned` and announces it. Transcripts, usage, requirements, decisions, lifecycle evidence and stored references stay. A step that fails -- a kill, a termination, an unreachable runner, a checkout the teardown keeps, a registration removal or a discard -- leaves the story `abandoning`, records the failure on its timeline and answers with that step's Diagnostic; re-running the same close asks the holds again and finishes the remaining steps, without repeating the Arc and rebase checks it passed. An unconfirmed workflow closure is no longer a refusal before the close: termination is a step of the abandonment. While a story is `abandoning` or `abandoned`, the story FSM admits no transition but `abandon`, and the workstream refuses every transition but its close, every execution admission but the close's and every agent registration; the only verb offered is the close. A cancel or an edit-gate abandonment keeps its direct edge to `abandoned`.
 
-**Process containment.** Where `systemd-run --user --scope` works (probed once at startup on the server and on each runner: Linux, `XDG_RUNTIME_DIR` set), every stage launch runs in its own transient scope unit, `hashd-<digest>-<pid>-<n>.scope`, the digest a fixed-length sha256 of the ops root and the launch's owner: the story or workstream on the server, the attempt on a runner. The kernel cgroup holds the agent and every process it starts, including ones that leave its process group or session. Abandonment kills an owner by first killing each of its live launches' process groups and then all of its scopes with one `systemctl --user kill --signal=SIGKILL hashd-<digest>-*.scope`; in that order a launch either never ran its command or left every child in its scope, since `systemd-run` registers the scope before it runs the command. A pattern that matches nothing succeeds, and scopes run with `--collect`, so nothing stays loaded. Without a user systemd manager, launches keep their own process group (`AttrDieWithParent`) and the group kill is the whole kill. The kill also cancels the owner's stage contexts and refuses its later launches until the story is recorded abandoned; from then the refused registration stops a late launch. The shared hashd process is never signalled. The build, test and hook commands of a runner attempt run under the attempt's owner and are killed with it. hashd's own git and scanner calls inside an attempt are not contained one by one: cancelling the attempt's context ends them. A process that a build, test or hook command leaves running is killed with the rest when the stage that ran the command ends; a hook cannot start something for a later stage to use. Surfaces that notify on `blocked`, such as the Telegram bot's push, now notify for them.
+**Process containment.** Where `systemd-run --user --scope` works (probed once at startup on the server and on each runner: Linux, `XDG_RUNTIME_DIR` set), every stage launch runs in its own transient scope unit, `hashd-<digest>-<pid>-<n>.scope`, the digest a fixed-length sha256 of the ops root and the launch's owner: the story or workstream on the server, the attempt on a runner. The kernel cgroup holds the agent and every process it starts, including ones that leave its process group or session. Abandonment kills an owner by first killing each of its live launches' process groups and then all of its scopes with one `systemctl --user kill --signal=SIGKILL hashd-<digest>-*.scope`; in that order a launch either never ran its command or left every child in its scope, since `systemd-run` registers the scope before it runs the command. A pattern that matches nothing succeeds, and scopes run with `--collect`, so nothing stays loaded. Without a user systemd manager, launches keep their own process group (`AttrDieWithParent`) and the group kill is the whole kill. The kill also cancels the owner's stage contexts and refuses its later launches until the story is recorded abandoned; from then the refused registration stops a late launch. The shared hashd process is never signalled. The build, test and hook commands of a runner attempt run under the attempt's owner and are killed with it. hashd's own git and scanner calls inside an attempt are not contained one by one: cancelling the attempt's context ends them. A process that a build, test or hook command leaves running is killed with the rest when the stage that ran the command ends; a hook cannot start something for a later stage to use.
 
 On a merge-gate exit-state failure the timeline keeps the gate's first `blocked` outcome, with its full payload. The exit transition that fails afterwards is bookkeeping, not a second close: the run result reads failed at `merge_gate` carrying the transition error, and the workflow logs that error.
 
@@ -4135,11 +4472,11 @@ Housekeeping failsafe and the predicate: for an orphaned runner-owned stamp, the
 
 External-closure outcome: `run_closed_externally` is the closing outcome for a run whose execution chain the engine closed outside workflow code. It is neither `run_failed` nor `run_cancelled`. `RecordRunClosedExternally` (`server/internal/eventbus/emit.go`) writes it inside its caller's transaction, through the predicate in backstop mode, and returns the post-commit publisher. Its kind is `Terminated` or `TimedOut`, and its content is `terminated outside workflow control` or `engine time limit reached`. The content says what the engine did. It never says the run failed, and it makes no claim about agents, stages, lost or kept work, or the workstream. The row's `data` keeps every value whole, with no clamping: `kind`, `run_id`, `workflow_id`, the recorded `first_execution_run_id`, the `closed_execution_run_id`, the engine `close_time`, and, for `Terminated` only, `terminate_reason` and `terminate_identity` verbatim. It also carries an optional `last_recorded_stage`, which is the last stage recorded for the workstream and not a claim about where the execution stopped. The outcome is not a standing current error, patches no runs row, and changes no stage, claim or `available_actions`.
 
-Notify or quiet: in the same transaction the write reads the workstream's stage. When the workstream is already `merged`, `closed` or `closed_no_changes`, the outcome is recorded quietly (`notify` false). Any other stage notifies (`notify` true). The flag is stored in the row and carried on the frame, and the notification classifier (`server/internal/notify/classify.go`) decides from the frame alone. `notify` true selects the event for attention and raises a NeedsYou toast titled with the content line. `notify` false raises no toast. The frame's `reason` is bounded like any ShortStr. A terminate reason longer than 500 characters rides as a notice naming the durable row (`hashd --project <p> show-prompt ev_<id>`), built by the same helper as the discovery-failure notice, so subscribers never drop the frame.
+Notify or quiet: in the same transaction the write reads the workstream's stage. When the workstream is already `merged`, `closed` or `closed_no_changes`, the outcome is recorded quietly (`notify` false). Any other stage notifies (`notify` true). The flag is stored in the row and carried on the frame, and the notification classifier (`server/internal/notify/classify.go`) decides from the frame alone. `notify` true selects the event for attention and raises an announcement titled with the content line; false raises none. The frame's `reason` is bounded like any ShortStr. A terminate reason longer than 500 characters rides as a notice naming the durable row (`hashd --project <p> show-prompt ev_<id>`), built by the same helper as the discovery-failure notice, so subscribers never drop the frame.
 
 Boundary: exits before the run's first claim (provision failure, baseline block, a provision error in a first execution, and a first cycle whose `RunnerBeginRun` failed before claiming) never start a run, so there is nothing to close: the deferred close finds no `run_started` row. A continue-as-new carries the run into the next execution and closes nothing. Executions closed outside workflow code -- terminated, or past their execution timeout -- run no exit code, so the deferred close does not cover them; the housekeeping sweep's external-closure reconciliation (below) closes them when the engine gives conclusive evidence, and until then such a run reads `interrupted`, not completed.
 
-Execution identity: a run's `run_started` row records, in its `data`, the engine identity of the outer `WorkstreamRunWorkflow` it executes in -- `workflow_id` (`run:{project}:{ws}`) and `first_execution_run_id`, the chain's first execution ID (`workflow.GetInfo(ctx).FirstRunID`), which the engine keeps across continue-as-new. The outer workflow reads both and hands them to every cycle child it starts, which forwards them to `RunnerBeginRun`; a cycle child's or activity's own identity is never recorded. The identity is written only in the claim transaction that records the start, and only when both values are present. `TestOuterCyclesBeginWithTheOuterExecutionIdentity` and `TestRunnerBeginRunRecordsExecutionIdentity` pin this.
+Execution identity: a run's `run_started` row records, in its `data`, the engine identity of the outer `WorkstreamRunWorkflow` it executes in -- `workflow_id` (`run:{project}:{ws}`) and `first_execution_run_id`, the chain's first execution ID (`workflow.GetInfo(ctx).FirstRunID`), which the engine keeps across continue-as-new. The outer workflow reads both and hands them to every cycle child it starts, which forwards them to `RunnerBeginRun`; a cycle child's or activity's own identity is never recorded. The identity is written only in the claim transaction that records the start, and only when both values are present. `TestOuterCyclesBeginWithTheOuterExecutionIdentity` pins this.
 
 External-closure reconciliation: every housekeeping sweep, after the active-agent-invocation reap and before the substage-timeout failsafe, runs `reconcileExternallyClosedRuns` (`server/internal/api/run_close_reconcile.go`). Its candidates are the project's `run_started` rows that recorded both identity values, whose workstream row still exists and is not linked to a story that is `closed_by_person` or `abandoned`, and whose run holds no closing outcome, newest start first. A workstream with no linked story keeps its runs as candidates. The runs of a `closed_by_person` or `abandoned` story are left alone: their chains are not read and no `run_closed_externally` is recorded for them. For each candidate it reads the engine's account of the recorded chain. The holder of the recorded workflow ID is the chain's latest link only when it reports the recorded first execution ID; otherwise the walk describes the recorded first execution and follows each link's close event -- a ContinuedAsNew successor, or a TimedOut one when the engine names it -- to the link with no successor. Only a latest link the engine closed `Terminated` or `TimedOut` is evidence: the pass records `run_closed_externally` in one `BEGIN IMMEDIATE` transaction through the predicate in backstop mode, with the terminate reason and identity from the close event, as a label only the newest runner substage (`runflow.IsRunnerSubstage`) recorded after the run's start and before the workstream's next one -- merge-flow, provisioning, resolve-progress and other stage rows in that window never name it -- and publishes after `COMMIT`. That window is read from the run's own events: its start by the run's id, the next start and the rows between by the workstream's story number, or by the workstream for a storyless workstream, so the read under the write lock grows with the run, never with the project's stage history. The holder's run claim (`runner_run_id`), `runtime_status`, runs rows, `engine_cleanup` rows and the age of any row or stamp are never evidence.
 
@@ -4228,11 +4565,11 @@ A provisioning-redispatch claim (startup recovery sets `runner_run_id` on a `pro
 A pending approve/reject is also durable evidence that a continuation can
 select work: structural edits are refused from signal submission through
 runner ownership. Reset/replan may cancel this handoff; neither bypasses an
-actual live runner stamp. The handoff uses the existing transitional columns.
+actual live runner stamp. The handoff uses the transitional columns.
 
 The lock is not a new primitive. It is the runner half of `no_active_work` (`server/internal/fsm/guards_activity.go`), the one activity guard on every operator edge that must not interleave with running work, surfaced through `available_actions` like every other guard and deduplicated on each edge. It asks each owner that can be executing on the workstream, by its execution evidence through the shared activity providers and request-scoped probes: the runner's process (`runner_pid`) and its claim or stamp as above, the stage's operation owner (`merging`, `resolving`, `rebasing`, `provisioning`), the merge workflow at every stage (a PR-mode merge runs at `pr_open` / `pr_approved`), the PR push whenever the workstream holds a PR, the PR create where one can run (a pre-PR publish state), and agent work (live `active_agent_invocations` rows, the PR reopen and recovery-answer workflows). It never reads a stage, `runtime_status` or the dashboard spinner as proof of inactivity, and skips no probe for display precedence: a push at a PR state, or beside a failed run the display shows instead, refuses. The first owner found running refuses with a reason naming the work and saying it must finish first; with none running, an owner that could not be asked refuses as unknown, its lookup failure carried as `GuardResult.Err` and through the refusal's Diagnostic cause. a start_merge re-admitting its own merge does not ask about that merge; and the engine's own transitions (internal transitions, publication landings) evaluate no guards, so running work completes itself.
 
-The busy guard is not the only precondition a structural verb can carry. `skip` also carries `has_undone_commit` (`server/internal/fsm/guards_plan.go`) on every one of its edges: there has to be a micro-commit left to skip, which is the 409 the endpoint already answered without one. So `skip` is unavailable at `ready_to_merge`, `pr_open` and `pr_approved` — where every micro-commit is `Done` — with nothing busy at all, and on a plan that is missing or malformed. It rides the trigger rather than any one client's state list so the CLI, the TUI and the web withhold it from the same availability read.
+The busy guard is not the only precondition a structural verb can carry. `skip` also carries `has_undone_commit` (`server/internal/fsm/guards_plan.go`) on every one of its edges: there has to be a micro-commit left to skip, which is the 409 the endpoint already answered without one. So `skip` is unavailable at `ready_to_merge`, `pr_open` and `pr_approved` — where every micro-commit is `Done` — with nothing busy at all, and on a plan that is missing or malformed. It rides the trigger, so every read withholds it alike.
 
 `add-commit` also carries `no_pending_recovery_question` (`server/internal/fsm/guards_recovery.go`) on every `add_commit` and `add_fix_commit` edge, and every `all_commits_done` edge carries `no_run_past_recovery_question`. While a merge-gate recovery question is pending on the workstream, answering it is the one repair-direction path. The add-commit endpoint refuses with a Diagnostic naming the question and `hashd answer`, before anything is dispatched or changed, and the add-commit activity asks again before its planner runs and at the write. A run over a plan with no undone micro-commit goes from select straight to the merge gate, past the clarification check, so in any state the run endpoint refuses it the same way (`--run-anyway` included) and its `all_commits_done` row is refused. A run with work left is not refused: its clarification check stops it on the blocking question. Both guards lift once the question is no longer pending.
 
@@ -4247,8 +4584,8 @@ A command is **structural** when it can rewrite what a live worker stands on —
 | Structural | `replan`, `reset`, `edit-commit`, `add-commit`, `skip`, plan-carrying `PATCH` | Refused while busy (the shared guard); refused by contract from flow-owned states (`merging`, `resolving`). `skip` additionally carries `has_undone_commit`, so it is withheld wherever the plan has nothing left to skip, busy or not; `add-commit` additionally carries `no_pending_recovery_question`, so it is withheld while a merge-gate recovery question is pending |
 | Append | `feedback`/guidance | A state-table verb: guard-less self-loop rows in every stage an agent can still run for the workstream (`provisioning`, `active`, `implementing`, `awaiting_human_review`, `ready_to_merge`, `final_review_with_concerns`, `merging`, `merge_test_failed`, `merge_conflicts`, `resolving`, `rebasing`, `pr_open`, `pr_approved`) — so it is accepted while work runs, appending only, rewriting nothing a worker stands on — and no row at `merged`, `closed` or `closed_no_changes`, where the workstream refuses it |
 | Capability | `pr push`, story `update-criteria` | No FSM transition, so no contract edge gates them; offered through an availability capability row that mirrors the endpoint's own preconditions (for `pr push`: an open PR, a branch, no publish already in flight, and no merge workflow open -- refused with `no_active_work`'s merge reason). The busy guard does not apply — a plain push rewrites nothing a worker stands on — except to `--sync`, which rebases and so takes it explicitly |
-| Park | `approve`, `reject`, `answer` | Allowed exactly at their parks — the states those verbs exist for. `reject` also takes `no_active_work` in every state it runs in: on its `awaiting_human_review` edge, on the edge each extended reject performs (`add_fix_commit` at `ready_to_merge`, `address_concerns` at `final_review_with_concerns`, `pr_changes_requested` at `pr_open` / `pr_approved`), and asked directly at `active`, where a finished plan's reject performs no edge while the final review or the merge gate runs. Running work refuses it at once, without cancelling that work or queueing the reject; an activity check that could not be read refuses as unknown. A pending decision is not activity for reject, which re-delivers it once its runner is gone and is refused while that runner lives |
-| Terminal-intent | `close`, `cancel`, `remove` | Not busy-gated; contract edges still apply. Workstream close confirms workflow closure before changing state or removing the worktree; cancel/remove retain their existing teardown paths |
+| Park | `approve`, `reject`, `answer` | Allowed exactly at their parks — the states those verbs exist for. `reject` takes `no_active_work` on every one of its edges: `awaiting_human_review`, `pr_open` and `pr_approved`, and, with `plan_finished`, `ready_to_merge` (which also keeps `no_pending_recovery_question`), `final_review_with_concerns` and the `active` self-edge, so a finished plan's reject waits while the final review or the merge gate runs. Running work refuses it at once, without cancelling that work or queueing the reject; an activity check that could not be read refuses as unknown. A pending decision is not activity for reject, which re-delivers it once its runner is gone and is refused while that runner lives |
+| Terminal-intent | `close`, `cancel`, `remove` | Not busy-gated; contract edges still apply. Workstream close confirms workflow closure before changing state or removing the worktree; cancel/remove retain their teardown paths |
 
 Machine writers (janitor, housekeeping, runner internals) are a fourth caller class outside the table: liveness-gated with busy-skip — they never queue behind the guard and never fight the operator for it.
 
@@ -4293,9 +4630,9 @@ enforcement are not equivalent. The declared sub-FSMs are:
 - **`implementing`** — runner inner loop. **Formalized.** Contract at `server/internal/fsm/implementing_substages.json`, loaded as `fsm.ImplementingSubstages` by `server/internal/fsm/fsm.go`. See **Implementing sub-FSM** below for the transition table.
 - **`merging`** — merge sequence. **Formalized.** Local merge records `acquire_lock → pre_merge_tests → post_rebase_test → checkout → merge_attempt → finalize`; PR merge records `acquire_lock → pre_merge_tests → post_rebase_test → pr_merge → finalize`. The `post_rebase_test` substage verifies the rebased tree in the worktree after rebasing onto fresh main and before any merge lands, as the post-rebase check below chooses. When the scope has a `lint_cmd`, the verification runs the lint check first, wherever it is about to run the gate's own command or its fast check (never on a build-only, document-only or no-proof decision), stamped `post_rebase_lint` when the verification runs under `post_rebase_test`, and back to `post_rebase_test` once lint passed. A lint failure is the verification's failure, titled `Post-rebase lint failed`, and the tests do not run. `post_rebase_lint` has no timeout row of its own and is bounded as `post_rebase_test`.
 
-Post-rebase check: one policy, `DecidePostRebaseCheck`, chooses what verifies a rebased tree on every path -- the landing path, the PR path, the approved-PR chute (`RunMergeApprovedLocked`), the merge gate's auto-rebase leg and the resolve legs. Its proof is a pass of the merge gate's full test command for the tree the branch held before the rebase, in one of three forms: a pass recorded for exactly that tree; the full+fast pair for the plan's last micro-commit (see Test verdict cache); or a pass on an earlier tree that the workstream's recorded clean sync rebases alone carried to it (`ReadCleanRebases`, every commit replayed unchanged). Clean rebases never carry a full pass of a command whose executable runs from inside the checkout (such as `./scripts/ci-local.sh`): no key is computed for the earlier tree, so the lookup misses and the full command runs, as with no proof. A clean rebase of a proven tree is verified by the configured build alone, or by no ordinary proof when the build is unconfigured or explicitly skipped. A rebase whose conflicts were resolved -- by union, regeneration or AI resolution -- over a proven tree runs the configured build and then the scope's fast check (`fast_test_cmd`, the target repo's on a multi-repo project), and the full command when no fast check is configured or it cannot be parsed. With no proof, the full command runs, and its recorded reason names the command and why no proof holds. Automatic recovery verification always runs the full command. No setting or migration changes the choice: `gates.commit_check` is the per-commit test stage's, and migration preparation and review stops still run before the check. Inside the chute the decision needs no proof: a clean rebase builds, and a successful AI conflict resolution runs the build and the fast check, or the full command when no fast check is configured; resolution provenance is recorded only after the selected verification succeeds. A narrowed fast pass cannot discharge an unrestricted required command, even with identical argv. A preparation that needed no rebase reuses a recorded pass of the merge-gate test command for exactly the content the branch holds. With none recorded, it is checked as a clean rebase is (build only) when clean sync rebases alone carried a full pass of that command to the branch head; a resolved conflict, an AI resolve or a commit since then on the way runs the command. A command that runs there still validates its exit tree, so a pass on content the command changed is not recorded for reuse. In the chute and in recovery, the build and the test confirm a passing run's tree by its tracked content: the checkout fingerprint over the tree's paths (the snapshot tree's for the build, so the files a regeneration commits count, and HEAD's for the test) must match the committed tree at command exit, with HEAD unchanged. Untracked files a passing command leaves are the gate side-effect policy's to report and clean, not a changed tree; a passing command that changed tracked content is still refused. A passing run whose input tree cannot be confirmed (a key or git error leaves no confirming reading) is an operational stop that parks nothing, while a passing run that changed tracked content or differs from the committed tree still parks at `merge_test_failed`, its record keeping exit 0 and naming why. The build uses the existing regeneration handling. Required commands remain independent: each preparation refreshes durable obligations, executes unpaid commands through the shared required-check loop and discharges only the commands actually paid. A build-only pass neither claims a full-command verdict nor retires unrelated failures. The `post_rebase_check` timeline and attempt evidence name the selected build or no-proof policy and the actual command executions, without manufacturing a full-test pass. Every post-rebase fast check -- the landing path's, the PR path's, the auto-rebase leg's and the resolve legs' alike -- is handed one deduplicated, sorted list holding two sets of paths: every path the rebased tree differs in from the new merge base (the branch's set), and every path the base changed between the merge base the pre-rebase tip sat on and the merge base the rebased tree sits on now (the base's set; `--no-renames` lists both paths of a rename, and deletes are listed). The run log line and the recorded touched-file record say how many paths came from each side, each side's own count before the union; the combined count is what `HASHD_TOUCHED_FILES_COUNT` carries and the list's sha256 that keys the fast verdict covers. The pair's fast-check run names the judged commit's parent as its tested commit, and its full run names the same commit or a branch head the workstream's recorded clean sync rebases alone carried to it, the pass the test stage's carried release stands on (see Fast check in the test stage); across such rebases the fast-check run pairs only if it was handed both sides' paths from the full run's tested commit. Any other rebase between the two passes, or one over the recorded commit, breaks the pairing. The full command runs instead of the fast check, and the reason is recorded, when the touched-file list cannot be handed over -- either side failing to be taken (a git failure, a pre-rebase tip that could not be read, a merge base either side of the rebase that cannot be derived as the fork point its tip sits on -- the workstream's recorded base never stands in for either -- or a touched path containing a newline from either side), all recorded on the fast check's fallback route as the reason the full test command ran instead of `fast_test_cmd`. Outside the approved-PR chute, a fast check that fails is followed by the full command on the same tree, always run rather than answered from a recorded pass, and the full command's verdict is the one reported, recorded and recovered; a fast failure the full command contradicts is recorded as a disagreement, and one followed by a full-command timeout stays on the blocked record beside it. The build, the fast check and that full command share one `test_timeout` deadline, as the test stage's phases do; a full-only verification gives each command its own. A narrowed pass -- build, none or fast -- never retires recorded post-rebase failures, and on the auto-rebase leg it stands for the gate's suite on the rebased tree, on the pre-rebase full pass it names: the gate runs its other checks there -- the trailing-whitespace fix and the up-to-date, diff and conflict-marker checks; lint only ahead of a fast check -- without running its suite again, and their pass finishes the merge gate -- the FIX's required verification, the secret scan, Ready. A commit made over the rebased head by those checks (a whitespace normalisation's) or by the gate's documentation step is verified as a rebase with resolved conflicts is: the build, then the fast check, or the full test command only where no fast check is configured or it cannot be parsed. A fast check's acceptance is recorded by a `test_verdict_reused` row naming that full pass and the fast pass that rests on it, and a row that cannot be recorded accepts nothing, so the full command runs on the same tree. Each verification after a rebase records a `post_rebase_check` timeline row naming the build that ran ahead of a fast or full check, then the check that ran, its touched-file count and the full-command pass it relied on, with the pair's fast pass or the clean rebases that carried it; one that narrows on the full+fast pair also records a `test_verdict_reused` row naming both of the pair's passes and, when clean sync rebases carried its full pass, the rebase range they carried it across. A landing verified by a narrowed check carries that full pass as its inherited verdict. The per-commit test stage does not take this decision: for the plan's last undone micro-commit whose full pass the workstream's recorded clean sync rebases alone carried to the head it runs on, it runs the fast check on the same both-sides list, and a passing fast check is the head's full evidence (see Fast check in the test stage). It records no `post_rebase_check` row; its `test_verdict_reused` row, naming the carried pass and the range it was carried across, and its `check_reason` record the narrowing. Document-only target advance: in the approved-PR chute alone, when the preparation inside the merge lock rebased the branch without a conflict and either form of the pre-rebase proof holds, and every path the target changed between the target revision the proven pre-rebase tip sat on (its fork point, derived strictly from the workstream's recorded base, as the fast check's base side is) and the target the branch was rebased onto is a workflow-owned REQS/SPEC file, the rebase is not verified: no build, fast check, full test command or review runs because of it, whatever `gates.commit_check` or `fast_test_cmd` say. The range is one tree diff, so every target commit in it counts, an earlier one as much as the latest; no commit message and none of the branch's own paths are read. REQS.md and SPEC.md are workflow-owned only in the `repo` and `none` spec modes -- the same rule the managed-file sweep and the implementer artifact guard use -- so in `local` and `external` modes they are ordinary files and earn no exemption, and no other file (DAS_PLAN.md included) ever does. A git failure, a fork point that cannot be derived or an empty diff is not eligible, and the rebase builds, as any clean rebase does. Recovery verification still verifies in full and a conflicted rebase takes the conflict policy; a migration trigger or renumber prevents the document-only exemption but a clean rebase still builds; recorded repair checks still run. The exemption records no verdict and reuses none, keeps the verification's tests not skipped by policy, and like a fast pass never retires recorded post-rebase failures, unless a recorded repair check that is the gate's own test command runs and passes, which makes it a full pass. Its `post_rebase_check` row has gate `document_only`, no gate outcome and no command, names the pre-rebase pass it retained (for the full+fast pair, both legs and the clean rebases that carried the full one), the covered and new target revisions and the changed paths, and says the decision omitted the build gate and the gate test command because every target change in that range is in workflow-owned REQS/SPEC, with any required check's result reported beside it; the merge attempt's preparation record carries the same facts. Publication and the forge merge then proceed on the rebased branch as after any passing verification. The exemption also covers every later preparation in the same hold of the merge lock, when the target advances again outside hashd -- the stale-base guard refuses the push, or the base re-read before the forge merge finds it moved: the head an exempted preparation left has no recorded pass of its own, so when no fresh proof holds for the next preparation's pre-rebase tip and that tip is still the head the exempted preparation left, the original proof is retained and the range keeps measuring from the target revision that proof covered to the new target, judged by the same rule, so any change outside workflow-owned REQS/SPEC since that revision is built, as any clean rebase is. A fresh proof is used with its own covered revision instead. A preparation verified another way ends document-only retention; clean build-only preparations may retain the earlier full-test evidence without extending document-only eligibility. A fast pass establishes no new full proof. The retention lives only in the hold: an activity retry starts again from the first preparation's lookup. Each exempted preparation's row and preparation record name the retained proof and the whole compared range. The landing path, the merge gate, the resolve legs and the per-commit test stage never take it.
+Post-rebase check: one policy, `DecidePostRebaseCheck`, chooses what verifies a rebased tree on every path -- the landing path, the PR path, the approved-PR chute (`RunMergeApprovedLocked`), the merge gate's auto-rebase leg and the resolve legs. Its proof is a pass of the merge gate's full test command for the tree the branch held before the rebase, in one of three forms: a pass recorded for exactly that tree; the full+fast pair for the plan's last micro-commit (see Test verdict cache); or a pass on an earlier tree that the workstream's recorded clean sync rebases alone carried to it (`ReadCleanRebases`, every commit replayed unchanged). Clean rebases never carry a full pass of a command whose executable runs from inside the checkout (such as `./scripts/ci-local.sh`): no key is computed for the earlier tree, so the lookup misses and the full command runs, as with no proof. A clean rebase of a proven tree is verified by the configured build alone, or by no ordinary proof when the build is unconfigured or explicitly skipped. A rebase whose conflicts were resolved -- by union, regeneration or AI resolution -- over a proven tree runs the configured build and then the scope's fast check (`fast_test_cmd`, the target repo's on a multi-repo project), and the full command when no fast check is configured or it cannot be parsed. With no proof, the full command runs, and its recorded reason names the command and why no proof holds. Automatic recovery verification always runs the full command. No setting or migration changes the choice: `gates.commit_check` is the per-commit test stage's, and migration preparation and review stops still run before the check. Inside the chute the decision needs no proof: a document-only change is exempt from the build too, a clean rebase builds, and a successful AI conflict resolution runs the build and the fast check, or the full command when no fast check is configured; resolution provenance is recorded only after the selected verification succeeds. A narrowed fast pass cannot discharge an unrestricted required command, even with identical argv. A preparation that needed no rebase reuses a recorded pass of the merge-gate test command for exactly the content the branch holds. With none recorded, it is checked as a clean rebase is (build only) when clean sync rebases alone carried a full pass of that command to the branch head; a resolved conflict, an AI resolve or a commit since then on the way runs the command. A command that runs there still validates its exit tree, so a pass on content the command changed is not recorded for reuse. In the chute and in recovery, the build and the test confirm a passing run's tree by its tracked content: the checkout fingerprint over the tree's paths (the snapshot tree's for the build, so the files a regeneration commits count, and HEAD's for the test) must match the committed tree at command exit, with HEAD unchanged. Untracked files a passing command leaves are the gate side-effect policy's to report and clean, not a changed tree; a passing command that changed tracked content is still refused. A passing run whose input tree cannot be confirmed (a key or git error leaves no confirming reading) is an operational stop that parks nothing, while a passing run that changed tracked content or differs from the committed tree still parks at `merge_test_failed`, its record keeping exit 0 and naming why. The build uses the regeneration handling. Required commands remain independent: each preparation refreshes durable obligations, executes unpaid commands through the shared required-check loop and discharges only the commands actually paid. A build-only pass neither claims a full-command verdict nor retires unrelated failures. The `post_rebase_check` timeline and attempt evidence name the selected build or no-proof policy and the actual command executions, without manufacturing a full-test pass. Every post-rebase fast check -- the landing path's, the PR path's, the auto-rebase leg's and the resolve legs' alike -- is handed one deduplicated, sorted list holding two sets of paths: every path the rebased tree differs in from the new merge base (the branch's set), and every path the base changed between the merge base the pre-rebase tip sat on and the merge base the rebased tree sits on now (the base's set; `--no-renames` lists both paths of a rename, and deletes are listed). The run log line and the recorded touched-file record say how many paths came from each side, each side's own count before the union; the combined count is what `HASHD_TOUCHED_FILES_COUNT` carries and the list's sha256 that keys the fast verdict covers. The pair's fast-check run names the judged commit's parent as its tested commit, and its full run names the same commit or a branch head the workstream's recorded clean sync rebases alone carried to it, the pass the test stage's carried release stands on (see Fast check in the test stage); across such rebases the fast-check run pairs only if it was handed both sides' paths from the full run's tested commit. Any other rebase between the two passes, or one over the recorded commit, breaks the pairing. The full command runs instead of the fast check, and the reason is recorded, when the touched-file list cannot be handed over -- either side failing to be taken (a git failure, a pre-rebase tip that could not be read, a merge base either side of the rebase that cannot be derived as the fork point its tip sits on -- the workstream's recorded base never stands in for either -- or a touched path containing a newline from either side), all recorded on the fast check's fallback route as the reason the full test command ran instead of `fast_test_cmd`. Outside the approved-PR chute, a fast check that fails is followed by the full command on the same tree, always run rather than answered from a recorded pass, and the full command's verdict is the one reported, recorded and recovered; a fast failure the full command contradicts is recorded as a disagreement, and one followed by a full-command timeout stays on the blocked record beside it. The build, the fast check and that full command share one `test_timeout` deadline, as the test stage's phases do; a full-only verification gives each command its own. A narrowed pass -- build, none or fast -- never retires recorded post-rebase failures, and on the auto-rebase leg it stands for the gate's suite on the rebased tree, on the pre-rebase full pass it names: the gate runs its other checks there -- the trailing-whitespace fix and the up-to-date, diff and conflict-marker checks; lint only ahead of a fast check -- without running its suite again, and their pass finishes the merge gate -- the FIX's required verification, the secret scan, Ready. A commit made over the rebased head by those checks (a whitespace normalisation's) or by the gate's documentation step is verified as a rebase with resolved conflicts is: the build, then the fast check, or the full test command only where no fast check is configured or it cannot be parsed. A fast check's acceptance is recorded by a `test_verdict_reused` row naming that full pass and the fast pass that rests on it, and a row that cannot be recorded accepts nothing, so the full command runs on the same tree. Each verification after a rebase records a `post_rebase_check` timeline row naming the build that ran ahead of a fast or full check, then the check that ran, its touched-file count and the full-command pass it relied on, with the pair's fast pass or the clean rebases that carried it; one that narrows on the full+fast pair also records a `test_verdict_reused` row naming both of the pair's passes and, when clean sync rebases carried its full pass, the rebase range they carried it across. A landing verified by a narrowed check carries that full pass as its inherited verdict. The per-commit test stage does not take this decision: for the plan's last undone micro-commit whose full pass the workstream's recorded clean sync rebases alone carried to the head it runs on, it runs the fast check on the same both-sides list, and a passing fast check is the head's full evidence (see Fast check in the test stage). It records no `post_rebase_check` row; its `test_verdict_reused` row, naming the carried pass and the range it was carried across, and its `check_reason` record the narrowing. Document-only target advance: in the approved-PR chute alone, when the preparation inside the merge lock rebased the branch without a conflict and either form of the pre-rebase proof holds, and every path the target changed between the target revision the proven pre-rebase tip sat on (its fork point, derived strictly from the workstream's recorded base, as the fast check's base side is) and the target the branch was rebased onto is a workflow-owned REQS/SPEC file, the rebase is not verified: no build, fast check, full test command or review runs because of it, whatever `gates.commit_check` or `fast_test_cmd` say. The range is one tree diff, so every target commit in it counts, an earlier one as much as the latest; no commit message and none of the branch's own paths are read. REQS.md and SPEC.md are workflow-owned only in the `repo` and `none` spec modes -- the same rule the managed-file sweep and the implementer artifact guard use -- so in `local` and `external` modes they are ordinary files and earn no exemption, and no other file (DAS_PLAN.md included) ever does. A git failure, a fork point that cannot be derived or an empty diff is not eligible, and the rebase builds, as any clean rebase does. Recovery verification still verifies in full and a conflicted rebase takes the conflict policy; a migration trigger or renumber prevents the document-only exemption but a clean rebase still builds; recorded repair checks still run. The exemption records no verdict and reuses none, keeps the verification's tests not skipped by policy, and like a fast pass never retires recorded post-rebase failures, unless a recorded repair check that is the gate's own test command runs and passes, which makes it a full pass. Its `post_rebase_check` row has gate `document_only`, no gate outcome and no command, names the pre-rebase pass it retained (for the full+fast pair, both legs and the clean rebases that carried the full one), the covered and new target revisions and the changed paths, and says the decision omitted the build gate and the gate test command because every target change in that range is in workflow-owned REQS/SPEC, with any required check's result reported beside it; the merge attempt's preparation record carries the same facts. Publication and the forge merge then proceed on the rebased branch as after any passing verification. The exemption also covers every later preparation in the same hold of the merge lock, when the target advances again outside hashd -- the stale-base guard refuses the push, or the base re-read before the forge merge finds it moved: the head an exempted preparation left has no recorded pass of its own, so when no fresh proof holds for the next preparation's pre-rebase tip and that tip is still the head the exempted preparation left, the original proof is retained and the range keeps measuring from the target revision that proof covered to the new target, judged by the same rule, so any change outside workflow-owned REQS/SPEC since that revision is built, as any clean rebase is. A fresh proof is used with its own covered revision instead. A preparation verified another way ends document-only retention; clean build-only preparations may retain the earlier full-test evidence without extending document-only eligibility. A fast pass establishes no new full proof. The retention lives only in the hold: an activity retry starts again from the first preparation's lookup. Each exempted preparation's row and preparation record name the retained proof and the whole compared range. The landing path, the merge gate, the resolve legs and the per-commit test stage never take it.
 
-In-hold dropped documentation rewrite: inside the approved-PR merge hold (`RunMergeApprovedLocked`), if the hold's rebase drops a conflicting `merge_doc_update` tip, once that preparation's existing verification passes hashd writes the documentation on the rebased code before publishing and asking the forge to merge (through `WriteLaneDocs`). The rewrite keeps the existing merge lock without re-entering the queue, adds no extra test or proof beyond what the hold's rebase already required, and displays only the existing `pre_merge_tests` substage and the `pm_docs` agent invocation (never a waiting-for-approval state). In `spec_mode repo`, the limits of `merge_gate` and `pre_merge_tests` each add `stages.pm_docs.timeout` (when configured as a positive budget; an unlimited `stages.pm_docs.timeout` or any other `spec_mode` keeps the existing limit) across the stage deadline, housekeeping sweep, and deadline descriptions.
+In-hold dropped documentation rewrite: inside the approved-PR merge hold (`RunMergeApprovedLocked`), if the hold's rebase drops a conflicting `merge_doc_update` tip, once that preparation's existing verification passes hashd writes the documentation on the rebased code before publishing and asking the forge to merge (through `WriteLaneDocs`). The rewrite keeps the existing merge lock without re-entering the queue, adds no extra test or proof beyond what the hold's rebase already required, and displays only the `pre_merge_tests` substage and the `pm_docs` agent invocation (never a waiting-for-approval state). In `spec_mode repo`, the limits of `merge_gate` and `pre_merge_tests` each add `stages.pm_docs.timeout` (when configured as a positive budget; an unlimited `stages.pm_docs.timeout` or any other `spec_mode` keeps the limit) across the stage deadline, housekeeping sweep, and deadline descriptions.
 
 - **`provisioning`** — **Defined; names validated, transitions not enforced.** `resolve_base_sha → worktree_create → setup_hook → baseline_tests → plan_generate`, with explicit failure exits and `plan_generate_complete` returning to the parent flow. Contract: `server/internal/fsm/provisioning_substages.json`.
 
@@ -4381,6 +4718,28 @@ has finished. The parent must record its own working or waiting position.
 
 Each workstream gets a private worktree under hashd's exclusive control. Only hashd and the agents it assigns modify that checkout, from provisioning through cleanup. The same rule applies on local and remote runners. A runner's accepted record of a hashd operation is evidence of that operation. Shared upstream branches such as `dev` and `main` can advance independently, and hashd accounts for that movement when it rebases or merges the workstream.
 
+When the workstream already records a PR, initial provisioning checks out the
+recorded source branch's verified origin commit with its history intact. It
+resolves the recorded target through the same owner-authorized origin read and
+records their common ancestor as `base_sha`, even when the target has advanced.
+The checkout starts at the source head, not at that comparison base. A retry
+keeps an already recorded base and reattaches an existing workspace without
+resetting its commits or unfinished work, but still verifies both required
+origin refs. Missing or unreadable refs, or no common ancestor on initial base
+selection, stop provisioning with an actionable `provision_error` and Run retry
+instructions. Local branches and tracking refs cannot substitute for the remote
+read. Provisioning preserves the recorded branch, target, PR number and URL;
+it neither claims a replacement name nor creates a remote branch. Setup and
+baseline checks retain their normal behavior on the prepared workspace in both
+deployment modes. A PR baseline records the tested source commit when clean;
+its comparison base remains separate. It can reuse its own established baseline,
+but cannot inherit or wait on a fork-point baseline from another workstream,
+and its source execution never reports a target-branch test result. It is also
+ineligible as a baseline-producing peer for ordinary workstreams. Target
+movement cannot clear source baseline failures: named failures retain the
+explicit acceptance gate, and unparsed retries return to provisioning without
+rebasing the source or replacing its comparison base.
+
 The provisioning attempt owns setup through the following progression. A
 failure returns to the parent with failure evidence; it does not create a
 new macro failure state. Successful completion permits the parent to enter
@@ -4401,12 +4760,26 @@ new macro failure state. Successful completion permits the parent to enter
 | `baseline_tests_failed` | `baseline_tests` | Baseline failure; `baseline_failures` or `baseline_unparsed` populated |
 | `plan_generate_complete` | `plan_generate` | Provisioning complete; parent advances to `active` |
 
+**Repository `tests_skipped` bypass.** When the target repository has
+`tests_skipped` enabled, `baseline_tests` takes the same disabled-baseline path
+as `workflow.baseline_tests=false` before provisioning looks up recorded
+verdicts or matching running peers: neither `test_cmd` nor its
+`merge_gate_test_cmd` fallback executes, previously recorded baseline failures
+are not consumed and require no override, and matching live peers on the same
+base do not cause waiting. Unrelated provisioning steps (`resolve_base_sha`,
+`worktree_create`, `setup_hook`, `plan_generate`) still run. The bypass is
+scoped to the target repository, so other repositories in a multi-repo project
+retain ordinary baseline policy. Clearing `tests_skipped` restores ordinary
+baseline policy for subsequent starts on that repository.
+
 **Waiting for a matching running baseline.** When `baseline_tests` finds no
 reusable recorded verdict yet (and baseline tests are neither disabled nor
-skipped by `tests_skipped`), the server checks whether an earlier live
+skipped by `tests_skipped`), the server -- on a plain retry of a recorded
+stop whose own evidence and shared evidence both lack complete failure
+identification, too --  checks whether an earlier live
 workstream in the same project is already at `provisioning` / `baseline_tests`
-with a live run claim for the same repository identity, `base_sha` and
-effective baseline command (and not skipped). Matching peers are ordered by
+with a live run claim for the same repository identity, `base_sha`,
+effective baseline command and setup command (and not skipped). Matching peers are ordered by
 their newest `baseline_tests` `stage_changed` event id (ties broken by
 workstream id), so only the earliest peer runs the check and every later peer
 waits on that single runner without cycles. While waiting, the story keeps its
@@ -4417,19 +4790,56 @@ and short base commit (re-narrating if the waited-on peer changes), and polls
 no earlier peer (because the awaited run finished and recorded reusable
 evidence, left `provisioning` / `baseline_tests`, or lost its claim), when the
 remaining provisioning budget (`timeouts.workflow.provision`) drops below
-`test_timeout`, or when the story's context is cancelled. If the remaining
-provisioning budget is already less than `test_timeout` when the wait would
-start, the story does not wait and runs the check at once; with no provisioning
+`test_timeout` -- twice `test_timeout` when the check selected a setup
+command, once for it and once for the tests -- or when the story's context is
+cancelled. If the remaining provisioning budget is already less than that
+when the wait would start, the story does not wait and runs the check at once; with no provisioning
 deadline, the wait has no time bound. The wait counts inside the
-`baseline_tests` stage bound (`runner_stages.baseline_tests.timeout`). On exit,
+`baseline_tests` housekeeping bound: `runner_stages.baseline_tests.timeout`
+(default `config`, resolving to `test_timeout`), plus a positive `test_timeout`
+for the setup command selected at baseline entry and `timeouts.orphan_reap_margin`
+when the resolved stage budget is positive. A zero or NA budget disables
+elapsed-age reaping; the enclosing provisioning deadline still applies. On exit,
 if reusable evidence is now available the story inherits it through the
-existing baseline reuse and policy path; otherwise it logs (and narrates, if it
+baseline reuse and policy path; otherwise it logs (and narrates, if it
 waited, without re-stamping `baseline_tests`) why it stopped waiting -- either
 that the remaining provisioning budget would no longer cover `test_timeout` or
 that the waited-on run ended without a usable result -- and runs the baseline
 check itself.
 
-**Branch names and micro-commit subjects.** `branch.template` (default
+**The baseline's setup command.** The `baseline_tests` entry selects the
+target repository's `setup_cmd` with its baseline command, records both on its
+`stage_changed` row (`baseline_command`, and `baseline_setup` when a setup
+command is configured), and both govern the check, its wait and its
+inheritance until provisioning leaves `baseline_tests`, whatever the
+repository's setting becomes meanwhile. A recorded verdict stands for the
+check, from the workstream's own source or the shared index, only when it ran
+after the same setup command, none for none: the setup command is part of the
+verdict's key, its commit association and its provenance (`setup_command`), and
+a repository without one keeps the keys and associations recorded before setup
+existed. Reuse and waiting are decided before setup runs: an inherited verdict
+and a waiting peer run no setup, and a disabled or skipped baseline or one with
+no test command runs none. A check that executes runs the setup command
+immediately before its baseline command, in the same checkout and project
+environment, under its own application of `test_timeout` (none when
+`test_timeout` sets no limit); the setup spends none of the tests' time. The
+verdict key and tested commit are read before setup, from the checkout the
+base gave, and the build side-effect policy is applied once, after the tests,
+to what both commands left. A setup that does not start, exits non-zero or
+times out stops provisioning with `provision_error` "Setup failed for
+repository <repo>" (source `setup.failed`), whose next step edits that
+repository's setup command; no test runs and no test verdict, red baseline or
+acceptance is recorded, and the setup's whole output is kept as its execution
+evidence. A setup timeout names `test_timeout`. The provisioning deadline's
+setup allowance is sized when the run begins (none when
+`timeouts.workflow.provision` is unlimited). When a check that executes, after
+reuse and any wait, would run a setup command a bounded stage's allowance does
+not cover -- set, or `test_timeout` raised, while the run waited -- provisioning
+stops before any command with
+`setup.unbudgeted`, whose next step retries the run, which begins sized for
+the selection.
+
+**Branch names, micro-commit subjects and PR titles.** `branch.template` (default
 `feat/{ws_id}`) names the workstream branch from `{type}` (`fix` for a bug
 story, `feat` otherwise), `{work_item_id}` (the story's leading tracker
 link), `{story_id}`, `{ws_id}` and `{slug}` (the title as lowercase ASCII
@@ -4444,6 +4854,22 @@ would sit below refuses the run, since no suffix frees it. Provisioning
 reads origin before it creates the branch: a name origin holds, or holds a
 branch below, is re-suffixed and the rename recorded on the timeline
 (`branch_renamed`); a branch on origin above the name fails provisioning.
+An already recorded PR bypasses this name claim and keeps its source branch.
+That association also applies on the first Run: reconciliation and publication
+use the recorded PR number and URL, source branch and `base_branch`, including
+a target different from the repository default. The all-complete leg publishes
+the merge gate's tested head through the existing open-PR push route; it does
+not create a replacement PR. Branch or target movement returns to verification
+before publication. Review feedback, unresolved threads, readiness and merge
+continue on the same PR and conversation. The configured completion policy
+protects human reviews already present at adoption and rechecks for later
+reviews at automatic rewrite boundaries.
+The merge gate checks that policy before rebasing the checkout, including
+when the target advances between preparation and verification; a refusal
+leaves the reviewed head intact and blocks the run with the policy's reason.
+Retained commits have ordinary workstream ownership and participate in cancel
+and reset without exemptions;
+reset retains its fork-point proof and review-protected publication.
 `commit.subject_template` (default `{microcommit_id}: {title}`, variables
 `{microcommit_id}`, `{title}`, `{story_id}`, `{ws_id}`) shapes the
 micro-commit subject; system commits keep their fixed subjects. Nothing
@@ -4451,7 +4877,21 @@ reads identity from a subject: crash recovery uses the commit's intent
 record. The final-review delta still reads a FIX's id from the text before
 the subject's first colon until rewrites are recorded, so under a template
 that does not lead with `{microcommit_id}:` the final review after a FIX
-reviews the whole branch.
+reviews the whole branch. `pr.title_template` (default `{title}`, variables
+`{type}`, `{work_item_id}`, `{story_id}`, `{ws_id}`, `{title}`) shapes the
+title of a pull request hashd opens when the caller supplies no explicit
+title; `hashd project config set` refuses a template naming another
+variable, before it is stored, and a reset returns the default. `{title}`
+is the workstream title on one line, which is also the whole title when the
+template names an ID the workstream lacks (a story without a work item
+under `{work_item_id}`, a workstream without a story under `{story_id}`); an
+ID the template does not name has no effect. `{type}` and `{work_item_id}`
+are chosen as for the branch: the same story type mapping and the same
+leading tracker link, the imported item before attachments in attachment
+order. A nonblank explicit title (`hashd pr create --title`) wins whole and
+reads no work item. The title is rendered when the PR is opened: an open
+PR, or one hashd adopts, keeps its own, and the SPEC archive PR keeps its
+fixed `SPEC update for ...` name.
 
 #### Merging sub-FSM
 
@@ -5171,8 +5611,7 @@ Decision contract, in order (`prompts/review_adjudicate.md`):
    downgraded to `CANT_TELL` — the fail-closed net.
 
 On either escalation verdict the run **parks immediately at the human
-gate in every autonomy mode** (no further FIX rounds), via the existing
-`finishBlockedCLQ` path — the driver opens a blocking clarification and
+gate in every autonomy mode** (no further FIX rounds), via the `finishBlockedCLQ` path — the driver opens a blocking clarification and
 returns `Blocked`.
 
 The clarification a human sees is **plain product language**: a concrete
@@ -5262,7 +5701,7 @@ verdict gate
      ├─ proof incomplete (reason, question, ≥2 options, ≥2 sourced
      │  constraints) ────────────────────────────────────────────────────┐
      ├─ walk missing, out of order, or skipping a level ─────────────────┤
-     ├─ named level not contradicting (two rulings for RULING_CONFLICT;  │
+     ├─ named level not contradicting (two rulings for RULING_CONFLICT; │
      │  the named micro-commit for PLAN_DEFECT) ─────────────────────────┤
      ├─ a level below it not holding ────────────────────────────────────┼─► CANT_TELL
      ├─ its parent unchecked or contradicting (for a contradicted        │   (fail-closed net)
@@ -5375,7 +5814,7 @@ outside the run, before approve.
 ###### The PLAN_DEFECT gate: re-plan or retry
 
 While a `plan_defect` record stands at its gate, the gate offers exactly two
-actions (a convergence stop offers no replan, see "Replan convergence" below), on the existing replan and reject routes, and withholds the verbs
+actions (a convergence stop offers no replan, see "Replan convergence" below), on the replan and reject routes, and withholds the verbs
 that would carry the work on against the description the judge found wrong.
 One predicate (`reqs.ParkedPlanDefect`) decides both the rows in
 `available_actions` and the endpoints' refusals:
@@ -5527,11 +5966,11 @@ minimal acceptance-criteria edits, human-confirmed.
 
 The escalation clarification is stamped kind `requirements_conflict`.
 `ARCHITECTURAL_DECISION` keeps the default `question` kind and never enters
-this path — its answer rides the existing per-run guidance channel
+this path — its answer rides the per-run guidance channel
 (`HumanFeedback` → the HUMAN GUIDANCE prompt block), never an AC edit.
 
 The flow rides the `breakdown_proposal` idiom — a clarification KIND that
-selects specialized handling on the existing `/workstreams/{id}/answer`
+selects specialized handling on the `/workstreams/{id}/answer`
 endpoint, so no new command and no new REST surface:
 
 1. **Ruling → derive.** Answering the `requirements_conflict` clarification
@@ -5549,9 +5988,7 @@ endpoint, so no new command and no new REST surface:
    was a validation failure. Authored text is never rewritten on a guess.
 3. **Propose → confirm.** A valid, non-empty amendment posts an
    `ac_edit_proposal` clarification whose body is the exact per-criterion
-   diff plus the consequence line. The rendering is generic text, so every
-   surface (CLI, TUI, web, Telegram) shows the same informed choice with no
-   new client handling. The deriver ran outside any reservation, so the
+   diff plus the consequence line. The deriver ran outside any reservation, so the
    insert rechecks what apply checks, under one story reservation. As at
    apply, a requirements conflict already resolved posts nothing, and
    criteria that no longer hash to the base the deriver saw close the
@@ -5623,7 +6060,7 @@ choices below name their commands:
 The build and review fallback lists omit the test-only choice. Historical
 pending questions retain exactly their stored command choices; any saved
 judge suggestions are unnumbered context, labelled as such by the server.
-CLI, TUI and Web number the same stored list used to resolve the answer.
+
 A `hashd run` pick saved on a question blocking a FIX bound undone to the
 story's merge-gate record keeps a plain `hashd run` offered from a merge-ready
 or PR state while that FIX stays undone, so a hand-off the answered run's
@@ -5648,7 +6085,7 @@ failure. The body (`runflow.EscalationEvidence`) carries:
   under Test-Conflict Escalation, or the allowance claimed by another ruling):
   why, and the judge's quote verbatim when it gave one;
 - full test/build output references, including the original capture before a
-  re-run, beside the existing failing-test summary and truncated excerpt.
+  re-run, beside the failing-test summary and truncated excerpt.
   Review findings remain whole. Later prompts also replace old recorded
   full-log sections with run-pinned references, without rewriting history.
 
@@ -5679,8 +6116,7 @@ hashd answer <ws> "<pick>[: note]"  or  answer by clarification id
          └─ command refused ─► that command's own Diagnostic; the question stays pending
 ```
 
-The workstream answer and the answer by clarification id (CLI, TUI, Web, bot)
-both take it this way: the by-id route takes the project lifecycle lock,
+The workstream answer and the answer by clarification id both take it this way: the by-id route takes the project lifecycle lock,
 admission and the linked story's owner guard, then runs the same pick and
 command. Neither saves the answer without its command, and a command's own
 guards and refusals apply as when it is run by hand. A run that resumes a
@@ -5730,15 +6166,14 @@ three merge-gate stops, the merge gate's time-bound kills and the test
 stage's time-bound kills land here:
 
 - **The questionless implementer stop** — an extracted blocking clarification
-  keeps the existing question-and-answer route. Otherwise, a blocked status
+  keeps the question-and-answer route. Otherwise, a blocked status
   may declare `review_decline` with the exact current finding text and the
   implementer's reason. hashd matches this structure to the micro-commit's
   current rejected review; it never infers disagreement from prose. A valid
-  decline enters the existing review adjudication first, with the complete
+  decline enters the review adjudication first, with the complete
   review, objection, governing instructions and stopped workspace evidence.
-  CARRY supplies the existing single directed continuation and closed-list
-  review; a ruling needing a person shows the ruling through the existing
-  human-decision route. Judge failures remain failures, not rulings.
+  CARRY supplies the single directed continuation and closed-list
+  review; a ruling needing a person shows the ruling through the human-decision route. Judge failures remain failures, not rulings.
   A declared stop with neither a question nor a valid decline receives one
   automatic continuation: continue the same work or ask in the question
   format. Workflow replay and activity retries do not replenish it, and it is
@@ -5756,19 +6191,13 @@ stage's time-bound kills land here:
   classification, and this landing is decided by which classification
   arm the failure fell into.) Its park cause is that classification's
   own title (`<agent> returned unusable implementation output`) and its
-  body is the raw output the driver captured. Left to end where it
-  stood, that run closed `failed` at `implementing` — the right verb for
-  a stage that broke, the wrong one for an agent that gave up, whose
-  cure is not a re-run.
+  body is the raw output the driver captured.
 - **The concern-triage oscillation** — the triage judge found the
   commit's review or fix history going in circles and promoted the
   concerns it keeps returning to. Its park cause is `Concern triage
-  detected an oscillation` followed by the existing one-line summary of
+  detected an oscillation` followed by the one-line summary of
   the first three promoted concerns; its body is that summary followed
-  by every promoted concern, in the order the judge returned them. Left
-  to end where it stood, that run closed at `implementing / blocked`
-  with a reason naming `[a] approve` and `[r] reject`, neither of which
-  exists there. Approve and reject at this park each **waive the
+  by every promoted concern, in the order the judge returned them. Approve and reject at this park each **waive the
   oscillation check for the next cycle only, and only for the stopped
   micro-commit**: that cycle re-runs the same micro-commit over the same
   review history, and without the waiver its triage stops it again. The
@@ -5792,9 +6221,7 @@ stage's time-bound kills land here:
   the ladder was acting on, so the cause of the first two reads as the
   old blocked reason did. The first two record the stop on the `adjudicate` stage as
   `blocked` (the judge ran and ruled); the third on the `test` stage as
-  `failed`. Left to end where they stood, each closed at
-  `implementing / blocked` while its `loop_exhausted` event announced a
-  `human_gate` that was never reached. A judge that could not run keeps
+  `failed`. A judge that could not run keeps
   its failure: an infrastructure interruption ends the run `failed`, a
   failed judge call or a judge activity error ends it `failed` under `The
   build judge could not run: <reason>`, a driver precondition's `FailureTitle` keeps its fail-closed
@@ -5808,9 +6235,7 @@ stage's time-bound kills land here:
   after re-deriving the plan (<n> attempts)`, and its body is the whole
   failing test output the ladder was acting on (the formatted failure,
   or the raw test output when there is none). It records the stop on the
-  `test` stage as `failed`. Left to end where it stood, that run closed
-  at `implementing / blocked` while its `loop_exhausted` event announced
-  a `human_gate` that was never reached. The self-heal retry still
+  `test` stage as `failed`. The self-heal retry still
   continues the loop, and the attempt-budget exit still ends the run
   `failed`.
 - **A partial breakdown that blocked with no clarification** — the
@@ -5823,9 +6248,7 @@ stage's time-bound kills land here:
   empty plan tail`), and its body is the escalation's own reason, whole:
   the agent's error or refusal reason, the splice's refusal, or the
   empty-tail text. It records the stop on the `breakdown` stage as
-  `blocked`. Left to end where it stood, that run closed at
-  `implementing / blocked` with only the generic `test conflict needs a
-  human decision` reason, naming no clarification and no cause.
+  `blocked`.
   A block that did create its clarification keeps `finishBlockedCLQ`, the
   supervised plan-review pause keeps its plain blocked exit, and an
   escalation that could not run (an activity error, a deadline, a forced
@@ -5948,20 +6371,15 @@ stage's time-bound kills land here:
   dirty worktree go back to `active`, where
   `hashd run` is offered. Those are the checks reporting on the branch,
   not an agent giving up, and each already lands where its cure is
-  offered; at the agent-stop park approve would only mean "re-run the
+  offered; at the agent-stop park Go would only mean "re-run the
   gate", which those landings already offer. At a secret-scan block the
-  operator can also accept a reviewed finding -- the `gitleaks_allow` row,
-  offered in the Web workstream page's actions, in the TUI workstream
-  detail footer (y) and in the CLI's `hashd project gitleaks allow` --
-  which writes the `.gitleaksignore` entry on the story branch. For a
+  operator can also accept a reviewed finding -- the `gitleaks_allow` row -- which writes the `.gitleaksignore` entry on the story branch. For a
   finding the row lists in `repository_choices` (its scan read
   `.gitleaks.toml` or the built-in rules and recorded the value), the
   accept can instead cover the value in the whole repository
   (`--whole-repository`): an allowlist entry for exactly that value in the
   branch's `.gitleaks.toml`, created with the built-in rules kept
-  (`[extend] useDefault = true`) when missing. In the TUI, choosing such
-  a finding after y opens a second numbered menu: this occurrence or its
-  value in the whole repository. The run
+  (`[extend] useDefault = true`) when missing. The run
   verb (Go) then re-runs the gate, whose next scan establishes the
   verdict.
 
@@ -5970,7 +6388,7 @@ approval requests. In all three adjudication legs and partial breakdown they
 end the run `failed`, preserving work and the available diagnostic for explicit
 retry. Failure handling neither creates clarifications nor authorizes a commit
 or plan rewrite.
-Genuine rulings retain their existing decision paths. Older executions replay
+ Older executions replay
 their recorded routing; an already-created clarification keeps its answer path.
 
 An unusable-output stop reaches the human gate only after both a session-resume
@@ -6060,10 +6478,7 @@ it has three parts, plus a fourth on the concern-triage stop:
   fact block), because a composed cause leads with its point; the
   **last** non-empty line when the exit handed over captured output,
   because that is where a stop states its conclusion. This is
-  `gate_reason`, and it is the part that renders: the TUI's
-  `Human review:` row, the web detail page's gate line, `hashd show`'s
-  line under the last run, and `hashd show --json`'s
-  `last_run.gate_reason` for the non-TTY reader. When the stopped
+  `gate_reason`, and it is the part every read shows. When the stopped
   micro-commit's latest test stage found that a configured gate
   command's script or executable no longer exists, that cause (naming
   the config key) takes the kind's place, and the record's next steps
@@ -6076,11 +6491,7 @@ it has three parts, plus a fourth on the concern-triage stop:
   or the OS exec's report) that the run's PATH does not hold.
 - The agent's **full text** — durable on the run row and in the cycle's
   stage note, folded the way a stage failure folds (kind, then the
-  agent's words, then the next steps under `Suggestions:`). How much of
-  it renders depends on the stage status the stop records, which each
-  stop chooses for itself: `hashd show` cuts a stage note to a 50-byte
-  preview either way, and the TUI expands a note only for a stage
-  recorded `failed`. The exhausted ladder records `failed` — the stage did fail — so its diagnosis and its `hashd log` pointer still render
+  agent's words, then the next steps under `Suggestions:`). The exhausted ladder records `failed` — the stage did fail — so its diagnosis and its `hashd log` pointer still render
   there. The bare block records `blocked`, because nothing broke, and
   its text is the part still waiting on a renderer: that is
   **STORY-0004**, and this landing keeps the durable record and the
@@ -6144,7 +6555,7 @@ an unavailable sidecar cannot establish that an execution is orphaned.
 | Reset | Confirm closure, re-validate, reset to baseline and retain the reset plan; await explicit run | Confirm absence, then the same reset |
 | Replan | Confirm closure, re-validate, reset to baseline and story skeleton; await explicit run | Confirm absence, then the same preparation |
 | Close / reopen | Confirm closure before committing close or removing artifacts; a later reopen must have no old singleton owner | Confirm absence before close; preserve the branch when reopen is intended |
-| Run / retry | Refuse: approve or reject is the continuation | Refuse: approve or reject performs recovery with the correct gate meaning |
+| Run / retry | Refuse at a review park: approve or reject is the continuation; at an agent stop Go is the continuation, through the release | Refuse at a review park: approve or reject performs recovery with the correct gate meaning; at an agent stop Go performs that recovery |
 
 Outside a merge-gate stop, rejection at an agent stop targets the **next undone plan commit**, including
 after skip. The latest review can belong to a previous commit in the same
@@ -6154,14 +6565,12 @@ the signal or dispatch input. Review-gate rejection uses the same selection,
 including after skip.
 Deduplication only counts guidance visible to the receiving run: an orphan
 continuation gets a fresh row when an earlier run consumed the same ruling.
-CLI Actions and Next Steps, TUI bindings and command-palette
-handlers, Web buttons and add-commit responses must not recommend a new
-run while the human gate remains open, including stops with a failed stage.
+Nothing recommends a new run while the human gate remains open, including stops with a failed stage.
 A requested Git reset that fails after starting reports failure and possible
 partial reset; continuation is not dispatched as though it succeeded.
 
 A delivered decision freezes structural edits until the runner claims its
-continuation. The existing `approving`/`rejecting` transitional marker has no
+continuation. The `approving`/`rejecting` transitional marker has no
 display expiry in this interval; a queued signal does not expire with the UI.
 The one exception is a merge-gate stop's reject: its FIX, its
 `microcommit_added` and `plan_changed` records and an expiring `rejecting`
@@ -6185,7 +6594,7 @@ Both gates schedule their resume activity with cancellation acknowledgement
 required and the shared heartbeat ticker enabled. On a recovery cancellation,
 the workflow waits for that activity to return before reporting closure; this
 includes a rejected-work Git reset that is still stopping. The heartbeat bound
-uses the existing quick-activity deadline, and the recovery closure budget is
+uses the quick-activity deadline, and the recovery closure budget is
 unchanged: if stopping takes longer, recovery refuses without touching the
 plan or worktree and can be retried once the activity has stopped.
 Reset and replan can cancel a pending handoff, and close remains available;
@@ -6258,8 +6667,7 @@ fresh run, so retirement ends the old row. Dispatch failure rolls back both row
 and stage in either recovery path.
 
 Retirement clears status and `blocked_reason`, but `gate_reason` remains
-in the data JSON. `hashd show` and the TUI therefore render it according to
-the workstream's stage, not merely the stored row.
+in the data JSON. It is therefore read with the workstream's stage, not from the stored row alone.
 
 `POST /workstreams/{id}/open` moves the workstream `closed` /
 `closed_no_changes` -> `active` through `fsm.TransitionWorkstream`
@@ -6452,27 +6860,11 @@ Stages without sub-FSM (light operator-decision stages):
 
 Sub-FSM transitions are **code-driven**, not operator-driven. Macro FSM transitions are operator-driven (or auto-fire on macro-stage completion). Both layers have validated transitions.
 
-#### Display convention
-
-Operator-facing displays combine the three fields:
-
-```
-implementing / running (review)        — workstream running, currently in review substage
-implementing / blocked (blocked_clq_at_select) — waiting for clarification answers
-implementing / failed (test)           — last run failed at test substage
-resolving / running                    — conflict-resolution workflow active
-merge_test_failed / blocked            — post-rebase merge test failed; add a FIX commit, retry merge, or close
-ready_to_merge / idle                  — approved, waiting for operator merge
-merged / done                          — terminal
-```
-
-`hashd list`, the TUI and the Web name the running sub-stage in parentheses the same way while a story runs -- `Implementing / Running (lint)`, `Implementing / Running (test)` -- and a wait or an unexpired transitional status takes its place. `merge_test_failed` reads "Merge Gate Failed": a lint failure and a test failure at the merge gate both land there, and the failure's title names which (`Merge gate lint failed`, `Merge gate tests failed`).
-
 #### Timeouts
 
 The bounds below are the substage slice of the whole set; **Deadline inventory** under the Execution Model enumerates every bound that stops work while it runs or holds a failure back before it is reported, with the setting that moves each one.
 
-Substage timeouts have one effective settings source. Stages with an in-process primary timeout use `stages.<name>.timeout`, resolved by `defaults.yaml < system config < project config`; housekeeping derives their failsafe threshold as the effective `stages.<name>.timeout` plus `stagetimeout.OrphanReapMarginSeconds` (one housekeeping sweep interval). Runner-only substages live in `runner_stages.<name>.timeout`, resolved by the same `defaults.yaml < system config < project config` layers. Like `stages.<name>.timeout`, the timeout of each substage the shipped table declares is set with `hashd project config set runner_stages.<name>.timeout <value>` (or `hashd config set` for the system layer) and cleared with the matching `reset`; the write accepts seconds or a duration (stored as whole seconds, rounded up), 0 or `NA` (stored as 0), or `config`, and refuses anything else. A value already written in either config.yaml reads and resets the same way. Each runner-only entry is one of:
+Substage timeouts have one effective settings source. Stages with an in-process primary timeout use `stages.<name>.timeout`, resolved by `defaults.yaml < system config < project config`; housekeeping derives their failsafe threshold as the effective `stages.<name>.timeout` plus `stagetimeout.OrphanReapMarginSeconds` (one housekeeping sweep interval). Runner-only substages live in `runner_stages.<name>.timeout`, resolved by the same `defaults.yaml < system config < project config` layers. Each runner-only entry is one of:
 
 - A duration string: `"300s"`, `"10m"`, `"1h"` — see `server/internal/duration`.
 - `"NA"` — no timeout (idle / operator-paced / pure-logic substages); housekeeping skips entirely.
@@ -6501,6 +6893,7 @@ Substage timeouts have one effective settings source. Stages with an in-process 
 | `merge_gate_rerun` | the `merge_gate` row | a judge-requested re-run of a merge-gate verification has no row of its own and is reaped at the `merge_gate` threshold, margin included |
 | `merge_gate_lint` | the `merge_gate` row | the merge gate's lint check has no row of its own and is reaped at the `merge_gate` threshold, margin included |
 | `final_review` | `max(stages.final_review.timeout, ReviewFloorSeconds) + 300s` | stage default 1200s; the 3600s review floor makes the default failsafe 3900s |
+| `qa_verification` | the `final_review` row | the QA evidence step runs the final reviewer under final review's settings and has no row of its own |
 
 **Commit supervision.** Each new cycle snapshots
 `runner_stages.commit.timeout` once. A positive duration bounds staging,
@@ -6516,13 +6909,9 @@ bound and housekeeping skips the substage. Commit has no unbounded fallback:
 without an in-process budget it still stops at the fixed 180s activity limit,
 reported against the cycle's options rather than a setting the operator can
 raise. `ResolveCommitStageTimeout` rejects `NA`, empty and non-positive
-values with a Diagnostic naming the key. The key is set with
-`hashd project config set runner_stages.commit.timeout <value>` (or
-`hashd config set`) and cleared with the matching `reset`; that write accepts a
-duration, 0 or `NA`, or `config`, the grammar every `runner_stages` row
-takes. Unlimited-duration supervision is unsupported.
+values with a Diagnostic naming the key.
 
-Git commands run in their own process group. Cancellation sends SIGTERM; the existing five-second pipe/shutdown allowance bounds waiting, and remaining group members receive SIGKILL on exit. This preserves hooks and user files; no lock is removed. Captured commit-failure output is retained as captured in the existing story/run transcript before cancellation is propagated. These are ordinary cancellation and process-group cleanup guarantees, not proof of complete cleanup after server death or of ownership of deliberately detached children. Interrupted attribution recovery remains a separate contract.
+Git commands run in their own process group. Cancellation sends SIGTERM; the five-second pipe/shutdown allowance bounds waiting, and remaining group members receive SIGKILL on exit. This preserves hooks and user files; no lock is removed. Captured commit-failure output is retained as captured in the existing story/run transcript before cancellation is propagated. These are ordinary cancellation and process-group cleanup guarantees, not proof of complete cleanup after server death or of ownership of deliberately detached children. Interrupted attribution recovery remains a separate contract.
 
 **Activity timeouts.** Each runner agent substage is a Temporal activity. Its
 effective timeout maps to `StartToCloseTimeout` with a 60s margin; gate stages
@@ -6552,7 +6941,7 @@ one-shot work:
   `awaitDelivered` (or `awaitDeliveredWith`, for resolve's forced-cancel
   wait) records `delivery_missed` and `stage_retried`, then re-dispatches the
   same input once; an entered attempt, a second miss and every other failure
-  end as before.
+  end.
   RunProjectDescribe and the forge sign-in steps are not delivered legs
   (a sign-in's lost dispatch ends as a visible failure its person retries).
 - The plan writers, breakdown and partial_breakdown, keep one Temporal
@@ -6560,7 +6949,7 @@ one-shot work:
   only. The `stage_interrupted` and `stage_retried` timeline rows land first,
   then the run re-dispatches the same input in recovery mode. Each breakdown
   invocation gets its own retry. A second loss, and every other error, fails
-  the run as before. The retry cannot bypass the plan-review gate. For
+  the run. The retry cannot bypass the plan-review gate. For
   breakdown, the plan, the answered guidance and the park land in one
   transaction, and recovery adopts a park this run made rather than re-running
   a populated plan's skip. Partial breakdown commits its splice before its
@@ -6575,25 +6964,22 @@ Agent outcomes normally return data with a nil error and never trigger activity
 retries; only non-nil infrastructure errors do. Review's marked outcome errors
 are the explicit exception to the nil-error convention, not to the no-retry rule.
 
-Housekeeping applies the runner-substage failsafe only to an orphaned stamp
-whose run workflow has closed. `temporalRunnerAlive` fails alive; an open
-workflow retains its server-side activity timeout. Coarse flow-owned
-merging/provisioning labels, which run inside one activity, always receive the
-housekeeping failsafe.
+**One timeout, one event.** The run's own activities catch a stage's timeout
+first and write one `stage_timeout`; the activity's StartToClose bound covers an
+activity that was killed. Housekeeping is the failsafe for what neither catches:
+an orphaned stamp whose run workflow has closed (`temporalRunnerAlive` fails
+alive), and the coarse merging and provisioning labels, which run inside one
+activity. It writes the same event unless one exists since the stage was
+entered, marks the latest run failed and records that failure, for a
+runner-owned stamp in one transaction under the run-closing predicate (see
+**Run close**). The entry time is the newest `stage_changed` event for the
+current `runner_stage`; no column holds it.
 
-**Convention.** The substage-timeout convention -- "this substage timed out" -- has two legs sharing one events-table sentinel: the in-process leg `runflow.RecordInProcessSubstageTimeout` (`server/internal/runflow/timeout.go`), called by the runner activities' own timeout handlers, and the `housekeeping` sweep's failsafe leg (`failSubstageTimeout` in `server/internal/api/housekeeping.go`). The convention emits one `StageTimeout` typed event per substage entry; the housekeeping leg additionally marks the latest run failed and emits the run-failed event -- for a runner-owned stamp as one transaction under the run-closing predicate (see **Run close**) -- and a separate housekeeping step runs the engine-state janitor (below).
-
-**Idempotency.** The convention queries the events table for an existing `stage_timeout` event since the most recent `stage_changed` event entering the current runner_stage. If found, it returns early. The `housekeeping` sweep (a Temporal Schedule firing every 5 minutes) therefore cannot generate duplicate events for a workstream whose in-process timeout already fired.
-
-**Failsafe vs primary.** In-process timeouts are the PRIMARY mechanism — the runner activities catch their own subprocess/agent timeouts the moment they fire and produce the same StageTimeout event the housekeeping sweep would produce, and Temporal's per-activity StartToCloseTimeout backstops a killed activity server-side. Housekeeping is the FAILSAFE for what neither catches: an orphaned substage stamp whose run workflow has closed, and the coarse flow-owned labels (merging / provisioning).
-
-**Time-in-substage** is derived from the events table — the most recent `stage_changed` event for the workstream whose `stage` matches the current `runner_stage` is the entry timestamp. No `runner_stage_entered_at` schema column; the events table is the source of truth.
-
-**Workstream `runtime_status`** reflects timeout failures naturally via `last_run.status='failed'` (set by the runner's own failure handling, or by the housekeeping convention path when the runner is dead). The `runtime_status` field reads from `last_run.status`, so a timed-out workstream surfaces as `failed` to UIs without any extra plumbing.
-
-**Story FSM stays put.** Timeout failures bubble up at the workstream level via `runtime_status`. The story's macro FSM does not transition on a workstream substage timeout; the operator decides whether to retry, reset, or abandon the workstream.
-
-**Automatic cleanup boundary.** The janitor (below) cancels drifted executions and prunes closed histories, but does not auto-rewind the workstream's macro FSM, free the worktree, or close the workstream. The operator drives the recovery decision via `hashd run --retry`, `hashd reset`, or `hashd close`. Its one automatic recovery is an unfinished post-merge archive, re-run or escalated once per recorded failure ([Unfinished archive](#unfinished-archive), **Janitor rule**).
+A timed-out workstream reads `failed` through `last_run.status`. Neither it nor
+its story changes stage, and nothing is rewound, freed or closed: a person
+retries, resets or closes. The sweep's one automatic recovery is an unfinished
+post-merge archive, re-run or escalated once per recorded failure ([Unfinished
+archive](#unfinished-archive), **Janitor rule**).
 
 **Engine-state janitor.** Every 5 minutes, per-project housekeeping reconciles
 the re-derivable `temporal.db` against the FSM through `sweepZombieWorkflows`
@@ -6659,8 +7045,7 @@ logs such as task-processing and poll failures.
 
 Two failures within two minutes open an incident and emit one system-scoped
 `engine_degraded` event carrying the incident's Diagnostic (source
-`engine.health`), which every surface renders instead of composing its own
-text. Its title follows the incident's first recorded failure: a timeout reads
+`engine.health`). Its title follows the incident's first recorded failure: a timeout reads
 "Temporal is answering slowly; status reads are late", anything else (a refused
 connection, a worker poll failure) reads "Temporal is not answering; status
 reads are failing". The explanation gives the failure count and the span from
@@ -6672,9 +7057,7 @@ closes the incident with `engine_recovered`, including outage duration,
 per-source failure counts and a summary sentence: "Temporal answering again
 after Ns; N probes had timed out" (or "had failed", noting how many of them
 timed out). These projectless events are durable in the ops-root events store
-and broadcast over SSE to all subscribers, regardless of project filter. The
-TUI footer shows `status reads late` while open; `hashd status` and
-`hashd doctor` list the last 7 days of incident events.
+and broadcast over SSE to all subscribers, regardless of project filter.
 
 Separately, SIGTERM-to-SIGKILL escalation for an agent subprocess emits a
 project-scoped `agent_killed` event through
@@ -6711,7 +7094,7 @@ cleans up its own claim and never another's. Expiry reaps a crashed one.
 While a `dispatching` claim is unsettled (`fsm.DispatchUnsettled`), competing
 operator actions are withheld in `available_actions` and refused at admission:
 no open workflow yet does not prove that nothing owns the workstream. Parked
-Approve/Reject at `awaiting_human_review` keep their existing continuation path
+Approve/Reject at `awaiting_human_review` keep their continuation path
 while the old progress marker clears. Workstream detail, snapshot, list and
 dashboard reads succeed during this normal interval and serve the transitional
 status as `starting`; real activity-probe failures still fail the read, and the
@@ -6723,13 +7106,23 @@ or merge is wedged still has a route out.
 
 | Operation | Current effect and boundary |
 |---|---|
-| Approve / reject | Decide at the human gate. An agent-stop approval retries implementation; it does not approve the stopped diff for commit. Review rejection carries selected findings and authoritative human guidance. `hashd approve -f/--feedback` carries the approval's own guidance: it is appended to the workstream's standing directives before the gates that resume per-commit work continue, it is the reason each `approve` ruling records at a final review with findings open, and an approval with nothing to attach it to (a story's own approval, a final review with no finding open) is refused with nothing recorded. |
-| Approve / reject at a merge-gate stop | Approve re-runs the merge gate. Reject always appends one FIX carrying the operator's feedback; findings selection (`--findings-file`, `--include-forge`, `--no-local-findings`, `--no-forge-findings`, `--exclude-finding`) and `--reset` are refused, and no guidance row is written. |
+| Approve / reject | Decide at the human gate. At an agent stop Go (`hashd run`) takes approve's place: it releases the park to retry the stopped work and commits nothing; approve is offered only at the review park (the `review_park` and `agent_stop_park` guards, off the run row's park kind, where a kind that cannot be read takes Go). Review rejection carries selected findings and authoritative human guidance. `hashd approve -f/--feedback` carries the approval's own guidance: it is appended to the workstream's standing directives before the gates that resume per-commit work continue, it is the reason each `approve` ruling records at a final review with findings open, and an approval with nothing to attach it to (a story's own approval, a final review with no finding open) is refused with nothing recorded. |
+| Go / reject at a merge-gate stop | Go (`hashd run`) re-runs the merge gate; approve is not offered there. Reject always appends one FIX carrying the operator's feedback; findings selection (`--findings-file`, `--include-forge`, `--no-local-findings`, `--no-forge-findings`, `--exclude-finding`) and `--reset` are refused, and no guidance row is written. |
 | Reset / replan | Structural operations: respect busy guards, confirm closure of a parked execution, re-validate, then reset to baseline. Reset retains the plan; replan regenerates on the next explicit run. A partial replan (`from_commit`) rewinds to before its boundary instead, keeps the earlier commits and the plan with the tail unmarked, and the next explicit run regenerates the boundary and every later entry. |
-| Run / retry | Resume eligible work under its current state and evidence. A human gate requires approve/reject rather than a new run; retry does not bypass a pending decision. |
-| Answer | Record the human ruling and follow the entity's clarification continuation. Answer persistence and dispatch ordering are specified under [Questions and Answers](#questions-and-answers) and [Question & Answer Commands](#question--answer-commands). |
+| Run / retry | Resume eligible work under its current state and evidence. A review park requires approve/reject rather than a new run; at an agent stop Go releases the park instead of starting a run, carrying no guidance (reject carries it); retry does not bypass a pending decision. |
+| Answer | Record the human ruling and follow the entity's clarification continuation. Answer persistence and dispatch ordering are specified under [Questions and Answers](#questions-and-answers). |
 | Rebase | The rebasing stage: rebase the story's branch onto the base it recorded on a working branch, on its runner, and land it pushed with lease first when origin has it. Offered only while no step runs; at its conflict, AI resolve, Go (from a fix by hand) or cancel; see **Rebase** below. |
 | Close / reopen / remove | Close confirms execution closure before terminal state and worktree removal. Reopen moves `closed` / `closed_no_changes` -> `active` through `fsm.TransitionWorkstream` and does not revive an old singleton owner. Remove confirms its workflows stopped, refuses an agent still flushing or a project docs writer, and deletes its records atomically while preserving stories, other workstreams and the lineage of merged work. |
+
+**What a reject or feedback will do.** The `reject` row's note comes from the
+decision the reject route takes (`withRejectScope`): at a merge-gate stop it
+appends one FIX and the run re-runs the merge gate; on a finished plan
+(`active`, `ready_to_merge`) it appends a FIX from the selected final-review
+findings and the guidance; at `pr_open` / `pr_approved` the same, with the PR
+kept open; otherwise it names the next undone micro-commit the run retries with
+the guidance, appending no FIX. Feedback appends to the standing directives later
+agent stages read, retrying nothing and adding no FIX; while a review judge's
+verdict gate stands, sending it resolves the ruling.
 
 **Reopen.** `POST /workstreams/{id}/open` (`hashd open`) first checks whether
 `<id>` is a story form (`ResolveStoryRef`, with fuzzy suggestions from the
@@ -6746,11 +7139,13 @@ its requirement), the story is an Arc, the story is an Arc child whose Arc
 (`arc_number`) is terminal or `abandoning`, or `abandoned_from` is unrecorded
 and cannot be derived from prior `story_changed` lifecycle history (no target
 position is guessed). When the story still owns a retained closed
-workstream (`GetWorkstreamForProjectStory` by `story_number`), if the
-workstream has `pr_number`, reopen reads the PR once before
+workstream (`GetWorkstreamForProjectStory` by `story_number`), reopen uses
+`last_commit_sha` when set. Otherwise it follows the latest tracked commit
+through recorded branch rewrites in order, counting a discard only when
+confirmed. With no recorded commit it uses `base_sha`.
+If the workstream has `pr_number`, reopen reads the PR once before
 `LockProjectLifecycle` through `ForgeFor` (`story.UserID`) and `GetPRStatus`:
-an open PR whose head equals the recorded revision (`last_commit_sha`, or
-`base_sha` when no commit is recorded) is kept untouched and named in the
+an open PR whose head equals the recorded revision is kept untouched and named in the
 response (`pr_number`, `pr_url`, `pr_state`); a merged PR refuses
 (`open.pr_merged`) naming the merged PR and explaining that the work already
 landed outside this story so the story stays abandoned; a
@@ -6807,7 +7202,7 @@ through `startAcceptedLaneStory`. Restoring to `queued` renews
 `drafting_started` and dispatches planning after commit; a refused dispatch is
 recorded through `storydeps.RecordDispatchFailure` and reported in the
 response. A restored `pending` story whose prerequisites are already met is
-released by the existing `RecoverStrandedPendingStories` sweep.
+released by the `RecoverStrandedPendingStories` sweep.
 
 On the workstream path, `POST /workstreams/{id}/open` validates the state,
 branch and staleness gate, then moves the workstream
@@ -6829,12 +7224,9 @@ parked at a restart hold, rechecking a base whose tests were failing, or
 retrying a judge ("Go retries the <judge> judge if the branch is unchanged
 since the stop."; see Judge-failure stop).
 Available is not a guarantee: agent and credential preflight, the baseline
-recheck and the workflow singleton decide at the press. Story Detail (TUI and
-Web) gates an implementing story's Go on this row alone, never on the
-workstream's stage or runtime, and withdraws Go when its read of the workstream
-fails.
+recheck and the workflow singleton decide at the press.
 
-**Rebase.** `hashd rebase <story> [-y]` (TUI `B`, Web "Rebase") moves the
+**Rebase.** It moves the
 story's branch onto the base branch the story recorded when it started --
 `base_branch`, never the project's current default -- on whichever runner
 holds the story; the local runner and a remote one run the same `story_rebase`
@@ -6860,7 +7252,7 @@ forward; `rebasing` itself is refused (one rebase at a time). The CLI
 confirms first and, without a terminal, refuses unless `-y` is given. A
 forge_autocomplete PR's auto-merge is withdrawn before the stage is entered.
 
-- The rebase runs on the story branch in its existing runner-owned checkout,
+- The rebase runs on the story branch in its runner-owned checkout,
   preserving setup artifacts and its code-index identity. Before changing
   anything it records the original tip under `refs/hashd-rebase/<workstream>/`.
   Uncommitted work -- staged, unstaged and untracked nonignored files -- then
@@ -6880,9 +7272,9 @@ forge_autocomplete PR's auto-merge is withdrawn before the stage is entered.
   moved is kept, including carried uncommitted work. Its recorded base follows
   the landing, and a fresh rebase continues through the same admission and gates.
   At most ten consecutive refusals continue; the eleventh keeps the work and
-  stops for a person. AI-resolved work uses the existing AI conflict path on the
+  stops for a person. AI-resolved work uses the AI conflict path on the
   successor; a hand-resolved conflict still waits for a person. A known ordinary
-  push refusal retains the existing undo behavior. An uncertain push keeps its
+  push refusal retains the undo behavior. An uncertain push keeps its
   evidence for recovery, which never pushes. The server accepts the landing,
   return state, continuation ordinal and notice together before active refs go.
 - A conflict with build-owned paths only is healed: with a WIP commit, each
@@ -6890,11 +7282,9 @@ forge_autocomplete PR's auto-merge is withdrawn before the stage is entered.
   regenerates them, behind the merge gate's drift check; without, as a
   publish heals. Any other conflict stops the stage, waiting: git's rebase is
   left stopped on it in the working checkout, and the stage reads `blocked`.
-  The operator may fix the files there by hand and say Go (`hashd run <story>`,
-  TUI `G`, Web "go": `rebase_continue`) -- refused, naming them, while a
+  The operator may fix the files there by hand and say Go (`rebase_continue`) -- refused, naming them, while a
   conflicted path is unmerged or holds a conflict marker -- or resolve it with
-  the conflict agent (`hashd rebase <story> --ai-resolve`, TUI `i`, Web "AI
-  resolve": `rebase_resolve`). The agent resolves cross-file integration changes, stages the work, and
+  the conflict agent (`rebase_resolve`). The agent resolves cross-file integration changes, stages the work, and
   continues the rebase to completion. With uncommitted work it keeps the WIP
   commit as the last commit, alone, and leaves regeneration to the next normal
   commit. Failed or interrupted AI resolutions abort the rebase. An AI retry
@@ -6930,7 +7320,7 @@ forge_autocomplete PR's auto-merge is withdrawn before the stage is entered.
   `carry_uncommitted_unwind`. Durable checkpoints let retries finish an
   interrupted landing, and a `landed` ref survives until the workflow records
   the new base and acknowledges the outcome.
-- Undo (`hashd cancel <story>`, TUI `x`, Web "cancel rebase") aborts the owned
+- Undo (`hashd cancel <story>`) aborts the owned
   Git rebase and restores the pre-rebase tip with the work uncommitted: the
   checkout's files and index are put back to the WIP commit's tree (no write
   when the branch still stands on the WIP commit), and the branch moves back
@@ -6940,7 +7330,7 @@ forge_autocomplete PR's auto-merge is withdrawn before the stage is entered.
   recovery refs and stops until origin confirms the old or proposed tip.
   Recovery accepts known restoration checkpoints; unknown later edits are kept
   and reported, not overwritten. A failed undo leaves the story at `rebasing`.
-  Close and abandoned workflows retain their existing undo-first behavior.
+
   Other stages recover an unfinished rebase before working, including an owned
   detached Git rebase or an interrupted branch movement on the same runner.
   A landing whose new base the server has not recorded still stops other stages
@@ -6956,7 +7346,7 @@ forge_autocomplete PR's auto-merge is withdrawn before the stage is entered.
 - The ops root's move (M029) and the local runner's storage move (M030) each
   count a story at `rebasing` as open work, its workflow open or gone.
 - Moving a story from an offline, unfenced runner can end its own run when it has acknowledged a boundary between stages or when its open work belongs to the departing placement. An attempt the old runner started without reporting a result does not hold this move, before or after the stage deadline: the move ends it, and the runner's later result is refused as fenced. The move names the unfinished micro-commit and asks before discarding it. The old checkout's uncommitted edits and session stay behind. The move closes the exact run, retires its context and makes the old attempt stale. Go starts a fresh run on the destination from published work or the recorded base. A parked published decision stays on the workstream.
-- A story at `rebasing` is not moved to another runner, nor rebuilt in place by a confirmed move to its own runner, until its rebase is published or cancelled: until it lands, the rebased branch and any conflict resolution exist only in its checkout on its current runner. The move (`hashd story runner set`, TUI `p`, Web `runner…`) is refused `placement.rebase_unpublished` and changes nothing; its help names how to publish (wait for a running rebase to land, `hashd rebase <story> --ai-resolve`, Go after a fix by hand, or the continuing action its standing record names) or cancel (`hashd cancel <story>`).
+- A story at `rebasing` is not moved to another runner, nor rebuilt in place by a confirmed move to its own runner, until its rebase is published or cancelled: until it lands, the rebased branch and any conflict resolution exist only in its checkout on its current runner. The move is refused `placement.rebase_unpublished` and changes nothing; its help names how to publish (wait for a running rebase to land, `hashd rebase <story> --ai-resolve`, Go after a fix by hand, or the continuing action its standing record names) or cancel (`hashd cancel <story>`).
 - A story not at `rebasing` whose base-moved rebase resolution is kept on its current placement (an outstanding `refused_base_moved` landing with `continue_with: rebase`, not yet `fulfilled` or discarded, recorded on its current runner and placement epoch) is refused `placement.confirm_discard` on an unconfirmed move to another runner (`confirm_discard` / `-y` not set). The refusal is judged under the move's write lock right after the `rebasing` check and changes nothing; its help names "Rebase again" (`hashd rebase <story> -y`) to keep the resolution and continue from it on that runner when connected, or a confirmed move to another runner (`hashd story runner set <story> <runner> --yes`) to discard it. An unconfirmed move to the runner the story is already on stays a no-op; a confirmed move to that same runner is refused `placement.rebase_same_runner` under the same write lock and changes nothing (placement, epoch, checkout, landing record and standing stop stay untouched, and no placement event is recorded), because a move to the runner the story is already on rebuilds nothing and cannot discard the resolution there, with help to keep it via "Rebase again" (`hashd rebase <story> -y`) or discard it by moving to another runner with `--yes`. Only a confirmed move to another runner discards the kept resolution and retires its landing record in the same write transaction, never as a publication, and records a `story_rebase` `discarded` (`operation_discarded`) notice in that transaction (published after commit) that replaces the base-moved stop and names the full resolved commit and the runner it was on, so a later `hashd rebase` starts fresh from the destination's checkout and later publications do not mark the discarded record `fulfilled`.
 
 Story-rebase outcomes on the standing record (`story_rebase` operation
@@ -6969,7 +7359,7 @@ results, read as **Stopped-operation records** describes):
 | Returned refused landing: `failed` | from the landing step's refusal, recorded again by the return | as the returned rebase | as the returned rebase |
 | Returned push refused for a reason other than the base moving: `failed` | from the push's refusal, recorded again by the return | as the returned rebase | as the returned rebase |
 | Returned interruption: `failed`, "rebase was interrupted before completing" | from the workflow's ending, recorded again by the return | as the returned rebase, the interruption its explanation | as the returned rebase |
-| Returned cancel: `cancelled` (`operation_cancelled`), "rebase was cancelled before completing" | from the person's cancel -- `hashd cancel <story>`, TUI `x`, Web "cancel rebase", one while the rebase waits on a conflict included, or a close that ends the rebase first -- at `rebasing` while the rebase is undone, then recorded again by the return, so it stands at the state the story returned to; a continuation rebase's cancel leaves the unlanded stop in its place | notice, stating that the rebase was cancelled, that the story is back at that state with its branch and uncommitted work as they were before the rebase, and `hashd rebase <story> -y` | a newer `story_rebase` row; never another operation's success, which sweeps faults only |
+| Returned cancel: `cancelled` (`operation_cancelled`), "rebase was cancelled before completing" | from the person's cancel, one while the rebase waits on a conflict included, or a close that ends the rebase first -- at `rebasing` while the rebase is undone, then recorded again by the return, so it stands at the state the story returned to; a continuation rebase's cancel leaves the unlanded stop in its place | notice, stating that the rebase was cancelled, that the story is back at that state with its branch and uncommitted work as they were before the rebase, and `hashd rebase <story> -y` | a newer `story_rebase` row; never another operation's success, which sweeps faults only |
 | Discarded on placement move: `discarded` (`operation_discarded`) | from a confirmed placement move to another runner that discarded a kept base-moved rebase resolution, written in the move's transaction and published after commit so it replaces the base-moved stop | notice, stating that the move discarded the resolved rebase and naming the full resolved commit and the runner it was on | a newer `story_rebase` row; never another operation's success, which sweeps faults only |
 | Conflict waiting: `failed`, the conflict's record | while the rebase waits on a conflict for Go or AI resolve, the story at `rebasing` | error, naming the conflict and how to take it on | a newer `story_rebase` row, such as the next conflict's, the landing, or the stop that ends the rebase |
 | Undo failed: `failed`, `rebase.undo.failed` | from an undo that failed on the runner, the story kept at `rebasing` | error, with `hashd cancel <story>`, which runs the undo again | a newer `story_rebase` row: the landing an undo finishes, or, once the story returns, the stop that ended the rebase, recorded again -- or, with none beneath it, a `returned` row, which reaches neither surface; a newer `succeeded` row of any operation |
@@ -7012,7 +7402,7 @@ retrying the run picks a free name. It does not cancel another workstream's docu
 
 ### Usage-limit failures
 
-An agent call that hits its account usage limit may make one immediate second attempt within its existing attempt budget. If it succeeds, work continues. If it fails, the run ends with the final attempt's error and releases its slot. An operator can switch accounts or agents and use `hashd run` to try again. Account marks are informational. Runs started on this release create no quota timers. When upgrading from a release with reset timers, follow the legacy timer cleanup in [Architecture](docs/ARCHITECTURE.md#failure-catalogue).
+An agent call that hits its account usage limit may make one immediate second attempt within its attempt budget. If it succeeds, work continues. If it fails, the run ends with the final attempt's error and releases its slot. An operator can switch accounts or agents and use `hashd run` to try again. Account marks are informational. Runs started on this release create no quota timers. When upgrading from a release with reset timers, follow the legacy timer cleanup in [Architecture](docs/ARCHITECTURE.md#failure-catalogue).
 
 ### Needs-sign-in failures
 
@@ -7093,7 +7483,7 @@ a closed workstream supersedes it, and `hashd run <ws>` runs it at once.
 
 A finished stage's result and evidence are saved in the runner journal before
 delivery. Transport failures retry the identical uploads and result on the
-existing reconnect schedule, including after runner or server restart. The
+reconnect schedule, including after runner or server restart. The
 execution deadline does not discard finished work. The server's existing
 execution fences still decide acceptance: a stale result cannot advance work,
 and its evidence and refusal remain retained. A non-fencing refusal stays
@@ -7140,7 +7530,7 @@ invocation.
 
 Exactly one is system-invoked: the merge gate, which runs inside the
 runner cycle with nobody asking. The other two are operator-invoked.
-`ai-resolve` is the TUI's `i`, and lands back in `merge_conflicts` when it
+`ai-resolve` lands back in `merge_conflicts` when it
 cannot resolve a conflict; a resolved tree that fails verification is handed
 to a planned FIX at `implementing`, or lands at `merge_test_failed` when none
 is scheduled. A resolved, verified tree whose push fails is a
@@ -7342,6 +7732,8 @@ stateDiagram-v2
     queued --> draft_failed : planning failed before acquisition
     queued --> abandoned : hashd cancel
     drafting --> draft : AI generation complete
+    drafting --> draft : planner proposes another repository (asks)
+    draft --> queued : hashd answer (that question only)
     drafting --> pending : planner identifies unfinished dependencies
     drafting --> draft_failed : AI generation failed
     drafting --> abandoned : hashd cancel (first draft)
@@ -7497,17 +7889,26 @@ the story) and stored nowhere. Nothing depends on it: the story's read, its
   preserves existing dependencies; an explicit empty list removes them.
   An attempt that found unfinished dependencies defers REQS annotation until
   that replan. If the last dependency completes before its result lands, the
-  result still enters `pending` and the existing recovery scan releases it for
+  result still enters `pending` and the recovery scan releases it for
   replan, rather than returning a draft whose anchors were never applied.
 - After a non-Arc draft's own `depends_on` validates, the planner runs one
   sequencing turn in the drafting session (`pm_refine_resume`): asked, with
-  every other open filed story listed -- draft, approved, pending or
-  implementing, each with its criteria and its plan's micro-commits --
-  whether the story should wait for any of them. The answer only adds
+  every other open filed story that does not depend on this story directly or
+  transitively listed -- draft, approved, pending or implementing, each with
+  its criteria and its plan's micro-commits -- whether the story should wait
+  for any of them. The answer only adds
   entries, each with a one-line reason; the combined list is validated
   exactly as a drafted one is. An unreadable or refused answer is fed back
-  to the same session, which revises only that answer while the validated
-  draft stands; a session that cannot carry the turn falls back cold once
+  to the same session in the next sequencing prompt with the complete
+  refused proposal or response (including submitted story references and
+  reasons when available, without truncation), the specific parse or
+  validation failure -- for a cycle returning to this story, naming the
+  offending proposed prerequisite and explaining that it already depends
+  directly or transitively on this story -- and correction guidance. The
+  planner revises only that sequencing answer (removing or fixing offending
+  entries, keeping valid ones, or answering `{"depends_on": []}`) while the
+  validated draft stands and recorded dependencies remain unchanged; a
+  session that cannot carry the turn falls back cold once
   onto the sequencing prompt itself. An added unfinished prerequisite takes
   the deferred path above: the story lands `pending` with no REQS
   annotation, its landing event naming each prerequisite the turn added and
@@ -7515,10 +7916,12 @@ the story) and stored nowhere. Nothing depends on it: the story's read, its
   drafting turn is sequenced again. The landing combines the drafted list
   with the answer again and validates it again; when that refuses the list
   (a prerequisite the answer added has meanwhile come to depend on this
-  story, say), nothing lands and the validated draft goes back to the same
-  session, which revises only the answer within the same attempts -- or
-  redrafts, when the refused entry is one the draft itself names. Arc
-  stories run no sequencing turn.
+  story, say), nothing lands, recorded dependencies remain unchanged, and
+  the validated draft goes back to the same session with that refusal's
+  complete proposal evidence, offending-prerequisite cycle explanation and
+  correction guidance, so the planner revises only the answer within the
+  same attempts -- or redrafts, when the refused entry is one the draft
+  itself names. Arc stories run no sequencing turn.
 - dependency completion moves pending -> queued for a fresh plan against current code;
   the plan's own planning-slot acquisition moves it on to drafting
 - `hashd approve --force STORY-xxx` (`POST /stories/{id}/approve?force=true`,
@@ -7539,21 +7942,27 @@ the story) and stored nowhere. Nothing depends on it: the story's read, its
   take a pending story: the forced write re-checks status, revision,
   clarifications and dependencies in the same transaction as its CAS, and
   records its `story_changed` event there too.
-  The Web Story Detail offers the same acceptance as "accept as written" when
-  the story read's `force_accept` availability row is available, posting the
-  revision the page rendered; with no dependencies it confirms first, and
-  cancel sends nothing. A stale refusal shows the server's reload guidance on
-  the head's error line.
+
 - `hashd story edit STORY-xxx` moves draft -> editing -> draft
 - After a non-Arc edit's reply validates -- and only for a story whose edit
   entered from draft, draft_failed, approved or pending, as its entry
   recorded -- the planner runs one sequencing turn in the editing session
-  (`pm_edit_resume`), exactly as a draft's does: every other open filed
-  story listed, the story's stored `depends_on` as its base, and the same
-  add-only answer with a one-line reason per entry, validated as a drafted
-  list is. An unreadable or refused answer is fed back to the same session,
-  which revises only that answer while the validated edit stands, ahead of
-  every write, so a failed turn leaves REQS untouched. A combined list with
+  (`pm_edit_resume`, or `pm_criterion_return_resume` for a criterion return),
+  exactly as a draft's does: every other open filed
+  story that does not depend on this story directly or transitively listed,
+  the story's stored `depends_on` as its base, and the same add-only answer
+  with a one-line reason per entry, validated as a drafted list is. An
+  unreadable or refused answer is fed back to the same session in the next
+  sequencing prompt with the complete refused proposal or response
+  (including submitted story references and reasons when available, without
+  truncation), the specific parse or validation failure -- naming the
+  offending proposed prerequisite and explaining that it already depends
+  directly or transitively on this story when a cycle returns to it -- and
+  correction guidance. The planner revises only that sequencing answer
+  (removing or fixing offending entries, keeping valid ones, or answering
+  `{"depends_on": []}`) while the validated edit stands, ahead of every
+  write, so a failed turn leaves REQS and recorded dependencies untouched. A
+  combined list with
   an unfinished prerequisite defers the edit's REQS annotation, as a
   waiting draft's is, so the edit never collides with that prerequisite's
   WIP region. The edit's landing combines the stored list with the answer:
@@ -7562,7 +7971,9 @@ the story) and stored nowhere. Nothing depends on it: the story's read, its
   edit returns through, its landing event naming each prerequisite the
   turn added and its reason, and the dependency handoff replans it when its
   prerequisites land. Otherwise it lands where it does today. A landing
-  that refuses the combined list goes back to the same session, as a
+  that refuses the combined list leaves recorded dependencies unchanged and
+  goes back to the same session with the same refused-proposal evidence,
+  offending-prerequisite cycle explanation and correction guidance, as a
   draft's does, with the operator's feedback still carried by the edit.
   Agent edits at Arc review run no sequencing turn.
 - An AI edit or answer entered from `pending` (`hashd story edit`, a bundle
@@ -7582,6 +7993,22 @@ the story) and stored nowhere. Nothing depends on it: the story's read, its
   dependency release or the stranded-pending recovery sweep moves it to
   `queued`, and the replan proceeds from the content the edit left.
 - `hashd run STORY-xxx` moves approved -> implementing (LOCKS story)
+- A draft's reads carry the
+  `approve_and_start` capability row beside `approve`. It is available when
+  the approval would accept the draft now (not park it) and the approved
+  story's start offer would pass: `start_impl`'s guards, the assigned
+  runner being connected, the team license, and the same ownership decision
+  as the approval, which claims the story for its approver. A park, a
+  refused approval or a refused start withholds it with that reason; the
+  `approve` row stays as it was. A replanned draft keeping an open
+  workstream is not offered Go, since its approved run only hands that
+  lane back. `start_impl` still requires an approved
+  story and there is no combined route: Go sends the ordinary approval, with
+  its own confirmations, then reads the story again and sends the ordinary
+  story run, through the base-branch choice, only when that read, started
+  after the approval committed, is approved and offers `start_impl`. That
+  check is the client's, on its own read: `POST /stories/{id}/run` takes no status precondition. The approval stands whenever the run is not sent or is refused. Approve alone stops after the approval, so a PM can hand the
+  story off before anything runs.
 - `hashd merge <ws>` moves implementing -> implemented
 - `hashd close <story>` (`POST /stories/{id}/close`) is one close of three
   kinds, and each says what happens to the story's requirement. Each closes
@@ -7626,12 +8053,7 @@ the story) and stored nowhere. Nothing depends on it: the story's read, its
     auto-merge is withdrawn in that cleanup, not before the close. A forge
     that cannot be reached never undoes or refuses the close: it answers a
     warning naming the PR left open, its auto-merge left set or the branch
-    left pushed, with the steps to finish by hand. The TUI close form, the Web close popovers
-    (story and workstream pages) and the Telegram close button keep their
-    ordinary confirmation; on a read serving
-    `pr_close_confirmation` they ask a second time, naming the PR and
-    saying the close closes it and deletes its pushed branch (or keeps it),
-    and send `confirm_pr_close` only on yes.
+    left pushed, with the steps to finish by hand.
 - `hashd open <story>` (`POST /workstreams/{id}/open`) restores an abandoned
   story with no retained workstream to the lifecycle state mapped from its
   recorded `abandoned_from` (`draft`, `draft_failed`, `pending`, `queued`, or
@@ -7643,7 +8065,7 @@ the story) and stored nowhere. Nothing depends on it: the story's read, its
   `abandoning`, and stories with no recorded `abandoned_from`. A story restored
   to `queued` dispatches planning after commit (recording a refused dispatch
   via `storydeps.RecordDispatchFailure`); a restored `pending` story whose
-  prerequisites are already met is released by the existing stranded-pending
+  prerequisites are already met is released by the stranded-pending
   sweep.
 - `hashd close <ws>` unlocks story (returns to approved)
 - `hashd story clone STORY-xxx` creates editable copy of locked story
@@ -7690,8 +8112,46 @@ references, with its settings in the project.
 The story read's `connector_links.trackers` carries each tracker's link state
 and whether link and unlink are allowed, with the reason when not;
 `available_actions` has one plain row for each, `link_tracker_story` and
-`unlink_tracker_story`. The TUI's `t` opens one Tracker menu (open, unlink,
-link) from that list, and the Web Overview shows one quiet line per tracker.
+`unlink_tracker_story`.
+
+**Outstanding tracker notes.** Every unresolved failed or unconfirmed note from
+every grouped `story_note` `operation_result` (including previously recorded
+rows) is exposed on `GET /stories/{id}` (and `GET /stories/{ref}/show`) in
+`outstanding_notes` with a stable individual identity (`<event_id>:<note_index>`),
+destination (`connector`, `connection_id`, `resource_id`, `item_ref`), complete
+body, failure reason, and `unconfirmed` flag. `available_actions` carries
+`dismiss_story_notes`, available to an authorized writer whenever at least one
+outstanding note exists (withheld while the story is `abandoning`, when none
+remain, or when ownership refuses changes). `hashd story note dismiss <story>
+[--item <ref>]` calls synchronous `POST /stories/{id}/notes/dismiss`, accepting
+mutually exclusive `note_id` (one exact note) or `item` (every matching note on
+that item, never widening an unmatched selector), or neither (all outstanding
+notes). Dismissal records exact resolved identities in a `story_note` `retired`
+`operation_result` row without modifying original history, affecting siblings,
+unrelated failures, or later occurrences, and performs no external tracker
+write.
+
+`available_actions` also carries `retry_story_notes` under the same refusals,
+withheld as well while a retry for the story is running; the run's close is
+announced with one live `story_changed` frame and no `events` row, so clients
+re-read the row it brings back. Only an explicit
+`hashd story note retry <story> [--item <ref>]` or
+`POST /stories/{id}/notes/retry` retries notes (the same `note_id` / `item` /
+neither selectors and refusals as dismiss). `item` matches a bare item ID across connectors, or `@<connector>:<id>` on that connector only, and every matching note on it; an empty one is refused rather than widened. Retry differs from Dismiss in that it writes to the tracker when a check
+confirms the note is absent; Dismiss only clears notes in hashd. The route
+returns `retry_ids`, the exact identities dispatched, and runs asynchronously
+as the story's
+`storynote-retry:{project}:{number}` workflow, one at a time per story. Each
+selected note is revalidated as still outstanding (a note resolved meanwhile
+is never resent), then checked read-only at its original destination with its
+original author's account: a note already on the tracker is resolved without a
+write, only a check confirming absence permits the one write of the original
+text, and an inconclusive check, a failed write or an unknown outcome keeps the
+note outstanding under its original identity with its current reason. The
+retry records one `story_note` `operation_result` resolving exactly the
+identities it settled; original history and unrelated failures stay, and the
+story's note alert clears only when no outstanding note remains. Nothing is
+retried automatically.
 
 ### Changing an implementing story's requirements
 
@@ -7715,7 +8175,7 @@ throughout (`edit.state_ineligible`), with the full replan as its next step.
 
 ### Content ownership and recovery
 
-Ordinary field/criteria mutations check eligibility, read the current story and save in one database transaction. Compatible updates preserve both changes. Lifecycle changes and their metadata use the same boundary; a retry or recovery derived from an earlier read refuses if that input changed. `pending` and `abandoned` retain their existing ordinary-field eligibility; the table above describes AI edits.
+Ordinary field/criteria mutations check eligibility, read the current story and save in one database transaction. Compatible updates preserve both changes. Lifecycle changes and their metadata use the same boundary; a retry or recovery derived from an earlier read refuses if that input changed. `pending` and `abandoned` retain their ordinary-field eligibility; the table above describes AI edits.
 
 Planning dispatch captures `drafting_started` (initially `created_at`).
 Delayed begin and timeout handling must match that handoff; they cannot adopt
@@ -7747,7 +8207,7 @@ story, expected lifecycle and planning handoff in its transaction, so a late
 result cannot release another story's or retry's claim.
 
 The FSM revokes result permission when leaving the owned stage. Before applying
-REQS, the planner checks ownership under the existing file lock and records
+REQS, the planner checks ownership under the file lock and records
 `content_applying` (the lock directory). The FSM refuses exit while that lock
 is held; its CAS also detects content/ownership changes or a write interval
 starting after the lifecycle read. Git children inherit the lock, so worker
@@ -7776,7 +8236,7 @@ No database transaction spans Git.
 | Normal result / agent refusal / failure | The current execution finalizes atomically, then releases; an old execution cannot release a newer owner or replace its content. A success first waits, outside any transaction and up to the `requirements_lock_wait` bound, for Git descendants still holding its inherited REQS lock, clearing only its own marker under the reacquired lock; if the lock is still held at the bound it keeps ownership and the marker and records the lock-held diagnostic, with edit feedback kept as a dropped edit. A lock that cannot be checked ends the wait at once: ownership, the marker and edit feedback are kept the same way, and the story records the lock's own error as the cause, with no next step. |
 | Cancellation / worker death | Ownership lasts until failure finalization or recovery. A cancellation request alone does not prove activities stopped. A success finalization cancelled before its result lands records on the story, on a context detached from the cancellation and in the same transaction that finds it still owning the story in stage, the lock-held diagnostic when its most recent look found the REQS lock held and otherwise that it was stopped; the story keeps its owner and any requirements-write marker still set. One stopped by its activity deadline records no `operation_result` (an edit still keeps its feedback as a dropped edit, which the fallback's replaces): Temporal discards that leg's outcome and reports a timeout, so the lost-result fallback below records it. A look that finds the lock cannot be checked records the same way: on a context detached from a cancellation that coincides with it, and not once the deadline has expired. Delivery is not exactly once: a record that commits before the leg's response is lost -- its deadline expiring or its worker dying before the body returns -- is followed by the fallback's own. A success leg that ends without recording an outcome -- its worker lost, failing before its body ran, or its body returning an error it did not record -- is failed with that reason only while its execution still owns the story, because a leg declared lost can still land; an edit's feedback is saved with it. While the project-wide REQS lock is held the guard refuses that failure: the story keeps its owner and marker, an edit's feedback is still saved, and the story records the lock-held diagnostic instead. If the lock cannot be checked the guard refuses the same way, and the story records the lost result with the guard's refusal as its cause and no next step, since timeout recovery is refused until the lock can be checked. |
 | Operator cancel (`hashd cancel`) | `POST /stories/{id}/cancel` closes the story's `plan:` or `edit:` run and confirms it closed, then restores the story only when the run holding it closed Canceled, or no run holds it. Cancel wins only until the flow begins to finalize: the execution's REQS write interval stamped, or a finalize leg scheduled; a validated result that has done neither is discarded. Before that the flow waits for its cancelled activities and writes nothing -- no `draft_failed`, failure cause or dropped edit -- and `reqs.CancelStoryContent` restores the story in one write that also revokes the owner: a first draft (entered from `queued`) ends `abandoned`, a retry returns to `draft_failed`, and an edit returns to the status it started from with the recorded data, its dispatch's superseded clarifications back to `pending`. After that point the finalize leg runs to its end, including its dropped-edit writes on ownership loss; cancel changes nothing and reports the status the story reached. A failed or unconfirmed close changes nothing. For a story whose workstream is rebasing, it cancels the rebase. For any other story with a workstream, it checks whether the workstream's `run:`, `merge:` or `resolve:` workflow is open and requests a plain stop through `cancelFlowRun` (unsettled-dispatch check, `admitCancel` -- which refuses under a restart hold -- and archive-cancellation record): a run closes when its running stage stops, and a merge whose merge attempt has begun still lands. When nothing is in flight (or the workflow closes before the cancel lands), the route refuses with 409 (`story.cancel.nothing_in_flight`). |
-| Editing timeout | Housekeeping rechecks the 15-minute clock inside the mutation, refuses an active/unverifiable REQS write, otherwise returns to `draft` (to `pending` for an edit entered from `pending`) and revokes the owner. For an edit from any state it records, in the same write and before the owner goes, a `failed` edit `operation_result` and the feedback the edit's entry recorded (`claim_origin`) as a `timeout` dropped edit, beside the "editing timed out" story change. Scheduled housekeeping itself waits for the PM section; TUI refresh does not perform recovery. |
+| Editing timeout | Housekeeping rechecks the 15-minute clock inside the mutation, refuses an active/unverifiable REQS write, otherwise returns to `draft` (to `pending` for an edit entered from `pending`) and revokes the owner. For an edit from any state it records, in the same write and before the owner goes, a `failed` edit `operation_result` and the feedback the edit's entry recorded (`claim_origin`) as a `timeout` dropped edit, beside the "editing timed out" story change. Scheduled housekeeping itself waits for the PM section. |
 | Planning timeout / dispatch compensation | Recovery checks its inspected row again. An unavailable liveness probe retains the story; with no configured client, recovery may revoke database writes without claiming workflow closure. A parent timing out before its first acquisition may fail `queued`; retries enter `drafting`. |
 | Story-to-workstream claim | Routing must still match the story at the atomic `implementing`/`provisioning` claim. Orphan cleanup follows that claim, outside the transaction; failure uses `provision_error`. |
 | Deferred split / AC amendment | These proposals do not own story content while awaiting a human. Apply validates the saved source anchor and current eligibility inside the mutation; stale proposals preserve the story and saved answers. |
@@ -7823,7 +8283,23 @@ stateDiagram-v2
 **Refused or unconfirmed dependency replans.** A proven dispatch refusal moves
 the child to `draft_failed`, retaining its own error and retry, edit and close
 actions. It does not block planning other stories through `/plan/new`,
-`/plan/quick` or `/plan/claim` (CLI, TUI and web).
+`/plan/quick` or `/plan/claim`.
+
+**Planning from an existing PR.** `pr_ref` on quick planning, on a suggestion claim or on a story edit asks for a PR; `selected_pr` is one the server has confirmed. Quick planning and a claim save the request before dispatch, in the transaction that creates the story; an edit saves nothing until it settles. The dispatched planning workflow confirms it with the story owner's credentials: open, in the story's repository, source branch live on origin, and no existing workstream for it in that repository. Refused, planning fails with that reason and keeps the request for retry. Confirmed, the repository, number, URL and branches are fixed: retries, clarifications, edits, prerequisite waits and approval keep them, a retry refuses changed branches, and no routing or planner advice can redirect them. A request may carry the repository it expects. The server checks it inside the claim's transaction, or for an edit under the project lifecycle lock; a mismatch is refused before anything is written, and it never chooses the repository.
+
+**Claiming a suggestion with a PR.** One transaction files the story, its provenance and the request, and takes the suggestion. Dispatch follows the commit.
+
+- Refused before filing: nothing is written.
+- Dispatch refused: `RevertClaimedSuggestionStory` removes the placeholder story and frees the suggestion.
+- Confirmation refused after dispatch: the claim stands, and the story uses ordinary planning retry.
+
+**Adopting a PR on an existing story.** The server permits it (`adopt_pr`) on a `draft` or `pending` story that is no Arc and has never had a workstream, a removed one included. The story enters `editing` through the ordinary `start_edit`. Feedback edits, answers, replan and reset cannot introduce a PR. Admission takes the project lifecycle lock that Run takes, so one of the two wins and the other is refused. It binds the proposal to the repository's registration, checkout path and origin. Preparation, the REQS write and settlement each check that binding again and refuse if the repository was deleted, re-registered, moved or repointed. The REQS write holds the lifecycle lock, and all three refuse when the lock is taken, so a cancel can join them. Settlement checks once more for a workstream, then writes the confirmed PR and the revised content in one transaction and publishes after the commit. Any other end (failure, cancel, failed dispatch, stale-edit recovery) keeps the previous plan and selection. A story that came from `pending` returns to its prerequisite wait, and its release replans from the new content.
+
+Adopted-story initial planning and subsequent refinement receive the complete existing changes relative to the confirmed PR target branch, even when it differs from the repository default. Server preparation reads the selected PR as the story owner and recovers every omitted diff section with complete per-file forge reads. It discards the first diff to establish both comparison revisions before collecting evidence, then verifies the confirmed target identity and both revisions through a final metadata read. A source push, retarget or target-side comparison revision change during collection refuses planning. The comparison is supplemental starting-state evidence, separate from operator instructions: original requirements and operator decisions remain authoritative, satisfied work is distinguished from outstanding work, and unrelated PR changes imply no new requirements. Retry, interrupted-session resume and cold fallback carry the same complete evidence. An unreadable comparison, inconsistent per-file read, prompt override that omits or alters evidence, or runner input exceeding its hard transfer bound stops the affected stage explicitly through existing planning failure reporting; no partial comparison reaches the planner.
+
+**Adopted PR Run admission and handoff.** Before the first workstream claim, Run rechecks the confirmed repository and canonical PR identity, both branches, open state, same-repository source ownership and the source branch advertised live by origin. The check runs through a dispatched Temporal workflow using the story owner's credentials, outside the claim transaction; its progress and full refusal are durable story events. A changed or ineligible selection creates no workstream and substitutes no branch. The confirmed PR target leads `default_base_branch` and Run's presentation; a conflicting explicit base is refused, regardless of delivery choices or repository defaults.
+
+The serialized claim rechecks exclusive association by repository and PR number, including retained closed associations. Source branches also remain exclusive within the repository, even across different PR numbers. Equal numbers and branch names in different repositories are independent. It records the PR source as `branch`, target as `base_branch`, and `pr_number` and `pr_url` together with the story link and implementing transition, or rolls everything back. This committed row is the durable handoff to the existing run dispatch. Provisioning and execution of a PR-bearing workstream belong to the separate execution story; ordinary stories and existing workstream execution keep their behavior.
 
 A dispatch error alone is not proof: Temporal may already have accepted the
 start. The server fails the child only when a workflow probe confirms nothing
@@ -8002,7 +8478,7 @@ stateDiagram-v2
   implementation start and ready Arc-plan approval. The refusal names the
   questions and `hashd answer <story>` with the project. The computed Arc
   recommendation still shows; the split's `breakdown_proposal` is not a content
-  question. Answer paths, accepted Arc planning and `draft_failed` are unchanged.
+  question.
   The request refuses before writing while the story's `arcproposal` workflow
   is still open or the probe cannot answer, then writes the reservation and
   dispatches. A start Temporal refused, or never attempted, records `failed`
@@ -8360,7 +8836,7 @@ stateDiagram-v2
   ```
 
   **Agent edit at review** (phase `editing`). The existing story edit agent
-  edits the source through the existing route, workflow and PM section:
+  edits the source through the route, workflow and PM section:
   `POST /stories/{id}/edit`, with no proposal binding. The story stays in
   `arc_proposal` throughout and never takes the story `editing` status. The
   route admits it by the held-story rule and the origin status's own
@@ -8372,8 +8848,7 @@ stateDiagram-v2
   fails ends the phase back at `proposal_ready` with the dispatch's
   Diagnostic. The story's `start_edit` row, labelled "Edit source
   requirements", is offered only at `proposal_ready` and withheld with the
-  phase's or the guard's reason elsewhere; the Web UI offers it as that row's
-  control. The CLI form is `hashd story edit <ID> -f <feedback>`. Inside the PM section `RunEditBegin` acquires the reservation
+  phase's or the guard's reason elsewhere. The CLI form is `hashd story edit <ID> -f <feedback>`. Inside the PM section `RunEditBegin` acquires the reservation
   (`AcquireArcProposalSourceEdit`, stamping `editing_started`) with the edit
   stage `arc_proposal`, and prompts the agent with the story as it is, shown
   with the status the operation took it from; a begin that cannot acquire
@@ -8466,8 +8941,7 @@ stateDiagram-v2
   `ArcProposalAwaitDecision` leg (`reqs.RecordArcProposalAwaitingDecision`,
   under the operation's fence). A generation is marked once; a proposal the
   policy decided, an application that stays `applying`, and a fenced or
-  rolled-back write record none. The `story_changed` phase rows are
-  unchanged.
+  rolled-back write record none.
 - **Application** (`applying` -> `approved`): the split application
   (`applyPlanSplitProposalTx`) under the Arc decision binding, its database
   half in one transaction and its REQS scope written after that commits
@@ -8640,11 +9114,7 @@ stateDiagram-v2
   Phase changes publish `story_changed`, so clients reread rather than derive;
   the request publishes its reservation only after the start is answered, so
   the reread it prompts never finds a run that is about to start.
-  The TUI, Web and `hashd show` Arc attention label "Arc draft" is
-  that served `arc_proposal_phase` at `proposal_ready`, with `stale` beside
-  it while `arc_proposal_stale` is true; every other phase shows as
-  `arc_proposal / <runtime> (<phase>)`, followed by
-  ` · <arc_proposal_attempt_kind>` when the served kind is not `initial`.
+
 - `proposal_ready` is the single decision point every mode starts from. The
   planning workflow applies nothing itself and creates no clarification; its
   only mode read is the Autonomous policy leg above.
@@ -8677,7 +9147,7 @@ and their attached children are left unchanged.
 
 An approved Arc is completed by `complete_arc`, whose guards are the one rule:
 every non-abandoned child implemented (`arc_is_complete`) and no prerequisite
-holding the Arc back (`arc_prerequisites_finished`). The operator runs it with
+holding the Arc back (`story_prerequisites_implemented`). The operator runs it with
 `hashd story complete-arc`; the server runs the same transition itself when a
 move can have finished the Arc's work. A draft Arc whose rule already passes
 is first accepted by the server through the `accept` edge, then completed;
@@ -8712,7 +9182,7 @@ stateDiagram-v2
   accepts an unfinished draft Arc.
 - **Draft Arcs.** For a draft Arc the server first moves it draft ->
   accepted through the `accept` edge, judging the rule with `complete_arc`'s
-  own guards and the edge's `story_prerequisites_approvable` inside that
+  own guards and the edge's `story_prerequisites_implemented` inside that
   write, and records `story_changed` (status `approved`, reason "accepted by
   the server to complete the Arc: ..."). It then runs `complete_arc` on the
   approved Arc as below. These are two writes: if the completion fails after
@@ -8783,14 +9253,11 @@ the acting user, timestamp and complete optional reason. Positions use the curre
 actionable working-list order; S-id labels resolve against the complete project
 inventory, including blocked suggestions and rows whose state the server refuses
 (claimed, done or dismissed). Without `-y`, confirmation requires a terminal and
-an affirmative answer before mutation. Claim/show position semantics are unchanged.
+an affirmative answer before mutation.
 
 `hashd plan list --dismissed` lists dismissed suggestions with their stable
 S-id, full title, actor, dismissal timestamp and complete reason, including
-multiline reasons. Dismissed suggestions have no actionable position. The CLI
-fetches the complete dismissed-only REST view (`GET /suggestions?include=dismissed`
-with the project), sorts by numeric S-id descending (newest S-id first,
-regardless of dismissal timestamp), then displays the first 100 by default.
+multiline reasons. Dismissed suggestions have no actionable position.
 `--limit <positive decimal count>` changes that display window;
 `hashd plan list --dismissed --limit all` shows every dismissal. Every result,
 including an empty one, identifies the selected window and total and shows how
@@ -8801,8 +9268,7 @@ or unrepresentable counts and conflicting flags produce Diagnostics. Failed
 delivery or output fails the command rather than reporting partial success.
 
 Suggestions are created by `hashd plan` phase 1 (REQS discovery), or imported
-from a tracker the operator picked from (`POST /suggestions/import`; the TUI
-Plan screen's `i`), and stored in SQLite (`suggestions` table). `origin` says
+from a tracker the operator picked from (`POST /suggestions/import`), and stored in SQLite (`suggestions` table). `origin` says
 which: discovery replaces only its own `available` suggestions, so an imported
 one survives rediscovery. Importing never starts planning -- an imported
 suggestion is claimed like any other, and the claim hands its tracker item to
@@ -8853,13 +9319,7 @@ stateDiagram-v2
 | `in_progress` | Story created, workstream active |
 | `done` | Workstream completed |
 
-In the TUI, suggestions show status indicators:
-- `(planning...)` - cyan, creation in progress
-- `(planning timed out)` - red, can be retried
-- `(in progress)` - yellow, story exists
-- `(done)` - green, completed
-
-**Note on tech tree suggestions:** the tech tree planner (`hashd plan` phase 2) produces a separate, ephemeral artifact class — "tech tree suggestions" — that does NOT enter the `suggestions` table and has no lifecycle states. They live only in server-side in-memory storage, render in the TUI tree visualization, and disappear on the next `hashd plan`. They never cross the agent boundary. See `DAS_PLAN.md > Story Dependencies, Thin Slicing, and the Tech Tree` for details.
+**Note on tech tree suggestions:** the tech tree planner (`hashd plan` phase 2) produces a separate, ephemeral artifact class — "tech tree suggestions" — that does NOT enter the `suggestions` table and has no lifecycle states. They live only in the server's memory and disappear on the next discovery. They never cross the agent boundary. See `DAS_PLAN.md > Story Dependencies, Thin Slicing, and the Tech Tree` for details.
 
 ---
 
@@ -8888,7 +9348,7 @@ Each long-running operation runs as a Temporal workflow under a singleton workfl
 | Workflow | Purpose | Trigger |
 |------|---------|---------|
 | `run:{project}:{ws}` | Execute micro-commit loop | `hashd run` |
-| `plan:{project}:{number}` (legacy `plan:{project}:{story}` until a run started before the move closes) | Create story from suggestion | Plan screen suggestion claim, `hashd plan story`, or `hashd plan bug` |
+| `plan:{project}:{number}` (legacy `plan:{project}:{story}` until a run started before the move closes) | Create a story | A suggestion claim or direct planning |
 | `merge:{project}:{ws}` | Merge to main and archive | `hashd merge` |
 
 The other operations (resolve, edit, docs, discovery, detect, plan-split, add-commit) follow the same singleton-ID pattern;
@@ -8900,7 +9360,9 @@ documentation notes as `storynote:{project}:{number}:{kind}:{occurrence}` and
 delivers its connector event as
 `connectorevent:{project}:{number}:{kind}:{occurrence}`, one run per
 occurrence of the milestone, refused on a second dispatch of that occurrence
-whether the first is still running or has closed. In these story workflow IDs `{number}` is
+whether the first is still running or has closed. A person's retry of a story's
+outstanding notes runs as `storynote-retry:{project}:{number}`, refused while
+one runs and started afresh by a later request once it has closed. In these story workflow IDs `{number}` is
 the story's stored `stories.number` in plain decimal, taken from the loaded
 story record, so every reference to one story dispatches under one ID. PM-artifact mutations additionally serialize through the `pm:{project}` section, and the `housekeeping` sweep fires from a Temporal Schedule every 5 minutes. `hashd project describe --suggest` and `hashd project tech --suggest` dispatch the same way under `pmdescribe:{project}:{target}` (target `description` or `tech`): the CLI POSTs `/projects/{name}/describe` or `/tech`, the server runs the `pm_describe` agent stage server-side, and the CLI renders the result from the `pm_describe_completed` event -- so the agent runs on the server in both local and team mode and the CLI never invokes an agent itself. `hashd directives ai-edit` dispatches the same way under `directivesedit:{project}:{level}` for the global and project levels, and `directivesedit:{project}:workstream:{ws}` for a workstream's (one ai-edit per document at a time): the CLI POSTs `/directives/{level}/ai-edit`, the server sends the pm_edit agent stage to a runner (one chosen for the requester at the global and project levels, the story's assigned runner, as its owner, for a workstream's), the CLI renders the proposal from the `directives_edit_completed` event, and nothing is saved without the operator's explicit confirmation.
 
@@ -8920,6 +9382,14 @@ refusal (`inflight.incomplete`).
 the inventory structurally does not cover (a registry family it never queries, a
 project with no database yet, an entity state it does not classify).
 
+A recorded pause can outlive the engine's workflow history. For an
+`implementing / idle` workstream with no runner or execution claim, live
+agent invocation or listed open execution, an exact `run:` lookup returning
+NotFound leaves the workstream off the board only when the latest run
+matches the newest dispatch ID and holds the pause position Go would
+resume. A later dispatch invalidates that evidence. Restart leaves the
+paused work and its resume position untouched.
+
 A dead merge is reported as already stopped, not as work to wait on. A
 workstream at `merging` whose current merging substage has a stage failure
 recorded since it was last entered (the record half of the dead-merge
@@ -8929,7 +9399,7 @@ listing attributes no other open execution to the workstream, its row and its
 `merge:` / `mergelock:` lines leave `items`, and it is listed under
 `human_stopped` naming the failed stage and `hashd merge <ws> --abort`. A merge
 with a pending activity on either run, or with no recorded stage failure, is
-listed as before. A workstream read that fails fails the inventory; it is never read
+listed. A workstream read that fails fails the inventory; it is never read
 as stopped.
 
 The stop paths (`hashd restart`, `hashd restart server`, `hashd stop`) read
@@ -8972,7 +9442,7 @@ Stopping hashd-server stops its in-server Temporal worker, and every activity it
 | planning, edit, AC amendment (`plan:`, `edit:`, `acamend-apply:`) | acquiring the `pm:{project}` section, where their work starts (sections that wait with a deadline -- housekeeping -- are not held there) |
 | housekeeping | skips its whole tick and records `skipped_held`; the next tick after release is the recovery |
 | story rebase (`rebase:`) | before its first stage on the runner, an undo-only rebase's undo included; before the conflict agent resolves a conflict, or the step the operator's fix continues with; before its undo when its conflict gave the runner slot back; and, on a hold-requested signal only, at a conflict waiting on the operator, whose check asks for no runner slot |
-| PR reopen (`prreopen:`) | before its stage on the runner |
+| PR reopen (`prreopen:`), explicit review dismissal (`prdismissreview:`), Triage findings (`prtriage:`) | before its stage on the runner |
 | merge, resolve, PR create, PR push, recovery answer, add-commit, adjudicate, AC-amendment derive, docs (`merge:`, `resolve:`, `prcreate:`, `prpush:`, `recovery-answer:`, `addcommit:`, `adjudicate:`, `acamend-derive:`, `docs:`) | before the first stage each puts on the runner -- a merge's in every execution it continues as new, before the merge lock; an interrupted resolve's before its undo; a recovery answer's before its fix is planned -- and past it; a completed resolve's before it dispatches its run continuation (`before continuing its run`), after the resolution or the FIX it scheduled, and again, at a site of its own, each time admission refuses that dispatch for a hold that landed after the check, ready only when not executing (closed); before the next stage it puts on the runner while it holds no slot it asked for there, cancelled at that boundary or started by a build before it, and a merge so before each attempt at its merge lock; and a PR merge or a merge-workflow archive waiting in the merge chute, on a hold-requested signal or at its grant, out of the queue (`queued for the merge chute`) once it has withdrawn -- a direct merge, and a PR merge that entered the chute under a build before this boundary, does not withdraw: it waits for its grant or its cancellation, and a plain restart does not reach readiness while one is queued |
 | mergelock, discovery, detect, plan split, describe | none: ready only when not executing (closed) |
 
@@ -9184,7 +9654,26 @@ A run's wait for a runner stage ends in one of these ways: the runner's
 accepted result; a refused result, on the reason recorded with it; a runner
 that settled the stopped attempt without a result, which resumes the stage as
 its next attempt; a closed attempt or ended observation, as `completion was not
-reported; outcome unknown`; and the stage's own deadline. One more ending applies
+reported; outcome unknown`; and the stage's own deadline. When the original
+whole-stage assignment deadline expires before a result arrives, the failure
+leads with the affected stage and enforced limit, keeping its governing setting,
+derivation, allowances and recovery guidance. Network and forge operations retain
+their composite remote-call, workflow-floor, backoff and healing allowances and
+the owning operation's recovery. QA verification names its own stage while retaining
+final review's governing budget. Unknown effects already performed
+are stated separately, beside the last reported step (or that none was reported),
+a disconnection observed at expiry and the runner's stop acknowledgement. The
+server requests one stop for that bound assignment using the short
+record-activity limit; it never extends the assignment's execution deadline.
+A successful planning close does not join the runner process, and an offline
+amendment-derivation close also obtains no stop acknowledgement; both retain
+the unacknowledged-stop warning. Without acknowledgement the report warns that earlier work may still be running
+and retrying could overlap it. Existing settlement and retry eligibility still
+apply. A final reported result or failure takes precedence; failed reads, missing
+records, closed attempts and ended observations keep their distinct endings.
+The merge gate retains its timeout report and version marker; recorded
+non-gate histories retain their command sequence through `whole-stage-expiry-stop`.
+One more ending applies
 to a run's stages, in its cycles and in its outer leg such as provisioning:
 the server's store has no record of the attempt the stage waits for (its
 command cursor row is missing). The wait ends failed at once when a read finds
@@ -9227,7 +9716,7 @@ between.
 
 A failed add-commit records its Diagnostic as a durable `operation_result` and
 closes its outstanding `plan_add` stage. Housekeeping fails a run that reaches
-no first substage within the existing dispatch/settlement allowance
+no first substage within the dispatch/settlement allowance
 (`dispatchCancelBudget`, `deadline.APIFailsafe`). It checks progress and fences
 late commands in one transaction, records the failure, and closes the exact
 engine execution before clearing its claim. An intentional hold spends none
@@ -9235,11 +9724,11 @@ of that startup allowance; normal stage deadlines apply after the first entry.
 
 ### Deadline inventory
 
-Operational timer values live in `server/internal/config/defaults.yaml` and use the existing system/project overrides. Zero or NA disables an elapsed timer; it never selects a numeric Go default. Read a setting with `hashd config get <key>` or `hashd project config get <key>`, by key or by group (`timeouts`, `timeouts.gitnet`); change it with `hashd project config set <key> <seconds>`. Project files can omit values and inherit the shipped declarations.
+Operational timer values live in `server/internal/config/defaults.yaml` and use the existing system/project overrides. Zero or NA disables an elapsed timer; it never selects a numeric Go default.
 
 Native Temporal activities require a positive elapsed limit and use `timeouts.workflow_ceiling` when their stage timeout is zero. Whole-stage runner processes do not inherit that ceiling: zero carries no deadline. Runner liveness, heartbeats, custody and workflow-liveness checks remain. Timeout Diagnostics identify the setting that actually stopped the operation.
 
-This registry lists the bounds used in operator-facing timeout reports. The complete operational timer declarations, including cadences and cleanup waits, are in the default file. Values in reports are resolved for that execution, not hardcoded numbers.
+This registry lists the bounds used in operator-facing timeout reports. The complete operational timer declarations, including cadences and cleanup waits, are in the default file. Reports give the value resolved for that execution. "The setting" means exactly that setting's value, where zero turns the limit off.
 
 Runner offers wait `timeouts.workflow.runner_start_ack` (shipped: 5 seconds) for a committed start receipt. An unanswered offer is re-sent three times with the same assignment and generation, then closed without starting; the Diagnostic names the runner, story, offer count and elapsed time. Zero or NA disables this acknowledgment window. Every stage — initial provision included — stays on its story's assigned runner. A lost start response is retried with the saved nonce; a receipt-bearing execution is never relaunched.
 
@@ -9249,46 +9738,46 @@ The wait for a runner slot has no bound (Restart holds, the wait for a runner sl
 
 | Bound | Value or derivation | Setting | Reported by |
 | --- | --- | --- | --- |
-| `workflow_ceiling` | The configured ceiling required by native Temporal activities when their own stage timeout is zero; also the merge-lock child lifetime. It is not copied into an unlimited whole-stage runner process. | `timeouts.workflow_ceiling` | The existing timeout Diagnostic and the operation’s failure record. |
-| `workflow_record` | The configured bound for short server record and receipt activities. | `timeouts.workflow.record` | The existing timeout Diagnostic and the operation’s failure record. |
-| `workflow_network_stage` | The configured outer budget for network workflow legs; derived multi-call budgets include their configured network limits. | `timeouts.workflow.network_stage` | The existing timeout Diagnostic and the operation’s failure record. |
-| `workflow_provision` | The configured whole provisioning-stage budget, shared by checkout preparation, setup, baseline testing and indexing. | `timeouts.workflow.provision` | The existing timeout Diagnostic and the operation’s failure record. |
-| `review_floor` | The configured minimum for positive review and final-review timeouts. A zero stage timeout stays zero. | `timeouts.review_floor` | The existing timeout Diagnostic and the operation’s failure record. |
-| `runner_connect_grant` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.identity.join_lifetime` | `runner.connect.refused` on `POST /auth/session`; create a new link with `hashd runner add` |
-| `run_token` | The resolved stage budget across its existing attempt ladder, configured retry allowance and orphan margin. Zero disables elapsed expiry; normal completion still revokes the token. | `stages.<name>.timeout` | the run's chain: a call with the token past its expiry answers 401 (`auth.run_token_ended`) |
+| `workflow_ceiling` | The configured ceiling required by native Temporal activities when their own stage timeout is zero; also the merge-lock child lifetime. It is not copied into an unlimited whole-stage runner process. | `timeouts.workflow_ceiling` | The timeout Diagnostic and the failure record. |
+| `workflow_record` | The configured bound for short server record and receipt activities. | `timeouts.workflow.record` | The timeout Diagnostic and the failure record. |
+| `workflow_network_stage` | The configured outer budget for network workflow legs; derived multi-call budgets include their configured network limits. | `timeouts.workflow.network_stage` | The timeout Diagnostic and the failure record. |
+| `workflow_provision` | A separate configurable whole provisioning-stage budget, shared by clone and checkout preparation, setup, baseline testing and indexing; shipped at 5400s for a 2400s baseline, a 30-minute clone and preparation headroom. Clone limits remain independent. When the run's begin finds that the baseline check would run the target repository's setup command and `test_timeout` is positive, a finite provisioning bound adds `test_timeout` once for it, and its expiry reports the derivation. Zero or NA keeps provisioning unlimited, including with setup. | `timeouts.workflow.provision` | The timeout Diagnostic and the failure record. |
+| `review_floor` | The configured minimum for positive review and final-review timeouts. A zero stage timeout stays zero. | `timeouts.review_floor` | The timeout Diagnostic and the failure record. |
+| `runner_connect_grant` | The setting. | `timeouts.identity.join_lifetime` | `runner.connect.refused` on `POST /auth/session`; create a new link with `hashd runner add` |
+| `run_token` | The resolved stage budget across its attempt ladder, configured retry allowance and orphan margin. Zero disables elapsed expiry; normal completion still revokes the token. | `stages.<name>.timeout` | the run's chain: a call with the token past its expiry answers 401 (`auth.run_token_ended`) |
 | `agent_stage` | An explicit per-stage timeout in the shipped file, overridden by system and project settings. No numeric Go default; zero and NA disable the agent timer. | `stages.<name>.timeout` | the agent subprocess kill: `agents.RunStageWithOptions` stops the process at the stage's bound and `agents.timeoutKillClassification` describes it |
 | `runner_stage` | The named runner-substage timeout; config resolves to test_timeout. Zero or NA disables elapsed-age housekeeping for that substage. `acquire_lock`'s applies only to an orphaned stamp for new-rule FIFO attempts. | `runner_stages.<name>.timeout` | the commit stage enforcing its recorded budget, and the housekeeping sweep as the base its threshold builds on |
 | `pr_merge_mergeability_wait` | 10 s between reads, at most 4 min from the wait's start, inside the held merge lock; each read re-records the pr_merge stamp before it starts and on the timeouts.workflow.heartbeat_interval cadence while it runs, so runner_stages.pr_merge.timeout (300 s) never elapses between stamps, and 4 min fits well inside the MergeApprovedLocked StartToClose | not configurable | the merge's progress narration while waiting, and its blocked operation_result notice after 4 min |
-| `activity_start_to_close` | Positive stage budgets plus configured runtime headroom, review floor and browser preparation where applicable. Native Temporal activities use timeouts.workflow_ceiling at zero; whole-stage runner processes keep zero and wait on existing completion and liveness signals. | `timeouts.workflow_ceiling` / `timeouts.review_floor` / `stages.<name>.timeout` / `runner_stages.<name>.timeout` / `git.network_timeout` / `test_timeout` / `not configurable` (historical literal budgets only) | Temporal expiring the activity |
+| `activity_start_to_close` | Positive stage budgets plus configured runtime headroom, review floor and browser preparation where applicable; the test leg of a repository with a setup command adds a positive `test_timeout` for each of its up to three setup runs, the committed-breakage probe once, the runner's merge gate once for each of a fast check and the full command it falls back to or that runs in its place and each outstanding required test check, twice more for the judge-requested re-run and base comparison of each of those commands that fails, and once for the required check an automatic FIX leaves; the locked merge body and the resolve attempt twice for each of the fast check, its full fallback and each outstanding required test check, since the approved-PR chute repeats a failing command; and the resolve recovery's base comparison once. Native Temporal activities use timeouts.workflow_ceiling at zero; whole-stage runner processes keep zero and wait on existing completion and liveness signals. | `timeouts.workflow_ceiling` / `timeouts.review_floor` / `stages.<name>.timeout` / `runner_stages.<name>.timeout` / `git.network_timeout` / `test_timeout` / `not configurable` (historical literal budgets only) | Temporal expiring the activity, or the original whole-stage assignment deadline expiring without a reported result: the stage and actual enforced limit lead, with the setting, derivation, allowances, last step or its absence, observed disconnection and stop acknowledgement; effects already performed remain unknown and an unacknowledged stop warns of overlap on retry. One bounded stop requests cleanup without renewing execution; operation-specific recovery (including unconfirmed PR publication) remains. Internal agent, build and test timeouts remain their own reported outcomes. |
 | `heartbeat` | The configured native activity heartbeat window; this detects a worker that stopped heartbeating, not a live stage that ran a long time. | `timeouts.workflow.heartbeat` | heartbeat loss |
-| `housekeeping_sweep` | Only positive configured stage budgets are eligible for elapsed-age reaping. The configured orphan margin applies where the stage requires it. Independent owner and workflow-liveness checks still run. A new-rule FIFO `acquire_lock` stamp is reaped on age only when orphaned: while its `merge:{project}:{ws}` execution runs, or cannot be read, it is left for the next sweep. | `stages.<name>.timeout` / `runner_stages.<name>.timeout` / `test_timeout` / `git.network_timeout` | the housekeeping sweep marking an orphaned stamp failed; on workflow liveness alone, with no elapsed age, the same sweep releases the runner slot, or queue entry, of a workstream with no open run of a family that takes one (Restart holds, the wait for a runner slot) |
+| `housekeeping_sweep` | Only positive configured stage budgets are eligible for elapsed-age reaping. The configured orphan margin applies where the stage requires it, including `baseline_tests`. Its shipped `config` timeout resolves to `test_timeout`; zero disables elapsed-age reaping, and explicit runner-stage overrides remain authoritative. A `baseline_tests` stamp whose entry selected a setup command adds a positive `test_timeout` once for it, and a `test` stamp whose repository has a setup command adds it three times, once for each setup run the stage may make; a `pre_merge_tests` or `post_rebase_test` stamp adds it for each setup run one merge-side verification may make (the fast check, its full fallback and each outstanding required test check, each twice since the approved-PR chute repeats a failing command), a `merge_gate` stamp for each its gate dispatch may make (as its activity limit counts them) and a `merge_gate_rerun` stamp once. Independent owner and workflow-liveness checks still run. A new-rule FIFO `acquire_lock` stamp is reaped on age only when orphaned: while its `merge:{project}:{ws}` execution runs, or cannot be read, it is left for the next sweep. | `stages.<name>.timeout` / `runner_stages.<name>.timeout` / `test_timeout` / `git.network_timeout` | the housekeeping sweep marking an orphaned stamp failed; on workflow liveness alone, with no elapsed age, the same sweep releases the runner slot, or queue entry, of a workstream with no open run of a family that takes one (Restart holds, the wait for a runner slot) |
 | Sign-in refresh activity | One attempt per scheduled housekeeping tick, before project discovery; shares the cleanup activity budget. | `timeouts.workflow.cleanup` | An activity failure or timeout increments housekeeping errors and leaves refresh incomplete; server-owned infrastructure and delivery failures use independent refresh health. Cleanup and project sweeps continue; the next tick retries. |
-| `git_remote` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `git.network_timeout` | remote git operations (`gitnet.KillDiagnostic`), but a repository's first clone, which has the two bounds below |
-| `git_clone` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `git.clone_timeout` | the clone, as `runner.workspace.clone_ceiling` (`project.add.clone_ceiling` for the CLI's) with its last progress line (`gitnet.CloneKill`). A runner workspace's clone that provisioning's bound stops first is reported by provisioning's own failure instead: the provision stage records `workspace_clone_started` just before the clone and `workspace_clone_finished` as soon as it returns, each naming its run, and the failure of a provisioning its bound stopped before the runner reported (`runflow.ProvisionExpiryFailure`) says the first clone was stopped by provisioning's bound, not `git.clone_timeout`, with that setting's value; after a clone that completed, the last step provisioning recorded -- a provisioning substage, or `code_map_index_started`, the row it writes before indexing the worktree, which records no substage -- named by everything that step spans until the next record, since a record proves only that its work had begun; otherwise that the outcome is unknown |
-| `git_clone_stall` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `git.clone_stall_timeout` | the clone, as `runner.workspace.clone_stalled` (`project.add.clone_stalled` for the CLI's) with its last progress line (`gitnet.CloneKill`) |
-| `test_gate` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `test_timeout` | the runner's test/baseline gate, plus every merge-gate, rebase, regeneration and conflict-resolution leg that re-runs those same commands; and the merge gate's whole stage when its own deadline (`test_timeout` plus the runtime margin) expires before the runner reports: the run's `merge_gate` failure is the merge gate's timeout, naming `runner_stages.merge_gate.timeout` (the key the dispatch reads; its `config` value takes `test_timeout`), the enforced bound and its derivation (rounded up to whole seconds, and saying so, when a configured part is not), the raise steps for both `test_timeout` and `runner_stages.merge_gate.timeout`, the last step the gate reported (or that it reported none) and whether the runner acknowledged the stop of that stage's process. The deadline is set once per dispatch of the stage and never moves; a gate that already rebased once in a dispatch and finds its target moved again does not rebase in place but ends that dispatch (`target_moved`), and the workflow dispatches the gate stage again, continuing with that rebase, with the whole limit (a prepare phase again as a prepare phase, a verify phase as the whole gate); a judge-requested re-run, an automatic FIX and its re-verification, a heal or regeneration build and a lint-then-suite resume stay inside the dispatch and share its limit, and a history recorded before version `merge-gate-moved-target-run` keeps a single dispatch; a runner that is merely away when the deadline expires is one such expiry (its wait parks until it returns or the deadline ends it), and the lost-runner `outcome unknown` report is kept for a runner that closed its assignment without a complete result, or whose receipt observation ended |
-| `detect` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `stages.detect.timeout` | the project-add wizard's detect stage kill |
-| `dispatch_rpc` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.api.external_call` | a handler's own refusal, whose next step is `deadline.SidecarHealthNextStep` rather than a raise. The connector host and forge CLI calls that share the value do not report here: a forge call returns that operation's own timeout error. The classification probe reports through the record it decides instead: the story-scoped `operation_result` for the released child, plus the merge system error on the archive path. The staleness probe reports by leaving the story it condemned alone -- on the story row for the sweep, on the board for the restart gate |
+| `git_remote` | The setting. | `git.network_timeout` | remote git operations (`gitnet.KillDiagnostic`), but a repository's first clone, which has the two bounds below |
+| `git_clone` | The setting. | `git.clone_timeout` | the clone, as `runner.workspace.clone_ceiling` (`project.add.clone_ceiling` for the CLI's) with its last progress line (`gitnet.RemoteStop`). A runner workspace's clone that provisioning's bound stops first is reported by provisioning's own failure instead: the provision stage records `workspace_clone_started` just before the clone and `workspace_clone_finished` as soon as it returns, each naming its run, and the failure of a provisioning its bound stopped before the runner reported (`runflow.ProvisionExpiryFailure`) says the first clone was stopped by provisioning's bound, not `git.clone_timeout`, with that setting's value; after a clone that completed, the last step provisioning recorded -- a provisioning substage, or `code_map_index_started`, the row it writes before indexing the worktree, which records no substage -- named by everything that step spans until the next record, since a record proves only that its work had begun; otherwise that the outcome is unknown |
+| `git_clone_stall` | The setting. | `git.clone_stall_timeout` | the clone, as `runner.workspace.clone_stalled` (`project.add.clone_stalled` for the CLI's) with its last progress line (`gitnet.RemoteStop`) |
+| `test_gate` | The setting. | `test_timeout` | the runner's test/baseline gate, plus every merge-gate, rebase, regeneration and conflict-resolution leg that re-runs those same commands; and the merge gate's whole stage when its own deadline (`test_timeout` plus the runtime margin) expires before the runner reports: the run's `merge_gate` failure is the merge gate's timeout, naming `runner_stages.merge_gate.timeout` (the key the dispatch reads; its `config` value takes `test_timeout`), the enforced bound and its derivation (rounded up to whole seconds, and saying so, when a configured part is not), the raise steps for both `test_timeout` and `runner_stages.merge_gate.timeout`, the last step the gate reported (or that it reported none) and whether the runner acknowledged the stop of that stage's process. The deadline is set once per dispatch of the stage and never moves; a gate that already rebased once in a dispatch and finds its target moved again does not rebase in place but ends that dispatch (`target_moved`), and the workflow dispatches the gate stage again, continuing with that rebase, with the whole limit (a prepare phase again as a prepare phase, a verify phase as the whole gate); a judge-requested re-run, an automatic FIX and its re-verification, a heal or regeneration build and a lint-then-suite resume stay inside the dispatch and share its limit, and a history recorded before version `merge-gate-moved-target-run` keeps a single dispatch; a runner that is merely away when the deadline expires is one such expiry (its wait parks until it returns or the deadline ends it), and the lost-runner `outcome unknown` report is kept for a runner that closed its assignment without a complete result, or whose receipt observation ended |
+| `detect` | The setting. | `stages.detect.timeout` | the project-add wizard's detect stage kill |
+| `dispatch_rpc` | The setting. | `timeouts.api.external_call` | a handler's own refusal, whose next step is `deadline.SidecarHealthNextStep` rather than a raise. The connector host and forge CLI calls that share the value do not report here: a forge call returns that operation's own timeout error. The classification probe reports through the record it decides instead: the story-scoped `operation_result` for the released child, plus the merge system error on the archive path. The staleness probe reports by leaving the story it condemned alone -- on the story row for the sweep, on the board for the restart gate |
 | `singleton_section_wait` | New-rule local, pr_approved and archive entry, the run workflow's inline external-merge archive included, has no elapsed limit. Under the `merge-archive-prepare-first` / `run-archive-prepare-first` version pins (selected only with `ArchiveChuteFIFO`), archive SPEC preparation runs outside `mergelock:{project}` and the REQS/SPEC artifact locks before admission (bounded by `timeouts.workflow.merge_body` and `timeouts.workflow.extended_heartbeat`, with `WaitForCancellation`), and the locked section runs the whole archive pass (`ArchivePhaseWhole`), reusing the checkpointed SPEC preparation when valid and regenerating inside the lock on a destination conflict (at most once per destination, stopping deterministically with `documentationConflictedTwice` on a second conflict). Unpinned executions run only the whole archive pass inside the locks. timeouts.workflow.merge_lock_wait applies only to attempts started before the upgrade; archives of executions started before queued archives keep the bound their recorded timer snapshot carries (the retired merge_archive_lock_wait / merge_external_lock_wait, or merge_lock_wait after a merge), and housekeeping uses housekeeping_lock_wait. PM admission can wait without an elapsed limit. There is no single setting for this abstract registry row. | `not configurable` (no single hashd-owned setting) | Housekeeping warns, increments its error count and skips that project's sweep for the tick. Pre-FIFO merge attempts and historical bounded archives record a `merge_busy` stop identifying whether merge or archive is outstanding |
 | `singleton_section_body` | The caller uses timeouts.workflow.planning_body, housekeeping_body or workflow_ceiling as appropriate (and `timeouts.workflow.merge_body` for the archive's unlocked `prepare` pass and locked whole pass). Zero body budgets omit the child lifetime. There is no single setting for this abstract registry row. | `not configurable` (no single hashd-owned setting) | The child timeout propagates to its caller. Planning attempts ownership-revoking compensation; housekeeping warns and increments its error count; merge callers propagate the section error. Existing ownership and physical-write fences remain necessary |
-| `agent_probe_interval` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.agentprobe.probe_interval` | `agents.runStageSubprocessWithBinaryProbe`, `preflight.probeAgentBinaries`; successful recovery records `agent_retry` / `binary_unavailable` |
-| `agent_probe_window` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.agentprobe.probe_window` | Runner retries failed starts only; preflight shares PATH checks across agents using the same binary. Exhaustion retains the existing failure. A credential check the leg has no room for is deferred to launch (`preflight.checkAssignedAgentsHealthy`) |
-| `dependency_handoff` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.mergeflow.dependency_handoff_budget` | the archive's post-merge handoff, as the durable system error recorded against the merged workstream; children the expired walk did not reach stay `pending` and the planning reconcile releases them |
-| `dispatch_failure_record` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.storydeps.dispatch_failure_record_budget` | the records themselves -- the child's `draft_failed` fields for a proven refusal, and the story-scoped `operation_result` `hashd show STORY-x` reads for a dispatch whose outcome is unconfirmed |
-| `plan_reconcile` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.api.plan_reconcile_budget` | the route's own response: it returns its base counts and whatever clauses apply, rather than the client timeout with neither that an unbounded pass produced. Children and claims the expired pass did not reach are left where they were, for the next pass, and the response says the budget ran out rather than naming rows it never examined as failures |
-| `requirements_lock_wait` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.pm.story_result_requirements_lock_wait` | the result's own record, when the bound runs out or the wait is stopped with the lock held: a story-scoped `operation_result` (`planning` or `edit`, `failed`) titled "The project-wide REQS lock is still held", with the lock's acquire error as its explanation and the recovery command as its help. The story keeps its owner and `content_applying`, and edit feedback is kept as a `requirements_locked` dropped edit |
-| `requirements_lock_poll` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.pm.requirements_lock_poll` | nothing of its own: each look lands the result, waits again, or records a lock it could not check, and expiry reports under `requirements_lock_wait` |
-| `runner_head_observation` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.api.runner_head_observation` | the read's own answer for an unreadable branch (`dispatch.merge.branch_unreadable` on the merge row and route); for the setup ask of `hashd doctor` and `hashd runner show`, which waits this long for a connected runner's fresh setup observation, nothing of its own: the read shows the runner's last stored setup report |
-| `runner_heartbeat_interval` | The configured interval for the existing runner check-in and machine observations. | `timeouts.runnerconnect.heartbeat_interval` | existing `runner_changed` health observation and Fleet refresh |
-| `runner_agent_tools_interval` | The runner's own configured wait, from its connection, before it observes its setup again (6 hours shipped); the next heartbeat check-in carries the whole setup report, agent-tool facts included. Zero observes only at connect. `hashd doctor` and `hashd runner show` also ask a connected runner to observe at once, waiting at most `timeouts.api.runner_head_observation` for that check-in. | `timeouts.runnerconnect.agent_tools_interval` | nothing of its own: the check-in replaces the stored setup report and publishes the existing `runner_changed` for `hashd runner show` and Fleet |
+| `agent_probe_interval` | The setting. | `timeouts.agentprobe.probe_interval` | `agents.runStageSubprocessWithBinaryProbe`, `preflight.probeAgentBinaries`; successful recovery records `agent_retry` / `binary_unavailable` |
+| `agent_probe_window` | The setting. | `timeouts.agentprobe.probe_window` | Runner retries failed starts only; preflight shares PATH checks across agents using the same binary. A credential check the leg has no room for is deferred to launch (`preflight.checkAssignedAgentsHealthy`) |
+| `dependency_handoff` | The setting. | `timeouts.mergeflow.dependency_handoff_budget` | the archive's post-merge handoff, as the durable system error recorded against the merged workstream; children the expired walk did not reach stay `pending` and the planning reconcile releases them |
+| `dispatch_failure_record` | The setting. | `timeouts.storydeps.dispatch_failure_record_budget` | the records themselves -- the child's `draft_failed` fields for a proven refusal, and the story-scoped `operation_result` `hashd show STORY-x` reads for a dispatch whose outcome is unconfirmed |
+| `plan_reconcile` | The setting. | `timeouts.api.plan_reconcile_budget` | the route's own response: it returns its base counts and whatever clauses apply, rather than the client timeout with neither that an unbounded pass produced. Children and claims the expired pass did not reach are left where they were, for the next pass, and the response says the budget ran out rather than naming rows it never examined as failures |
+| `requirements_lock_wait` | The setting. | `timeouts.pm.story_result_requirements_lock_wait` | the result's own record, when the bound runs out or the wait is stopped with the lock held: a story-scoped `operation_result` (`planning` or `edit`, `failed`) titled "The project-wide REQS lock is still held", with the lock's acquire error as its explanation and the recovery command as its help. The story keeps its owner and `content_applying`, and edit feedback is kept as a `requirements_locked` dropped edit |
+| `requirements_lock_poll` | The setting. | `timeouts.pm.requirements_lock_poll` | nothing of its own: each look lands the result, waits again, or records a lock it could not check, and expiry reports under `requirements_lock_wait` |
+| `runner_head_observation` | The setting. | `timeouts.api.runner_head_observation` | the read's own answer for an unreadable branch (`dispatch.merge.branch_unreadable` on the merge row and route); for the setup ask of `hashd doctor` and `hashd runner show`, which waits this long for a connected runner's fresh setup observation, nothing of its own: the read shows the runner's last stored setup report |
+| `runner_heartbeat_interval` | The configured interval for the runner check-in and machine observations. | `timeouts.runnerconnect.heartbeat_interval` | existing `runner_changed` health observation and Fleet refresh |
+| `runner_agent_tools_interval` | The runner's own configured wait, from its connection, before it observes its setup again (6 hours shipped); the next heartbeat check-in carries the whole setup report, agent-tool facts included. Zero observes only at connect. `hashd doctor` and `hashd runner show` also ask a connected runner to observe at once, waiting at most `timeouts.api.runner_head_observation` for that check-in. | `timeouts.runnerconnect.agent_tools_interval` | nothing of its own: the check-in replaces the stored setup report and publishes the `runner_changed` for `hashd runner show` and Fleet |
 | `runner_heartbeat_timeout` | The server serves `Hashd-Runner-Heartbeat-Interval` and `Hashd-Runner-Heartbeat-Misses` for each connection. Both peers use interval × (allowed misses + 1), giving the last beat a full interval to answer (240s by default). Zero interval or zero misses removes this elapsed liveness window; explicit stream closure still disconnects. | `timeouts.runnerconnect.heartbeat_misses`, `timeouts.runnerconnect.heartbeat_interval` | existing `runner_connection_changed` offline fact; placement and Fleet read the same live-stream registry |
-| `agent_sign_in` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `timeouts.agent_sign_in` | Fleet sign-in Diagnostic: sign-in timed out after 5 minutes; press Sign in again |
-| `external_service_check` | One quick check of an outside service over the network, resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit. It bounds runner setup's check of the hosts an agent declares (`agents.CheckHosts`) and the stage preflight's check of the address a stage's environment sends its agent to (`agents.CheckStageEndpoint`). | `timeouts.external_service_check` | the host it could not reach, with why, in runner setup's `agent_network` detail and warning; the stage preflight's `agent.<name>.endpoint_unreachable` refusal |
-| `local_check` | One quick check on this machine, resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit. It bounds each local git read of doctor, project detection and the git identity reader (solo owner setup included), the forge CLIs' `--version`, the Docker check for a Testcontainers repository, the CLI doctor's version reads, the restart's `/health` read of a port's holder, the system doctor's and the Watch preflight's local sidecar connect, and the Watch preflight's `/health` read. | `timeouts.local_check` | each call site's own result when it runs out, unchanged: the doctor line or Diagnostic it already gives, an absent detected fact, an empty identity value, the forge CLI's timeout error, the Docker-unreachable Diagnostic, an unrecognised port holder, a refused Watch |
-| `agent_tool_install` | Resolved through the settings snapshot by `config.Timer`; zero leaves only the native Temporal ceiling. It bounds only the installer's run of an agent-tool update (`agenttool:{runner}:{agent}`): the wait for the runner's running stages before it has no timeout of its own, so it is bounded by those stages' own deadlines, and a running stage with a zero timeout leaves it without an elapsed deadline. | `timeouts.agent_tool_install` | the update's outcome on the runner's tool (`hashd runner show`): the bound's Diagnostic, `deadline.agent_tool_install`, naming the setting (with a zero setting, the ceiling's expiry is the run's own failure, naming no setting); the runner kills the installer's process group and releases its hold |
-| `pr_watch_interval_active` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `pr.watch.interval_active` | nothing of its own: each poll records `pr_watch.last_poll_at` and `next_poll_at`, which the workstream reads serve |
-| `pr_watch_interval_idle` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `pr.watch.interval_idle` | nothing of its own, as above |
-| `pr_watch_max_age` | Resolved through the settings snapshot by `config.Timer`; zero disables this elapsed limit or cadence. | `pr.watch.max_age` | the notice, a standing `pr_watch` operation result with condition `stopped_idle`, and `pr_watch.stopped_at` / `stop_reason` |
+| `agent_sign_in` | The setting. | `timeouts.agent_sign_in` | Fleet sign-in Diagnostic: sign-in timed out after 5 minutes; press Sign in again |
+| `external_service_check` | One quick check of an outside service over the network, from the setting. It bounds runner setup's check of the hosts an agent declares (`agents.CheckHosts`) and the stage preflight's check of the address a stage's environment sends its agent to (`agents.CheckStageEndpoint`). | `timeouts.external_service_check` | the host it could not reach, with why, in runner setup's `agent_network` detail and warning; the stage preflight's `agent.<name>.endpoint_unreachable` refusal |
+| `local_check` | One quick check on this machine, from the setting. It bounds each local git read of doctor, project detection and the git identity reader (solo owner setup included), the forge CLIs' `--version`, the Docker check for a Testcontainers repository, the CLI doctor's version reads, the restart's `/health` read of a port's holder, the system doctor's and the Watch preflight's local sidecar connect, and the Watch preflight's `/health` read. | `timeouts.local_check` | each call site's own result when it runs out, unchanged: the doctor line or Diagnostic it already gives, an absent detected fact, an empty identity value, the forge CLI's timeout error, the Docker-unreachable Diagnostic, an unrecognised port holder, a refused Watch |
+| `agent_tool_install` | The setting; zero leaves only the native Temporal ceiling. It bounds only the installer's run of an agent-tool update (`agenttool:{runner}:{agent}`): the wait for the runner's running stages before it has no timeout of its own, so it is bounded by those stages' own deadlines, and a running stage with a zero timeout leaves it without an elapsed deadline. | `timeouts.agent_tool_install` | the update's outcome on the runner's tool (`hashd runner show`): the bound's Diagnostic, `deadline.agent_tool_install`, naming the setting (with a zero setting, the ceiling's expiry is the run's own failure, naming no setting); the runner kills the installer's process group and releases its hold |
+| `pr_watch_interval_active` | The setting. | `pr.watch.interval_active` | nothing of its own: each poll records `pr_watch.last_poll_at` and `next_poll_at`, which the workstream reads serve |
+| `pr_watch_interval_idle` | The setting. | `pr.watch.interval_idle` | nothing of its own, as above |
+| `pr_watch_max_age` | The setting. | `pr.watch.max_age` | the notice, a standing `pr_watch` operation result with condition `stopped_idle`, and `pr_watch.stopped_at` / `stop_reason` |
 | `device_code_wait` | The provider-returned device-code expiry plus configured runtime headroom. The provider owns the expiry; hashd does not replace it. | `not configurable` (no single hashd-owned setting) | the sign-in's failure record on the credential key, written by the sign-in workflow and read through the key's sign-in status, which tells its person to sign in again |
 
 ### Runner transfer bound
@@ -9307,11 +9796,11 @@ Covered, all moved together by one value:
 Not covered, each with its own limit:
 
 - **Non-agent results** (command, commit, workspace): `runnerResultMaxBodyBytes`, 1 MiB.
-- **Artifacts** (bundles, source manifests and changes, stdout/stderr, reports): the per-slot `MaxBytes` the server chooses at offer time, at most `types.MaxArtifactBytes`, 2 GiB.
-- **Live output appends**: no limit of their own; appends are bounded cumulatively by the stdout/stderr slot's `MaxBytes`, and over it the append gets a 413 and nothing of it is kept.
+- **Artifacts** (bundles, source manifests and changes, stdout, reports): the per-slot `MaxBytes` the server chooses at offer time, at most `types.MaxArtifactBytes`, 2 GiB.
+- **Live output appends**: no limit of their own; appends are bounded cumulatively by the stdout slot's `MaxBytes`, and over it the append gets a 413 and nothing of it is kept.
 - **Runner collector in-memory transcript retention**: unbounded; bounding it is an activation prerequisite.
 
-The enforcing file:line references, the refusal status and message for each transfer, the measured basis for the value and the corrections to the request that filed it are in [Runner transfer bound](docs/ARCHITECTURE.md#runner-transfer-bound).
+What each covered transfer does when it is over the bound, and which transfers the bound does not cover, are in [Runner transfer bound](docs/ARCHITECTURE.md#runner-transfer-bound); the enforcing code is `server/internal/api/runner_agent_records.go`, `runner_artifacts.go` and `server/internal/runnerassign/store.go`.
 
 ---
 
@@ -9338,8 +9827,8 @@ boundary. These retries are separate from the business-logic attempt limits.
 Cancellation preserves its cause: worker/heartbeat/persistence interruption can
 retry eligible activities; an operator-requested cancellation is terminal and
 must not restart the work. The implementer resumes its saved session on a
-crash retry. A planner infrastructure rerun (`pm_refine` / `pm_edit`) resumes
-the killed run's own registered session ID. Discovery recovery is
+crash retry. A planner infrastructure rerun (`pm_refine` / `pm_edit` /
+`pm_criterion_return`) resumes the killed run's own registered session ID. Discovery recovery is
 operator-initiated through `hashd plan discover --resume`, using
 `pm_discovery_resume` only for the latest failed or killed run's recorded
 session. Both paths fall back cold once with a warning on `session_not_found`.
@@ -9356,7 +9845,7 @@ before the activity's deadline; the commit stage remains one-shot.
 continuing publication or accepting its state transition. A missing, different
 or unreadable remote ref leaves publication unconfirmed and records the reason;
 it does not resend the successful push. The operator inspects and reconciles
-the remote branch before retrying the existing verb. Successful publication
+the remote branch before retrying the verb. Successful publication
 receipts carry the confirmed SHA, not a later local HEAD or a tracking-ref
 guess. This proves presence when observed, not retention after a later branch
 rewrite or deletion. The earlier merge gate still completes locally; this
@@ -9405,7 +9894,7 @@ unpaid commands and prior discharges. Configuration changes and skip flags do
 not pay obligations. Manual `hashd test`, base comparisons, other workstreams,
 narrowed checks and incomplete outcomes cannot pay them.
 
-In approved-PR chute verification, including preparation without a new rebase, each configured build, fast, full or required command that exits normally with a nonzero status runs once more immediately through `RunProjectCommand`. The repeat keeps the same checkout, HEAD, argv, environment and fast-check handoff under the existing merge lock and timeout policy. No fetch, rebase, classification, regeneration commit or side-effect restoration occurs between executions. A passing repeat continues verification; two failing exits stop through `FailPostRebaseTest` in `merge_test_failed`, with a structured diagnostic naming the command and both failures. A twice-failing fast check never substitutes the full suite or runs a third time. Both executions retain distinct references, complete console captures and individual outcomes even when the repeat passes; evidence-delivery errors fail explicitly. Cancellation, timeout, credential refusal, signals and launch failures keep their existing handling and never initiate a repeat. Other verification modes and other fast-selection fallback reasons are unchanged. This is local command verification, not a Temporal retry or a restarted preparation.
+In approved-PR chute verification, including preparation without a new rebase, each configured build, fast, full or required command that exits normally with a nonzero status runs once more immediately through `RunProjectCommand`. The repeat keeps the same checkout, HEAD, argv, environment and fast-check handoff under the existing merge lock and timeout policy. No fetch, rebase, classification, regeneration commit or side-effect restoration occurs between executions. A passing repeat continues verification; two failing exits stop through `FailPostRebaseTest` in `merge_test_failed`, with a structured diagnostic naming the command and both failures. A twice-failing fast check never substitutes the full suite or runs a third time. Both executions retain distinct references, complete console captures and individual outcomes even when the repeat passes; evidence-delivery errors fail explicitly. Cancellation, timeout, credential refusal, signals and launch failures keep their handling and never initiate a repeat. This is local command verification, not a Temporal retry or a restarted preparation.
 
 The server narrows execution reads by workstream and command before decoding evidence.
 New failure anchors keep the server's durable execution-order floor; historical
@@ -9444,7 +9933,7 @@ the worktree is clean: a local environment repair can require no file changes.
 It still satisfies any unpaid pinned verification command, review and QA gate. If there
 is nothing to commit afterward, the commit stage marks the plan entry done
 and records completion without creating a Git commit or commit-chain row.
-Ordinary implementation with no changes retains its existing failure/auto-skip rules.
+Ordinary implementation with no changes retains its failure/auto-skip rules.
 Full reset, checkpoint reset and replan retire the whole merge-gate repair
 record as described under plan regeneration and checkpoint recovery. Other
 attempt retirements detach the discarded FIX binding
@@ -9571,12 +10060,11 @@ build; a tip regeneration that fails, times out, is cancelled or does not
 recreate a taken path; and any other regeneration error. The direct rebase
 aborts an unresolved rebase or a failed continue; before either rebase starts, a checkout the repair admission's checkout read refuses -- wrong, unnamed, detached, mid-operation or unmerged -- is left as found and parks on that refusal.
 
-**A repair is admitted only on the checkout its failure was recorded on.** Before the story's FIX allowance is claimed or a FIX is bound, and again wherever a bound FIX is handed to the ordinary run, hashd reads the worktree with local Git and writes nothing to it. The checkout must be on the workstream's branch, with no rebase, merge, cherry-pick or revert in progress and no unmerged paths. HEAD must be the tested revision of the failure the repair relies on, a later integration a hashd record names, or a descendant of either; one the repository no longer holds is named and skipped. When that tested revision contains its recorded base, or is no longer held to show it does not, HEAD must contain the base. The commits a descendant adds are named in the route's record. Every tracked, staged or untracked non-ignored change must be at a path that had no working change when the same execution's merge-gate verification began. Nothing is fetched, built or compared with the remote branch. A refusal claims, binds and consumes nothing, leaves an already-bound FIX bound and undone, and stashes, cleans or resets nothing. The workstream stays at `merge_test_failed`, or an answer gets its admission refusal with the question still pending, and the record names the unmet condition, the branch or detached HEAD, HEAD, the tested revision and base, and every in-progress operation, unmerged path and unaccounted change. The merge gate reads the checkout the same way before its entry heal, its checks or either rebase touch it: a checkout off the workstream's branch, detached, mid-operation or holding unmerged paths is left exactly as found -- nothing is healed, rebased or aborted -- and the gate parks at `merge_test_failed` with that refusal on its record. AI resolve reads it the same way before its entry stashes anything, and parks such a checkout untouched where it was dispatched from, its record naming the refusal. A cleanup from an earlier attempt -- the gate's rebase abort and regeneration rollback, AI resolve's restores and its rollback -- first checks that the workstream has neither changed state nor recorded a handoff since that attempt began, and, for a gate attempt, that the story's merge-gate record has not claimed the allowance or bound a FIX since; one that has stands down, logs it, and changes nothing, and an AI resolve exit, handoff or recovery preservation whose restore stood down records and transitions nothing. That check still reaches the server once the resolve or merge gate has been cancelled or has passed its deadline: such a cleanup stands down only when the server answers that the worktree moved or cannot be reached, never because its own execution stopped. The checks into a resolve, its rollback and their workspace preparation first ask whether the worktree holds hashd's own unfinished resolve attempt of the story -- the rebase capture hashd wrote there, whose before tip and onto match the rebase-start record that attempt wrote, with no later resolve record saying the worktree was restored, kept or handed off -- and let such an attempt through to the restore whatever its branch, HEAD or operation in progress, while any other operation is refused as before. That attempt is put back by one restore, which can be run again from whatever it finds: it ends a rebase or cherry-pick with git's own abort, checks the branch out at the tip the capture names, keeps every leftover in a pinned stash and removes the capture last, recording the restore before it does. A resolve that is cancelled or times out during its attempt leaves the attempt as it stands, the agent's unfinished work included, and keeps the capture; so does one whose own cleanup stands down with its rebase or cherry-pick open. Its rollback finds the attempt and restores it, and when that cleanup stands down too, or the worker is lost, the next resolve of the story does. So does a merge gate whose rebase abort or regeneration rollback stood down because the worktree moved on: it announces no block, records no gate row and goes on to no repair, and its run records the stand-down as its own run row's failure at `merge_gate` without applying an exit state, clearing the new owner's stamps or emitting a run outcome. The run's own release of the workstream's runner claim, on every exit of that leg, lands only while the workstream holds no claim or that run's. A gate or heal activity that errors, is cancelled or times out with no verdict, a cleanup retry that lands after another run claimed the workstream, or a release whose bounded retries all fail and so cannot show the workstream is still the run's, records its failure at `merge_gate` on its own run row, leaves the other run's claim, stamp and state as found, applies no exit state and emits no run outcome; a failed heal releases before its block for that reason. The final-review concerns check's error exit records its failure at `final_review` on its own run row and announces its `run_failed` only after its release lands. A run whose workflow is cancelled schedules no release: it closes as `run_cancelled` without a failed row. One that stood down only because ownership could not be read parks as before, the note on its reason. An execution that claimed the allowance and stopped before binding a FIX leaves it consumed, an empty FIX list answering an OBSOLETE ruling included: a later one claims and generates nothing, and its park reports the failure as `Merge gate failed: <X>`.
+**A repair is admitted only on the checkout its failure was recorded on.** Before the story's FIX allowance is claimed or a FIX is bound, and again wherever a bound FIX is handed to the ordinary run, hashd reads the worktree with local Git and writes nothing to it. The checkout must be on the workstream's branch, with no rebase, merge, cherry-pick or revert in progress and no unmerged paths. HEAD must be the tested revision of the failure the repair relies on, a later integration a hashd record names, or a descendant of either; one the repository no longer holds is named and skipped. When that tested revision contains its recorded base, or is no longer held to show it does not, HEAD must contain the base. The commits a descendant adds are named in the route's record. Every tracked, staged or untracked non-ignored change must be at a path that had no working change when the same execution's merge-gate verification began. Nothing is fetched, built or compared with the remote branch. A refusal claims, binds and consumes nothing, leaves an already-bound FIX bound and undone, and stashes, cleans or resets nothing. The workstream stays at `merge_test_failed`, or an answer gets its admission refusal with the question still pending, and the record names the unmet condition, the branch or detached HEAD, HEAD, the tested revision and base, and every in-progress operation, unmerged path and unaccounted change. The merge gate reads the checkout the same way before its entry heal, its checks or either rebase touch it: a checkout off the workstream's branch, detached, mid-operation or holding unmerged paths is left exactly as found -- nothing is healed, rebased or aborted -- and the gate parks at `merge_test_failed` with that refusal on its record. AI resolve reads it the same way before its entry stashes anything, and parks such a checkout untouched where it was dispatched from, its record naming the refusal. A cleanup from an earlier attempt -- the gate's rebase abort and regeneration rollback, AI resolve's restores and its rollback -- first checks that the workstream has neither changed state nor recorded a handoff since that attempt began, and, for a gate attempt, that the story's merge-gate record has not claimed the allowance or bound a FIX since; one that has stands down, logs it, and changes nothing, and an AI resolve exit, handoff or recovery preservation whose restore stood down records and transitions nothing. That check still reaches the server once the resolve or merge gate has been cancelled or has passed its deadline: such a cleanup stands down only when the server answers that the worktree moved or cannot be reached, never because its own execution stopped. The checks into a resolve, its rollback and their workspace preparation first ask whether the worktree holds hashd's own unfinished resolve attempt of the story -- the rebase capture hashd wrote there, whose before tip and onto match the rebase-start record that attempt wrote, with no later resolve record saying the worktree was restored, kept or handed off -- and let such an attempt through to the restore whatever its branch, HEAD or operation in progress, while any other operation is refused. That attempt is put back by one restore, which can be run again from whatever it finds: it ends a rebase or cherry-pick with git's own abort, checks the branch out at the tip the capture names, keeps every leftover in a pinned stash and removes the capture last, recording the restore before it does. A resolve that is cancelled or times out during its attempt leaves the attempt as it stands, the agent's unfinished work included, and keeps the capture; so does one whose own cleanup stands down with its rebase or cherry-pick open. Its rollback finds the attempt and restores it, and when that cleanup stands down too, or the worker is lost, the next resolve of the story does. So does a merge gate whose rebase abort or regeneration rollback stood down because the worktree moved on: it announces no block, records no gate row and goes on to no repair, and its run records the stand-down as its own run row's failure at `merge_gate` without applying an exit state, clearing the new owner's stamps or emitting a run outcome. The run's own release of the workstream's runner claim, on every exit of that leg, lands only while the workstream holds no claim or that run's. A gate or heal activity that errors, is cancelled or times out with no verdict, a cleanup retry that lands after another run claimed the workstream, or a release whose bounded retries all fail and so cannot show the workstream is still the run's, records its failure at `merge_gate` on its own run row, leaves the other run's claim, stamp and state as found, applies no exit state and emits no run outcome; a failed heal releases before its block for that reason. The final-review concerns check's error exit records its failure at `final_review` on its own run row and announces its `run_failed` only after its release lands. A run whose workflow is cancelled schedules no release: it closes as `run_cancelled` without a failed row. One that stood down only because ownership could not be read parks as before, the note on its reason. An execution that claimed the allowance and stopped before binding a FIX leaves it consumed, an empty FIX list answering an OBSOLETE ruling included: a later one claims and generates nothing, and its park reports the failure as `Merge gate failed: <X>`.
 
 **Evidence on the park.** The durable failure record carries the first real
 error lines plus a summary of what moved on main (commits since the branch's
-base + the files both sides touched), so `hashd show` and the TUI display WHY,
-untruncated, before anyone acts. `i` (AI-resolve) is the primary recovery from
+base + the files both sides touched), so the reason stands whole before anyone acts. `i` (AI-resolve) is the primary recovery from
 `merge_test_failed`, alongside `hashd merge` (retry), `add-commit`, and
 `hashd run` after an out-of-band fix; while a recovery question is pending
 (below), the answer replaces `add-commit` and `hashd run`. That run is an ordinary pipeline-forward
@@ -9640,7 +10128,7 @@ unconfigured gate on the semantic leg), reached no verdict: the park is
 *unjudged* and concludes nothing, and parks at `merge_test_failed`
 (`resolve_test_failed`). The `ai_resolve` record names the kind of check
 (`Test Verification Failed` / `Build Verification Failed`), says whether it is
-established or unjudged, and carries the existing retries. Cancellation is not a
+established or unjudged, and carries the retries. Cancellation is not a
 verification outcome: a cancelled resolve stores, records and parks nothing.
 
 **An established failure is handed to a planned FIX.** Still at `resolving`,
@@ -9724,7 +10212,11 @@ resolve's before it publishes, recovery's, and the rollback's -- first admits
 the worktree against the failure the FIX is bound to, under the same conditions
 as recovery's admission. HEAD may also descend from a later integration: the
 record's current failure when it names another revision or base, the resolve
-integration the latest handoff of that FIX recorded, and, before publishing,
+integration the latest handoff of that FIX recorded, the result of each
+completed hashd rebase recorded for the workstream in its project and target
+repository that connects to the failed tested revision (the first starting at
+it, each later one at an earlier connected result, conflict-resolved ones
+included; a trial or unrecorded rewrite never counts), and, before publishing,
 the revision this resolve's verification began on and the base it rebased
 onto -- so a verification that resets or rewrites the branch is not admitted
 through it. The handoff's
@@ -9795,9 +10287,11 @@ resolve stay available.
 #### Answering a merge-gate recovery clarification
 
 The answer to a pending `merge_gate_recovery` clarification is the human's
-repair direction for the failure the adjudicator could not settle. It can only
-schedule a FIX; it cannot count, accept or pass the failure. Existing pending
-questions remain readable and answerable through this same FIX-only workflow;
+repair direction for the failure the adjudicator could not settle. It can
+schedule one FIX, or, when it explicitly asks for fresh verification with no
+change, rerun final review and the full merge gate; it cannot count, accept,
+waive or pass the failure. Existing pending questions remain readable and
+answerable through this same workflow;
 their older wording does not cause them to be rewritten or superseded.
 `hashd answer <ws>` at
 `merge_test_failed` sends it to that clarification alone: no other pending
@@ -9826,8 +10320,7 @@ alternative and reason, and names `hashd run <ws> --run-anyway` only when its
 current availability offers it; otherwise it carries the standing records'
 next steps, or close when none are recorded. No answer is saved, no workflow
 or agent starts, and the question stays pending with its plan and FIX
-allowance unchanged. Free-text repair directions keep the existing
-asynchronous FIX path and all existing admission guards.
+allowance unchanged. Free-text repair directions keep the asynchronous FIX path and all existing admission guards.
 
 An admitted answer starts `recovery-answer:{project}:{ws}:{clarification}`
 (`WorkflowExecutionErrorWhenAlreadyStarted`). While it runs the workstream reads
@@ -9845,9 +10338,21 @@ workstream:
   story's problem and acceptance criteria, the failed command, the tested
   revision, the stored evidence (diagnosis, base comparison and complete output)
   and the plan. There is no re-adjudication, story edit, breakdown, reset or
-  rebase. An answer that directs no correction is declined: like a failed
-  generation it appends and consumes nothing, and the clarification stays
-  pending.
+  rebase. An answer that directs neither a correction nor a rerun is declined:
+  like a failed generation it appends and consumes nothing, and the
+  clarification stays pending.
+- **Rerun.** Generation may instead read a free-text human ruling as an
+  explicit request to run the failed verification again with no code, test or
+  environment change (`{"rerun": true, "reason": ...}`), exclusive with a FIX
+  and a decline; an adjudicator ruling, a picked option, a waiver or an
+  ambiguous answer never yields one. The same worktree admission runs, then the
+  same guarded write saves the answer alone: nothing is appended, claimed or
+  bound, the completed plan is unchanged and the workstream stays at
+  `merge_test_failed`. The run the continuation starts is the ordinary one
+  from there, now past `no_run_past_recovery_question`: a fresh final review
+  and the full merge gate on the current base, whose failed or unjudged result
+  parks again. A rerun is fresh verification, not baseline acceptance (`Go
+  anyway`). A correction that also asks for verification is a FIX.
 - **Append.** First the worktree is admitted against the record's current
   failure, on the workstream's branch, with no working change accounted, since
   an answer is not the execution whose verification failed. A refusal
@@ -9867,9 +10372,14 @@ workstream:
 - **Hand-off.** `merge_test_failed -> active` through `add_fix_commit`,
   skipped when it already landed. Before it moves, the worktree is admitted
   against the failure the FIX is bound to, as every resolve handoff of a bound
-  FIX is: HEAD may also descend from the record's current failure or a
-  resolve's recorded integration, and no working change is accounted, since
-  the verification that failed ran in another execution. A refusal transitions
+  FIX is: HEAD may also descend from the record's current failure, a
+  resolve's recorded integration or a connected recorded rebase result, and no
+  working change is accounted, since the verification that failed ran in
+  another execution. The append's admission, and the hand-off on replay, offer
+  the same connected rebase results, so an answer still binds and hands off
+  after hashd rebased the failed tip; the bound FIX still requires the full
+  failed command as verification and the run still gets a fresh final review.
+  A refusal transitions
   nothing: the answer stops at admission, the FIX stays bound and undone, and
   the worktree is left as it is.
 
@@ -9892,8 +10402,14 @@ admission on the row -- or a
 continuation that is not confirmed, adds a newer failed row naming that FIX
 and `hashd run <ws>`; it retires when the FIX is done. When the workflow could
 not say whether its append landed, the record reads the binding, and a FIX
-found there is reported as scheduled with no run started for it. A no-correction
-answer is a refusal, recorded as the existing `declined` operation outcome
+found there is reported as scheduled with no run started for it. A saved rerun
+is a succeeded row (`rerun: true`, no FIX); one whose continuation is not
+confirmed, or whose reply was lost with the question answered and no FIX bound,
+adds a failed row naming `hashd run <ws>`, which retires once a run starts
+after it. The fresh verification needs no new obligation: the retained record
+keeps the failed command required until an actual execution after the failure
+pays it, never a cached or pair-reused pass. An answer directing neither a
+correction nor a rerun is a refusal, recorded as the `declined` operation outcome
 with the complete ruling and decline reason explaining why no FIX was
 scheduled. It leaves the question pending, the plan and binding unchanged and
 the allowance unspent. Its help never invites another answer. At record time,
@@ -9932,11 +10448,14 @@ flowchart TD
     WF --> BOUND{"This answer's FIX already bound and undone?"}
     BOUND -->|Yes| HADMIT
     BOUND -->|No| GEN["FIX generation: question, answer, requirements, failed command, tested revision, evidence, plan"]
-    GEN -->|"No correction"| DECLINED["Answer refused: declined record with current server advice; no answer-again help; question pending, nothing consumed"]
+    GEN -->|"Neither a correction nor a rerun"| DECLINED["Answer refused: declined record with current server advice; no answer-again help; question pending, nothing consumed"]
     GEN -->|"Generation failure"| PENDING["Recorded; clarification stays pending, nothing consumed"]
-    GEN -->|One FIX| BADMIT{"Worktree admitted against the current failure?"}
+    GEN -->|One FIX or a rerun| BADMIT{"Worktree admitted against the current failure?"}
     BADMIT -->|"No: recorded with the admission, hashd show"| PENDING
-    BADMIT -->|Yes| APPEND{"One write: still merge_test_failed, same plan, clarification pending for the same failure, nothing bound?"}
+    BADMIT -->|"Yes, a rerun"| SAVE{"Same guarded write: answer saved alone, nothing appended, claimed or bound?"}
+    SAVE -->|No| PENDING
+    SAVE -->|"Yes: still merge_test_failed"| LIVE
+    BADMIT -->|"Yes, a FIX"| APPEND{"One write: still merge_test_failed, same plan, clarification pending for the same failure, nothing bound?"}
     APPEND -->|"No, and no FIX of this answer bound"| PENDING
     APPEND -->|"No, but this answer's FIX is bound"| HADMIT
     APPEND -->|"Yes: answer saved, allowance consumed, verification and ruling bound, FIX appended"| HADMIT{"Worktree admitted against the FIX's bound failure?"}
@@ -9945,10 +10464,10 @@ flowchart TD
     HAND -.->|"Stopped before it landed"| RETRY["hashd run: select admits the worktree, hands the bound FIX off (add_fix_commit), then implementing; refused, the run fails at select"]
     HREFUSED -.-> RETRY
     HAND --> LIVE{"Run already live?"}
-    LIVE -->|Yes| DONE["Recorded: FIX scheduled (succeeded)"]
-    LIVE -->|No| RUN["Start one ordinary run: implement, test, review, commit, merge gate, final review"]
+    LIVE -->|Yes| DONE["Recorded: FIX scheduled or merge gate rerun (succeeded)"]
+    LIVE -->|No| RUN["Start one ordinary run: for a FIX implement, test, review, commit, merge gate, final review; for a rerun final review and the full merge gate"]
     RUN -->|Started| DONE
-    RUN -->|Not confirmed| ACTIVE["Recorded at active: FIX scheduled, then run not continued: hashd run ws"]
+    RUN -->|Not confirmed| ACTIVE["Recorded: FIX scheduled or rerun saved, then run not continued: hashd run ws; retires once a run starts for a rerun"]
 ```
 
 A resolve that recorded its verification failure and then stopped before its
@@ -10068,39 +10587,6 @@ recorded handing off to a FIX -- never to merge-ready.
 
 ---
 
-## Modality Reference
-
-The matrix summarizes selected human decision points across interfaces.
-The entity contracts and server guard results remain authoritative for action
-availability; this is not a complete client or operation inventory.
-
-### Decision Points
-
-| Stage | CLI | TUI | Telegram |
-|-------|-----|-----|----------|
-| awaiting_human_review | `hashd approve` / `hashd reject [-f ".."]` | [a] Approve / [r] Reject | [Approve] [Reject] [Review] |
-| ready_to_merge | `hashd merge -y` / `hashd pr create` | [m] Merge / [P] Create PR | [Merge] or [Create PR], [Reject] [Review] |
-| final_review_with_concerns | `hashd merge -y` / `hashd reject -f ".."` / `hashd approve` (`hashd pr create` is refused, naming reject and approve) | [m] Merge | [Merge], [Reject] [Review] |
-| pr_open | `hashd reject -f ".."` | [r] Reject / [o] Open PR | [Open PR]* [Reject] [Review] |
-| pr_approved | `hashd merge` / `hashd reject -f ".."` | [a] Merge / [o] Open PR | [Open PR]* [Merge] [Review] |
-
-> The [operator-action contract](#operator-verbs) and server guards govern admission.
-
-Default is direct merge to main. Use `hashd pr create` (CLI), `[P]` (TUI), or `/pr` (Telegram) to create a PR for external review. Merge it separately with `hashd merge` in PR mode, or `hashd merge --pr -y` to override local mode. The ready-state controls follow server availability: Create PR when PR mode has no known PR, Merge when its prerequisites pass.
-
-*"Open PR" is a URL button that opens the PR directly. Only shown when `pr_url` is set.
-
-### Review Context
-
-At decision points, each modality must surface the AI review findings:
-
-| Decision Point | What to show |
-|---------------|-------------|
-| awaiting_human_review | Per-commit review: decision, blockers, concerns, suggestions, notes |
-| final_review_with_concerns | Final branch review: full markdown with verdict and concerns |
-| ready_to_merge | Final review summary (approve verdict) |
-| pr_open / pr_approved | PR/MR feedback from forge (CI bots, team comments) |
-
 ## Review Scoping Rules
 
 **Review-content invariant:** A change cannot inherit a review result from the
@@ -10139,8 +10625,6 @@ A partial replan (`from_commit`) keeps the records of the code it keeps:
 | Delivered-concerns mark | cleared, so the next first final review receives the kept and new concerns once | |
 | Transcripts | never deleted | never deleted |
 
-Full replan and reset are unchanged.
-
 The rejection path (`hashd reject`) and micro-commit planning path (`hashd story add-commit`) pull the most recent final review by review type and recency, without filtering by run. The latest final review is always the one the user is reacting to.
 
 Final-review records and agent invocation evidence carry the real run identity
@@ -10149,7 +10633,7 @@ read-side scope filter.
 
 ### Review Scope and Final-Review Currency
 
-Because `run_id` is not a read filter, it cannot say what a review graded. A per-commit stage review and a final review routinely share one run, so a run-id comparison reports a micro-commit approval as current work on the branch. Records are told apart by kind; run identity answers only the narrower ownership question below, and never selects. Both answers are derived server-side and carried on the reads clients already make, so the CLI, the web Review tab and the TUI do not each combine runner stage, liveness and record identity for themselves.
+Because `run_id` is not a read filter, it cannot say what a review graded. A per-commit stage review and a final review routinely share one run, so a run-id comparison reports a micro-commit approval as current work on the branch. Records are told apart by kind; run identity answers only the narrower ownership question below, and never selects. Both answers are derived by the server and carried on its reads.
 
 **Scope** rides every `ReviewDetail` -- the workstream snapshot's `review` block and `GET /reviews/{id}` -- and names what the record graded, from the row's own identity rather than its run: `branch` for a final review, `microcommit` for a record naming one micro-commit (the per-commit stage review, the scope adjudication), `workstream` for a record naming neither. The history list `GET /workstreams/{id}/reviews` serves raw review rows and carries no scope.
 
@@ -10165,22 +10649,7 @@ Because `run_id` is not a read filter, it cannot say what a review graded. A per
 
 **Stale** (`ReviewDetail.stale`) is set only on the snapshot's selected review. On a selected final review it is true exactly when the currency answer the `final_review_current` guard reads (`review.FinalReviewCurrencyOf`) is readable and not current. It is false when that answer is current, including after a newer run row that did not change the story's changes, such as the synthetic run a failed post-rebase merge test records. It is false when currency could not be read, false when the answer is not current only because the latest verdict was never applied (that review was not replaced by later work, and it is the one to read), and false at `merged`. On a selected per-commit review it is true when the review's run is not the workstream's latest run.
 
-Every surface shows a stale selected review as history, never as the current verdict. It gets one line naming what the review graded, when it was recorded, its verdict and its finding count, with the whole record one step away: `hashd show` prints `hashd review show <id>`, the TUI Review panel unfolds it on its details key, and the Web Review tab unfolds it in a closed fold. `hashd review` reports no current review for it.
-
-The `hashd show` Workstream Gates `final_review` row reports a recorded final-review verdict that the server did not select as the current, non-stale review as `superseded`, naming the earlier verdict, without the pass mark. `--json` `workstream_gates` carries the same row.
-
-Every snapshot includes `review_selection: "current_piece"`, even with null
-`review`. `hashd show`, default `hashd review`, the web Review tab, TUI
-default panel and Telegram Review accept it as current only with that exact
-marker. A missing or unknown marker means current review unavailable.
-`review_data`/`final_review_data` remain history—the newest row of each
-kind regardless of what it graded—and never replace an empty or unavailable
-selection.
-
-Explicit history uses `hashd review list`/`hashd review show`
-(`GET /workstreams/{id}/reviews`, `GET /reviews/{id}`). The TUI's highlighted
-micro-commit reads its own latest review, or empty if none exists. Neither path
-requires the selection marker.
+A stale review is history, never the current verdict, and history never fills an empty selection.
 
 **Currency** is the workstream-level `final_review_currency` block on the workstream snapshot, in one of four states:
 
@@ -10197,9 +10666,9 @@ The states are evaluated in that order, and each arm exists because the one afte
 - A round that fails writes a real review row carrying `error` where the verdict goes, and patches its run with `failed_stage: final_review`. That row is the record of an attempt that ended *without* a verdict; reporting it as one would have the same payload say both things.
 - Only the failed run's own verdict answers for it. Ownership is the row's `run_id`, which the final review persists with the run it was invoked under -- an ownership test on a record already selected by kind, never a selection. A review carrying no run id (`hashd internal stage-review` invoked outside a run workflow) belongs to no run and is not adopted by whichever run is latest.
 
-Every input is a persisted row plus that liveness answer, so a server restart or a client reconnect re-answers identically.
+Every input is a persisted row plus that liveness answer, so a server restart re-answers identically.
 
-**Merge needs a current verdict.** Merge from `ready_to_merge` and `final_review_with_concerns`, PR create from `ready_to_merge` (at `final_review_with_concerns` PR create is refused and names reject and approve), the merge from `pr_open` and `pr_approved`, and the merge retry from `merge_test_failed` carry the `final_review_current` guard. It passes when the currency state above is `verdict` and the change hash that verdict recorded equals the change hash of the story's branch over its merge base now (`review.FinalReviewCurrencyOf`): the review stays current while the story's own changes are unchanged. A clean rebase onto a moved base keeps it current, and so do the merge gate's own changes: its commits at and after the rebase (a migration renumber that keeps migration content, the post-rebase regeneration, the trailing-whitespace fix, and the verify phase's `merge_doc_update` documentation commit), the ownership heal's owned-file regeneration, a second rebase in the verify phase when the base moved, and a fully verified AI conflict resolution. Each gate phase that ends without a stop, and each heal that commits, records an operation result (`merge_gate_changes`, carrying `automatic_rebase_recovery`) linking the branch's change hash as it entered to the one it left, and currency follows those links from the reviewed hash. Any other change after the approval -- a fix commit, an operator or agent commit, an edit, a commit pushed to the PR, a conflict resolution nothing verified, or a migration whose content changed (the merge's migration-review stop) -- makes it not current, including when it lands between the approval and the gate's entry. What the base's moves break is the post-rebase merge tests' to find. A verdict recorded with no change hash is not current, so it costs one more final review. At `ready_to_merge` a reject or concerns verdict that a run recorded and then failed at final_review without applying (no park at `final_review_with_concerns` after it, which also covers an operator's `final_review_approve` out of that park, no automatic FIX round for that run, and no nit dismissal of that review) is not current either: the workstream rests there only because the checkpoint failed, so the refusal names the review and its verdict and `hashd run` re-reviews. At `final_review_with_concerns` merge stays the operator's deliberate choice. A failed hash read refuses as "could not be read", not as stale. A PR's forge review and CI gates apply on top of the guard. The guard applies in every autonomy mode. Merge reconciliation is the exception: a canonical landing record or a stored merged observation for the linked repository-and-PR key (including a stopped watch) offers and admits `start_merge` without reading final-review currency, its records, or branch publication parity, even if an earlier attempt changed the branch. It does not make the review current for PR creation, rerunning review, or other actions. Admission retains lifecycle locking, busy and ownership checks, and revalidates the reconciliation decision under its write lock. Begin's live PR read remains authoritative: an open result must pass normal open-PR currency, merge-gate, and publication eligibility before any merge mutation. The landing `start_merge` edges (`ready_to_merge`, `final_review_with_concerns`, `pr_open`, `pr_approved`, `merge_test_failed`, `merge_conflicts`) also carry the `merge_gate_passed` guard, which fails while the workstream's latest run has `failed_stage: merge_gate`, passes otherwise (including a concerns park at `final_review`, the post-rebase synthetic `post_rebase_test` run, and the `merged` archive finish, which does not carry it), and is skipped under merge reconciliation (and merge readmission). Where either `final_review_current` or `merge_gate_passed` refuses at `ready_to_merge`, `pr_open` or `pr_approved`, `hashd run` is offered (`rerun_final_review`, guarded by their composite negation `needs_final_review_or_merge_gate` and `no_active_work`, since a PR create keeps the workstream at `ready_to_merge` while it rebases and pushes); `hashd run` is refused and names `hashd merge` only where both pass. A publish to an existing PR records the workstream at `pr_open` without these guards, whoever ran it: the branch is on the PR either way.
+**Merge needs a current verdict.** Merge from `ready_to_merge` and `final_review_with_concerns`, PR create from `ready_to_merge` (at `final_review_with_concerns` PR create is refused and names reject and approve), the merge from `pr_open` and `pr_approved`, and the merge retry from `merge_test_failed` carry the `final_review_current` guard. It passes when the currency state above is `verdict` and the change hash that verdict recorded equals the change hash of the story's branch over its merge base now (`review.FinalReviewCurrencyOf`): the review stays current while the story's own changes are unchanged. A clean rebase onto a moved base keeps it current, and so do the merge gate's own changes: its commits at and after the rebase (a migration renumber that keeps migration content, the post-rebase regeneration, the trailing-whitespace fix, and the verify phase's `merge_doc_update` documentation commit), the ownership heal's owned-file regeneration, a second rebase in the verify phase when the base moved, and a fully verified AI conflict resolution. Each gate phase that ends without a stop, and each heal that commits, records an operation result (`merge_gate_changes`, carrying `automatic_rebase_recovery`) linking the branch's change hash as it entered to the one it left, and currency follows those links from the reviewed hash. Any other change after the approval -- a fix commit, an operator or agent commit, an edit, a commit pushed to the PR, a conflict resolution nothing verified, or a migration whose content changed (the merge's migration-review stop) -- makes it not current, including when it lands between the approval and the gate's entry. What the base's moves break is the post-rebase merge tests' to find. A verdict recorded with no change hash is not current, so it costs one more final review. At `ready_to_merge` a reject or concerns verdict that a run recorded and then failed at final_review without applying (no park at `final_review_with_concerns` after it, which also covers an operator's `approve` out of that park, no automatic FIX round for that run, and no nit dismissal of that review) is not current either: the workstream rests there only because the checkpoint failed, so the refusal names the review and its verdict and `hashd run` re-reviews. At `final_review_with_concerns` merge stays the operator's deliberate choice. A failed hash read refuses as "could not be read", not as stale. A PR's forge review and CI gates apply on top of the guard. The guard applies in every autonomy mode. Merge reconciliation is the exception: a canonical landing record or a stored merged observation for the linked repository-and-PR key (including a stopped watch) offers and admits `start_merge` without reading final-review currency, its records, or branch publication parity, even if an earlier attempt changed the branch. It does not make the review current for PR creation, rerunning review, or other actions. Admission retains lifecycle locking, busy and ownership checks, and revalidates the reconciliation decision under its write lock. Begin's live PR read remains authoritative: an open result must pass normal open-PR currency, merge-gate, and publication eligibility before any merge mutation. The landing `start_merge` edges (`ready_to_merge`, `final_review_with_concerns`, `pr_open`, `pr_approved`, `merge_test_failed`, `merge_conflicts`) also carry the `merge_gate_passed` guard, which fails while the workstream's latest run has `failed_stage: merge_gate`, passes otherwise (including a concerns park at `final_review`, the post-rebase synthetic `post_rebase_test` run, and the `merged` archive finish, which does not carry it), and is skipped under merge reconciliation (and merge readmission). Where either `final_review_current` or `merge_gate_passed` refuses at `ready_to_merge`, `pr_open` or `pr_approved`, `hashd run` is offered (the table's `run` row there, guarded by their composite negation `needs_final_review_or_merge_gate` and `no_active_work`, since a PR create keeps the workstream at `ready_to_merge` while it rebases and pushes); `hashd run` is refused and names `hashd merge` only where both pass. A publish to an existing PR records the workstream at `pr_open` without these guards, whoever ran it: the branch is on the PR either way.
 
 ### Answered workstream clarifications
 
@@ -10213,7 +10682,7 @@ instructions. Agents interpret that scope; Hashd does not infer or persist it
 from keywords. Identical answers in the same recorded question batch and answer
 round render once with every question and origin retained. Distinct rounds stay
 separate, and missing legacy creation or answer times do not justify deduplication.
-The resumed reviewer renders this evidence from its existing context reload even
+The resumed reviewer renders this evidence from its context reload even
 when its session predates the answer. Existing answer persistence and
 per-rejection guidance remain separate.
 
@@ -10229,7 +10698,7 @@ PR/MR review threads from the forge are durable external findings. They are not 
 
 Reconciliation runs when the operator reads threads, including when a rejection draft loads its optional forge section through `GET /workstreams/{id}/review/findings?include_forge=true`. Loading a section does not select it for submission. Both routes share the thread reader and ledger reconciliation; only Reject withholds forge findings when local work is ahead of the PR head. Upserts preserve `first_seen_sha` / `first_seen_at`, so a finding keeps the commit it first appeared at even as GitHub re-anchors the underlying comment to each new head on push. A ledger write never costs the caller its threads: the forge round-trip has already succeeded, so a failed reconcile is logged and the threads are served anyway.
 
-`/pr/threads` is the detail-surface read: the TUI and Web workstream detail screens show the forge review from it, without starting a rejection. Beside the threads it reports the PR head and the checks status for that head, each reviewer's current verdict with the commit it covers and a freshness of `at_head` or `unknown`, and the local branch compared with the PR head as `equal`, `ahead`, `rebased`, `behind`, `diverged` or `unverified`. Only current findings are served: a thread the forge reports resolved or outdated is stale, and so is a verdict given on an older commit than the PR head, and neither is served; Reject folds the same current threads (`currentForgeThread`), so a stale thread never feeds a fix round either. The readiness beside them is still judged from every thread the forge returned except a `ReadinessExempt` root, since it states what the forge will allow. Each thread carries a one-line `summary`, the first line of its text with no knowledge of its author or format: the forge's own plain text where it serves one (`text`, GitHub's `bodyText`), else its Markdown read as text by goldmark with code blocks and raw HTML left out -- and links to itself on the forge, or to the PR when the forge gives it no link; its full body is served beside it. When the local branch is not the PR head, the threads and verdicts are still served, labelled `evidence_head: pr_head`, with a `notice` naming the comparison and the publish command; `withheld` is always false on this route. Reject keeps its withhold: with local work ahead, `include_forge=true` refuses with 409 rather than offer findings about a head the operator has moved past.
+`/pr/threads` starts no rejection. Beside the threads it reports the PR head and the checks status for that head, each reviewer's current verdict with the commit it covers and a freshness of `at_head` or `unknown`, and the local branch compared with the PR head as `equal`, `ahead`, `rebased`, `behind`, `diverged` or `unverified`. Only current findings are served: a thread the forge reports resolved or outdated is stale, and so is a verdict given on an older commit than the PR head, and neither is served; Reject folds the same current threads (`currentForgeThread`), so a stale thread never feeds a fix round either. The readiness beside them is still judged from every thread the forge returned except a `ReadinessExempt` root, since it states what the forge will allow. Each thread carries a one-line `summary`, the first line of its text with no knowledge of its author or format: the forge's own plain text where it serves one (`text`, GitHub's `bodyText`), else its Markdown read as text by goldmark with code blocks and raw HTML left out -- and links to itself on the forge, or to the PR when the forge gives it no link; its full body is served beside it. When the local branch is not the PR head, the threads and verdicts are still served, labelled `evidence_head: pr_head`, with a `notice` naming the comparison and the publish command; `withheld` is always false on this route. Reject keeps its withhold: with local work ahead, `include_forge=true` refuses with 409 rather than offer findings about a head the operator has moved past.
 
 Reconciliation is two-sided. A thread can stop being reported without ever being resolved -- its author deletes the comment, or a rebase destroys the anchor it hung on -- so each pass also stamps `absent_at` on every finding for that PR it did not touch (the upsert refreshes `last_seen_at`, making an older stamp exactly the set that went missing). Absence is recorded *beside* `status`, not over it: `status` remains whatever the forge last said, `absent_at` is what hashd observed. A thread the forge reports again has its `absent_at` cleared, because absence describes the last pass rather than a terminal state. The row itself is never deleted -- an absent finding is still part of the PR's history.
 
@@ -10241,7 +10710,7 @@ flowchart LR
     F --> R["/review/findings?include_forge=true"]
     T --> L[(pr_review_findings)]
     R --> L
-    T --> D["Detail forge review section (TUI + Web):<br/>provenance, all threads"]
+    T --> D["Forge review: provenance, all threads"]
     R --> M[Rejection draft forge section<br/>open threads only; client-selected inclusion]
     M -->|explicit selection| FIX[FIX task findings + separate human guidance]
     FIX --> P
@@ -10250,7 +10719,7 @@ flowchart LR
     FR --> X[Consumed once]
 ```
 
-Each completed micro-commit publishes the branch to origin, including its long-lived PR, before marking the step done. `P` also explicitly publishes the branch and moves no FSM state. The publish is a force-with-lease, because the merge flow's rebase legs legitimately rewrite this branch's history and a plain push can never publish a rebased branch; the lease refuses if the remote gained commits the worktree has never seen, so a colleague's concurrent push is not overwritten -- with the one caveat recorded under the publish invariants, that a branch with no local tracking ref is fetched once and the lease primed from that tip. On the TUI detail screen the PR panel renders the server's `presentation`: the PR watch's, from the snapshot every refresh reads, so each poll the watch completes reaches it with no forge call of its own; and `F` (offered while the workstream has a PR) reads `/pr/threads` live. The newest successful forge evidence is kept by `observed_at`, while the presentation's separately dated `watch` health follows later polls, including failures. A failed watch read leads with its server Diagnostic without discarding newer forge evidence or presenting that evidence as a current green answer; `M` unfolds the evidence and current watch details. Merge and Reject read nothing for it. `r` opens the TUI draft in human-guidance, forge, internal order. Forge findings are included and expanded by default after fetching; internal findings are included and collapsed, with their loaded summary visible. Only open, current forge threads are offered; the selected and edited findings are saved to the next FIX with separate guidance.
+Each completed micro-commit publishes the branch to origin, including its long-lived PR, before marking the step done. `P` also explicitly publishes the branch and moves no FSM state. The publish is a force-with-lease, because the merge flow's rebase legs legitimately rewrite this branch's history and a plain push can never publish a rebased branch; the lease refuses if the remote gained commits the worktree has never seen, so a colleague's concurrent push is not overwritten -- with the one caveat recorded under the publish invariants, that a branch with no local tracking ref is fetched once and the lease primed from that tip. Only open, current forge threads are offered; the selected and edited findings are saved to the next FIX with separate guidance.
 
 The ledger is durable and reconciled across review cycles. The concern pool is internal review context consumed once by the first final review. Keeping them separate prevents stale per-commit notes from leaking into later prompts while preserving forge-owned review threads until the forge itself says they are resolved or outdated.
 
@@ -10310,10 +10779,8 @@ A ruling lasts the whole workstream: it survives FIX cycles, rebase, retry, rese
 
 ### Per-stage artifact passing
 
-Different surfaces have different audiences and different needs:
-
-- **Agent surfaces** (reviewer/implementer prompts in the per-commit loop): evaluation artifacts are fresh per cycle. The reviewer sees the current diff plus story/AC context; the implementer sees the just-completed review's feedback. Prior evaluation cycles are not carried in the prompt. Answered operator clarifications are a durable exception: both roles receive the historical Q/A evidence described above, including answers originating at earlier commits.
-- **Operator surfaces** (TUI detail, `hashd show`, CLI summaries, review history inspection): cumulative across attempts. Humans need to see the workstream's history; agents don't.
+- **Agents** (reviewer and implementer prompts in the per-commit loop): evaluation artifacts are fresh per cycle. The reviewer sees the current diff plus story/AC context; the implementer sees the just-completed review's feedback. Prior evaluation cycles are not carried in the prompt. Answered operator clarifications are a durable exception: both roles receive the historical Q/A evidence described above, including answers originating at earlier commits.
+- **People** see the whole history, across attempts.
 - **Concern lifecycle**: concerns flagged in per-commit reviews persist at workstream level until the first final review, then drop. Concerns do not flow to next per-commit implementers.
 - **Operator guidance** (`hashd reject <id> -f "<text>"`): the operator's free-text guidance for a specific reject is passed to the next implementer attempt via the human-guidance section -- per-cycle on that implementer surface (signal-borne, cleared after first use). A reject that lands on a closed run (orphan recovery) and a replan additionally record the guidance as a standing `workstream_guidance` row, which keeps informing every subsequent review of its scope (see Operator Guidance under Review Scoping Rules). At review gates, `-f` is optional and additive: hashd folds the gate findings into the FIX commit by default, while human guidance appears first and takes precedence.
 - **Per-commit oscillation check** (in `stage_concern_triage`): the explicit exception that uses cross-run historical context. It runs once a selected micro-commit has at least two prior stage reviews, whether the commit is a regular `COMMIT-...-001` or a `COMMIT-...-FIX-001`. It detects "going in circles" on the same finding, including A -> B -> A and persistent identical reviews. It does not treat partial progress as oscillation: if `(A, B)` becomes `A`, the workstream is still converging. Pure `A -> A` needs three consecutive identical reviews before escalation. FIX commits continue to use their structured fix history. A triage judge whose agent call fails after the agent attempt ladder (a classified failure, an in-process kill at `stages.concern_triage.timeout`, or a prelaunch refusal) leaves no ruling, so the run ends `failed` at `concern_triage` before the micro-commit is implemented, in every autonomy mode. Its `run_failed` record is titled `The concern-triage judge could not run: <reason>` and carries the same `failure_code`, deadline keys, usage-limit keys and `output_transcript_id` as the adjudicate judges' failed stop, the output recorded as a `concern_triage_response` transcript row. The failure reaches the workflow as an activity outcome, so no Temporal retry re-runs it. A reply that arrives but cannot be parsed is not a failed call: the check logs it and the run proceeds.
@@ -10330,7 +10797,7 @@ Principle: agent evaluation artifacts are current; answered operator clarificati
 | pr_open | Latest internal findings plus open forge threads and current changes-requested review bodies by default, or a complete override, with separate human guidance | Keep PR open; append FIX commit |
 | pr_approved | Latest internal findings plus open forge threads and current changes-requested review bodies by default, or a complete override, with separate human guidance | Keep PR open; append FIX commit |
 
-**Durable PR:** rejecting a PR never closes it. At `pr_open` and `pr_approved` the server folds, by default, the latest applicable internal findings, the PR's open forge threads and the bodies of current changes-requested reviews -- those submitted against the PR head, or undatable -- whether or not `-f` guidance is given; other gates keep internal-only defaults and fetch forge findings only when requested. A failed default forge read refuses the reject before anything changes; `--no-forge-findings` rejects without forge findings, skipping the read of both threads and review-level requests. When local work is ahead of the PR head, the default read is withheld: the reject carries on with the internal findings and guidance and returns the withhold as a warning (an explicit `--include-forge` refuses instead), and with nothing else to fold it refuses, naming the withhold and `hashd pr push`. All interactive clients submit the complete selected findings with separate human guidance. All clients default to including internal findings; the TUI also initially includes available forge findings. CLI supports `--include-forge` (the default at the PR gates), subtractive `--no-local-findings` and `--no-forge-findings` (combinable), or complete replacement via `--findings-file`, plus additive `-f`. Replacement findings, including empty files/stdin, refuse source selection flags; `--include-forge` refuses `--no-forge-findings`. Omissions never enable a source. Explicit dismissals remain usable with replacements. Empty selections never restore defaults; a new FIX needs findings or guidance. The same PR gains the FIX and is reused after implementation. Exclusion does not resolve a forge thread; resolution remains with its reviewer.
+**Durable PR:** rejecting a PR never closes it. At `pr_open` and `pr_approved` the server folds, by default, the latest applicable internal findings, the PR's open forge threads and the bodies of current changes-requested reviews -- those submitted against the PR head, or undatable -- whether or not `-f` guidance is given; other gates keep internal-only defaults and fetch forge findings only when requested. A failed default forge read refuses the reject before anything changes; `--no-forge-findings` rejects without forge findings, skipping the read of both threads and review-level requests. When local work is ahead of the PR head, the default read is withheld: the reject carries on with the internal findings and guidance and returns the withhold as a warning (an explicit `--include-forge` refuses instead), and with nothing else to fold it refuses, naming the withhold and `hashd pr push`. A reject names its sources: internal findings by default, forge findings by default at the PR gates, either left out, or a complete replacement; human guidance is separate. Replacement findings, including empty files/stdin, refuse source selection flags; `--include-forge` refuses `--no-forge-findings`. Omissions never enable a source. Explicit dismissals remain usable with replacements. Empty selections never restore defaults; a new FIX needs findings or guidance. The same PR gains the FIX and is reused after implementation. Exclusion does not resolve a forge thread; resolution remains with its reviewer.
 
 #### Low-touch finding disposition: FIX completion is authoritative
 
@@ -10379,5 +10846,5 @@ flowchart TD
 `hashd runner join-link <id-or-name>` is available to the runner owner or a
 server administrator. It issues a single-use grant without changing the runner
 ID, grants, placements or assignments. Expiry follows grant issuance, using the
-existing join lifetime. The current session remains valid until redemption;
+join lifetime. The current session remains valid until redemption;
 `hashd runner connect -` stores the replacement session and installation CA.

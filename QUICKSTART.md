@@ -93,11 +93,14 @@ server's certificate itself. Accept the warning and continue.
 
 ### Your first project
 
-Before you add your first project, make sure your development environment for
-it is set up on this machine: clone it, then run its build and its tests once
-by hand in a plain terminal. That proves the tools are installed and creates
-the folders they keep in your home directory. `hashd project add` names the
-tools it finds missing.
+Before you add your first project, make sure its compiler, runtime and package
+manager are installed and working on this machine. hashd automatically creates
+the default home cache directories declared by its build adapters (such as
+`~/.m2`, `~/.npm`, `~/.nuget` and Go's caches) before running stage commands,
+so you do not need to run a manual build first just to create those folders.
+If your project relies on another tool that creates its own folder directly in
+`$HOME`, create that folder once first. `hashd project add` names the tools it
+finds missing.
 
 After installation, choose the interface you prefer:
 
@@ -109,8 +112,11 @@ After installation, choose the interface you prefer:
   `hashd watch` to open the dashboard.
 - **Web:** open `/ui` at the Web address `hashd status` prints on its
   `Server:` line (see [Install](#install); the browser's certificate warning
-  is expected). With no projects, **Add a project** opens the existing project
-  form. Existing projects take you straight to the dashboard.
+  is expected). With no projects, hashd asks who will use it and which tools
+  you use, sets up an agent, and adds your first project from your code host,
+  a URL or a folder on the server. Choosing **A team** also makes your owner
+  account and restarts hashd in team mode. You can leave setup at any page and
+  carry on later. Existing projects take you straight to the dashboard.
 
 Joining an existing team? Use its server address and access from your
 administrator; follow [Connect to a Server](#going-remote-connect-to-a-server).
@@ -423,6 +429,8 @@ Full trust model, team mode and the password-login alternative: **[docs/REMOTE.m
 | Chat with AI | `hashd chat` | Any screen, press `C` |
 | Search | `hashd search "query"`; `project:all` or `project:a,b` searches several projects (by project name, newest first within each; unreadable ones are named), `-project:a` leaves one out | Dashboard, press `/` |
 | Diagnose issues | `hashd doctor` | -- |
+
+Search accepts words and quoted prefix phrases, qualifiers, AND, OR, NOT and nested parentheses. AND, OR and implicit AND evaluate left to right with equal precedence; NOT binds to the following term or group. Parentheses override that order. Comma values are alternatives within one qualifier; a leading - excludes the whole list and is only supported on qualifiers. For example, `alpha OR beta AND gamma` means `(alpha OR beta) AND gamma`. `--kind` restricts every alternative. Without project qualifiers, searches stay in the current project; project expressions range over visible projects. Positive and leading `-` story qualifiers require a story association; Boolean NOT complements its operand.
 
 ## Further Reading
 

@@ -7,11 +7,13 @@ a background sync daemon.
 Through the connector host's `sync_apply` write bridge it can add a note or a
 pull-request link, as a comment, to an issue hashd already has attached; see
 [Outbound notes](#outbound-notes). Opt-in, it moves an attached issue's status
-when the project subscribes to an event and maps it in `jira.lifecycle`; see
+when the project subscribes to an event, using defaults or `jira.lifecycle`
+overrides; see
 [Lifecycle moves](#lifecycle-moves). Through `create_story` it finds or creates
-the issue for a hashd story; see [Tracker stories](#tracker-stories). Those are
-its only writes: it never closes an issue other than by a lifecycle move, and
-never reopens one.
+the issue for a hashd story; see [Tracker stories](#tracker-stories). Opt-in,
+it links an approved Arc's children to the Arc's issue and to each other; see
+[Arc children](#arc-children). Those are its only writes: it never closes an
+issue other than by a lifecycle move, and never reopens one.
 
 ## Setup
 
@@ -125,13 +127,57 @@ site's field limit, fails with Jira's own message; nothing is cut to fit or
 retried. Outbound notes then reach the created issue like any other linked one.
 The code is `stories.JiraStories`, declared as `CREATE_STORY`.
 
+## Arc children
+
+Off unless the project turns it on:
+
+```bash
+hashd connector jira configure --set create_children=true
+```
+
+With it on, approving an Arc that is linked to a Jira issue gives each child
+not yet linked its own issue, found or created exactly as in
+[Tracker stories](#tracker-stories): an ordinary `jira.issue_type` issue in
+`jira.project_key`, never a subtask, and refused the same way. Then hashd adds
+the relations, each read first and added only when missing:
+
+| hashd fact | Jira link |
+|---|---|
+| a child of the Arc | the child's issue **Relates** to the Arc's issue |
+| a child that directly depends on a sibling | the sibling's issue **Blocks** the child's issue (the child "is blocked by" it) |
+
+Only the issues hashd has attached are linked, by their numeric ids; hashd
+infers no other relation. Jira's own parent field is left alone, since which
+issue types may parent which is configured per site.
+
+A link Jira rejects fails with Jira's reason and names the link to add, and
+the child's `tracker_link` result records it once; the issues and links already
+made stay, and the other children and planning carry on. Nothing is retried:
+add a missed link in Jira itself, and link a child whose issue was not made
+with `hashd story link <child> --tracker jira`.
+
 ## Lifecycle moves
 
-The connector's `EVENT_HANDLER` moves an attached issue to the status the
-project names for an event. It is off unless the project subscribes the
-connector to the event in `jira.events.subscribe` and maps a move for it in
-`jira.lifecycle`: `to` is the status to move to, `from` every status the event
-may move the issue out of.
+The connector's `EVENT_HANDLER` moves an attached issue only when the project
+subscribes the connector to the event in `jira.events.subscribe`. Without an
+override, `requirements_approved`, `workstream_pr_link`,
+`workstream_ready_to_merge` and `workstream_merged` move from Jira's `new`
+category to `indeterminate` only; an issue already in progress is left alone.
+`story_implemented` and `story_abandoned` target `done`; abandonment first
+prefers a done-category destination named **Won't Do**, ignoring case, then
+falls back to ordinary done resolution.
+
+Defaults consider only destinations of transitions Jira currently offers.
+With no eligible destination, delivery succeeds without writing. Several distinct remaining
+destination names refuse, listing every offered choice and the relevant
+`jira.lifecycle.<event>` setting. Duplicate transitions to one destination use
+the first in Jira's order. **Existing unmapped subscriptions now apply these
+defaults instead of refusing.** No subscription is added automatically.
+
+An explicit `jira.lifecycle.<event>` overrides that event's default: `to` is
+the status to move to, `from` every status the event may move the issue out of.
+`workstream_started` and `story_closed_by_person` retain their existing behavior:
+a subscribed event requires an explicit mapping.
 
 ```yaml
 jira:
@@ -144,12 +190,12 @@ jira:
     story_abandoned: {to: "Done", from: ["To Do", "In Progress", "In Review"]}
 ```
 
-- **Names, not categories.** Jira's three status categories cannot choose a
-  target ("In Progress" and "In Review" share one), so the operator names each
-  status. Names compare ignoring case. The move is the first transition, in
+- **Explicit names resolve ambiguity.** "In Progress" and "In Review" can
+  share a category; configure `to` and `from` when defaults cannot choose.
+  Names compare ignoring case. A mapped move uses the first transition, in
   Jira's order, whose destination status is named `to`; a transition's own
   name is never matched.
-- **Explicit `from`.** An issue moves only out of a status its `from` lists,
+- **Explicit `from`.** A mapped move acts only out of a status its `from` lists,
   and not when it is already at `to`; otherwise it is left as is, so a late,
   repeated or out-of-order event changes nothing. "Never backwards" is a
   property of the mapping, not of a ranking.
@@ -163,7 +209,8 @@ jira:
 - **`attachment_shared`.** A terminal event moves the issue only when the event
   says no other unfinished story is attached to it (`"false"`). `"true"` leaves
   it as is; a missing or other value is refused with nothing changed.
-- **Reported, not retried.** A subscribed event with no mapping, a `to` the
+- **Reported, not retried.** An ambiguous default, an unmapped
+  `workstream_started` or `story_closed_by_person`, a configured `to` the
   issue's workflow cannot reach from where it is (the error lists every
   transition it offers), and a transition Jira refuses (a condition, a
   validator, a required screen field, with Jira's own message) are reported on
@@ -192,78 +239,14 @@ access.
 **ADF rendering issues** -- Cloud v3 uses ADF for descriptions. hashd reads by
 extracting plain text; complex formatting may be simplified.
 
-## Status resolution and field mapping
-
-`status.py` translates hashd's six outbound states into this site's workflow.
-A Jira workflow is not a fixed set of statuses -- admins create and rename them
-per project -- so the target is resolved at push time against `statusCategory`
-(Jira's three-key abstraction over every custom workflow) and the `/transitions`
-endpoint. Category is the floor: three hashd states share `indeterminate`, so a
-destination whose NAME looks like the state is preferred among the transitions
-already leading into the required category. Names refine, never decide, so a
-site that renamed or translated its statuses lands somewhere correct but
-imprecise rather than somewhere wrong.
-
-Two no-match outcomes, deliberately different. Already in the required category
-with nothing more precise on offer: no transition, no error -- that is the
-ceiling of what the site's workflow can express and it is reached on every
-tick. Required category unreachable: raise, because hashd asked for a state
-this ticket cannot hold and leaving it where it is on every tick is a mirror
-that has silently stopped mirroring.
-
-`mapping.py` holds the field shapes the adapter uses today: `extract_checklist`
-on the read path and `jira_issue_type` on the create path.
-
-### Parked: description composition on `create_issue`
-
-Tracker stories compose a description from a story and stamp the issue with a
-label ([Tracker stories](#tracker-stories), `stories.py`). The same
-composition on this backend's `SyncBackend.create_issue` path is designed but
-deliberately **not shipped** -- body, acceptance criteria as a `- [ ] `
-checklist under an `Acceptance criteria:` heading, and a `hashd story: <id>`
-provenance line -- because nothing can call it there: `create_issue` takes
-only `(title, body, issue_type)`, no `checklist`, no `story_id`.
-
-Three things it has to get right when it is built, each learned the hard way:
-
-- **Criteria go out and never come back.** They are positional strings with no
-  identity in hashd, so nothing on a Jira issue could be matched back to
-  criterion #2 after somebody inserted a new #1. Inbound criteria would need an
-  identity migration first.
-- **Markdown checkbox lines, not a Jira taskList node.** Cloud's document
-  format has one and it renders better, but this connector's own reader
-  (`_adf_to_text`) understands paragraphs and hard breaks, so a taskList comes
-  back as an empty description and the checklist becomes invisible to the
-  intake picker. A mirror hashd cannot read back is worse than one rendered as
-  text. Server/DC takes the same lines verbatim.
-- **The provenance line is load-bearing.** `search_issues` dedups with
-  `description ~ "<story id>"`. An issue created through `story link` carries
-  the story id in its link-back line, so that dedup can match it; one created
-  through `create_issue` does not, and cannot be matched until the story id
-  reaches its description. That gap closes with the same protocol change.
-
-Prerequisite: `checklist` and `story_id` on the shared `SyncBackend.create_issue`
--- a cross-connector contract change owned outside this package.
-
-### Closing an issue
-
-`close_issue` reads `reason` the way the GitHub backend does: `not_planned`
-targets hashd's `cancelled` state, so the ticket lands on an abandoning status
-("Won't Do") rather than a completing one. It transitions first and comments
-second, because only the transition is idempotent -- an unreachable state
-raises, and commenting first would leave a closing comment on an issue that is
-still open, once per retry.
-
-### Verification
+## Verification
 
 `tests/fake_jira.py` is a Jira at the HTTP boundary, not a monkeypatch of the
 backend's own methods, which would test the test. `test_backend_http.py`
 builds `JiraSyncBackend` from a project directory pointing at it and drives
 the real `httpx` client onto a real port, so a wrong URL, method, JSON body
 shape or missing auth header fails there the way it would against a real
-site. `test_backend_writes.py` beside it uses an in-memory stub client to
-cover resolution branches cheaply -- including the ones a fake site cannot
-easily be put into.
+site.
 
 No live Jira is contacted and no credentials are used.
 
@@ -275,10 +258,10 @@ The outbound notes below are also driven through the **connector host**'s
 
 ### Outbound notes
 
-`SYNC_BACKEND` is `outbound.JiraOutboundNotes`, which owns exactly the two
-writes the bridge documents: `comment` and `link_pr`, both posted as comments.
-It is deliberately not `JiraSyncBackend`, so create, transition, close and
-reopen are not reachable through the bridge.
+`SYNC_BACKEND` is `outbound.JiraOutboundNotes`, which owns exactly the writes
+the bridge documents: `comment` and `link_pr`, both posted as comments, and,
+declared by `CREATE_STORY_PARENT`, `link_parent` and `link_dependency`, the
+issue links of [Arc children](#arc-children).
 
 - **Identity.** An attachment records the issue's numeric Jira `id`, and the
   bridge passes it as `external_id`. It is used as Jira's REST paths accept
@@ -291,16 +274,3 @@ reopen are not reachable through the bridge.
   A transport failure raised before the request left says the note was not
   sent; any other may have reached Jira and says so, since a comment is not
   idempotent and a retry could duplicate it.
-
-### Open integration questions
-
-- **`update_status` argument vocabulary.** The shared protocol names it
-  `label_or_transition`; GitHub reads it as a label, this adapter reads it as a
-  hashd state. No caller exists yet to settle it, so both a hashd state and a
-  bare Jira category key are accepted, and they resolve by DIFFERENT rules: a
-  state gets name preference inside its category, while a bare category takes
-  the first transition into it, which is what this adapter did before. A
-  category carries no state, so there is no vocabulary to prefer a name for.
-- **`reopen_issue`.** The protocol declares it and this adapter implements it,
-  unchanged. Whether hashd should ever reopen a ticket a human closed is an
-  integration policy question and is not settled here.

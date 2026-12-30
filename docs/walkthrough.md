@@ -270,6 +270,7 @@ commit.
 | `hashd plan` | Discover from REQS.md, save suggestions |
 | `hashd plan list` | View current suggestions |
 | `hashd plan import REF... [--tracker NAME]` | Import tracker tickets as suggestions to claim |
+| `hashd plan import --list [--filter KEY=VALUE] [--mine] [--order KEY] [--json]` | List the tracker's tickets to find those REFs |
 | `hashd plan story "title" [-f ctx]` | Quick feature (skips REQS discovery) |
 | `hashd plan bug "title" [-f ctx]` | Quick bug fix (conditional SPEC update) |
 | `hashd story edit STORY-xxx [-f "feedback"]` | Edit existing story |
@@ -278,7 +279,7 @@ commit.
 | `hashd plan reset` | Reclaim claimed suggestions whose story is gone (dead flow / out-of-band delete) so discovery is unblocked, and release pending stories stranded behind dependencies that are all implemented |
 | `hashd story descope-ac STORY-xxx AC-NNNN\|N` | Move an acceptance criterion, by identifier or position, to the descoped list |
 | `hashd story split STORY-xxx [--feedback ".."]` | Request an agent breakdown proposal for a large story |
-| `hashd story split STORY-xxx 3,5,7 -t "title" [-y]` | Split criteria into one new draft sibling story |
+| `hashd story split STORY-xxx 3,5,7 -t "title" [--base B] [-y]` | Split criteria into one new draft sibling story, optionally on a shared delivery branch |
 | `hashd run [id] [--once\|--loop] [--gatekeeper\|--supervised\|--autonomous] [-f ".."] [-y]` | Dispatch the workstream run workflow (-f: guidance, -y: skip prompts) |
 | `hashd list [--mine]` | List stories and workstreams (`--mine`: only your own in team mode; solo mode lists everything) |
 | `hashd show <id>` | Show story or workstream details |
@@ -287,10 +288,11 @@ commit.
 | `hashd assign <id> [user]` | Assign a story to a user by handle (legacy workstream aliases resolve to their story) (default: yourself); ownership is open -- anyone can (re)assign |
 | `hashd unassign <id>` | Clear the owner of a story (team servers; refused while the work is in flight). Unassigned work does not run until someone takes it with `hashd assign` |
 | `hashd admin user rename <email> <name>` | Rename a user's unique display-name handle (team-server; the solo owner defaults from `git config user.name`) |
+| `hashd admin user role <email> admin\|member` | Change a team-server user's role between administrator and member (takes effect on their next request; the owner cannot be changed) |
 | `hashd pr create [id]` | Create PR/MR for specified workstream |
 | `hashd pr feedback [id]` | View PR/MR review comments |
 | `hashd review findings ID [--include-forge]` | Export editable findings without dispatching; accepts a workstream or linked story ID |
-| `hashd merge [id] [--confirm\|-y] [--pr] [--no-push] [--fix] [--ai-resolve]` | Merge to main and archive (`--confirm`/`-y` required in supervised/gatekeeper mode, `--pr` forces PR workflow) |
+| `hashd merge [id] [-y\|--yes] [--pr] [--no-push] [--fix] [--ai-resolve]` | Merge to main and archive (`-y`/`--yes` required in supervised/gatekeeper mode, `--pr` forces PR workflow) |
 | `hashd close [story] [-y] [--keep-branch] [--no-changes \| --ref <ref>] [-r ".."]` | Close a story and its linked workstream, one of three ways. Plain, with an optional `-r ".."`: abandon; the requirement returns to REQS as open work, and the reason is recorded as the story's closure. `--no-changes -r ".."`: no changes needed; the requirement is met and its REQS sections are burned. `--ref <ref> -r ".."`: closed by person, for work done outside hashd; the server first verifies the ref (`#<number>` or URL of a merged or closed PR, a commit SHA on the target branch, or a story whose work landed: implemented, or itself `closed_by_person`), the story ends `closed_by_person`, the requirement is met and burned, and the branch is kept |
 | `hashd skip [id] [commit] [-m ".."] [--discard]` | Mark commit as done without changes; skipping the next commit over its uncommitted work needs `--discard`, which saves that work (index and working files, separately) under `runs/<project>/skipped/` and discards it |
 | `hashd reset [id]` | Keep the plan, reset the worktree to baseline, redo the implementation |
@@ -316,7 +318,7 @@ commit.
 |---------|-------------|
 | `hashd archive work` | List archived workstreams |
 | `hashd archive stories` | List archived stories |
-| `hashd archive delete <id> --confirm` | Permanently delete the workstream and its records; a merged workstream whose story is implemented, or that has no story, keeps its lineage |
+| `hashd archive delete <id> --yes` | Permanently delete the workstream and its records; a merged workstream whose story is implemented, or that has no story, keeps its lineage |
 | `hashd open <id> [--force]` | Resurrect archived workstream |
 
 ### Directives Commands
@@ -490,8 +492,44 @@ To extract selected criteria directly into a draft sibling:
 
 ```bash
 hashd story split STORY-0054 3,5,7 -t "Referral Reward Configuration"
-# Add -y to skip confirmation.
+# Deliver both stories to a shared branch, creating it unattended where missing:
+hashd story split STORY-0054 3,5,7 -t "Referral Reward Configuration" --base feature/cart --yes
 ```
+
+With `--base`, or a branch STORY-0054 already carries, the split first
+previews every story, its repository, and whether each repository's branch is
+reused or created from its integration branch. Creating one needs your yes or
+`-y`; the CLI then creates each missing branch before it splits. With neither, a terminal run offers the project's suggested
+branch (when `auto_feature_branch` is on) to accept, edit or decline. See
+WF.md, **Confirmed split delivery**.
+
+To follow delivery from a split's source: a split, manual or an accepted
+proposal, assigns every resulting story the branch the source carried -- its
+own Run choice, else the branch an earlier split or Arc assigned it. When it
+carried one, `hashd show STORY-0054` prints a **Delivery** section, with the
+same lines as an Arc's (see **Follow delivery** under
+[Work as an Arc](#work-as-an-arc)). It starts with the *original shared branch*
+the source's first such split recorded. Then comes one line per story: the
+narrowed STORY-0054 itself, every story its splits created, and every story
+those split off in turn, each once, oldest first. `hashd show STORY-0054
+--json` carries the same comparison whole under `delivery`.
+
+The original branch never moves. Splitting STORY-0054 again, a resulting
+story's own Run choice, or a later assignment changes only the current base of
+the stories it touches, which then read `departed from <branch>`. A resulting
+story that is split in turn, for example
+`hashd story split STORY-0061 2 -t "Reward expiry"`, gets its own Delivery
+section. Its original branch is the one STORY-0061 carried when it split,
+which is its own Run choice if it made one, and it lists STORY-0061 and the
+stories it split off. Those stories stay listed in STORY-0054's section,
+compared with STORY-0054's original branch. A story that departed there can
+still match its own split's original branch. The same holds for a story that
+first came from an Arc: the Arc's section keeps the Arc's original branch,
+and the story's own section starts from its own split. Closed (abandoned)
+stories are not listed, and neither are other stories that happen to deliver
+to the same branch. A source that carried no branch when it split shows no
+Delivery section. Nor does a story that carries an assignment but has never
+split.
 
 Pair programmer chat can propose these actions too; the operator confirms them.
 For example, its action blocks can carry:
@@ -517,7 +555,7 @@ children are ordinary stories that are planned, run and merged as usual,
 each knowing its Arc and its siblings. Arcs are flat: a child is never an Arc.
 
 1. **Request an Arc proposal.** For a draft or approved story that is in no Arc and has never had a workstream: `hashd story arc STORY-0054`, `M` on the TUI story detail, or **plan as arc** in the Web story menu. The story stays as it is while the planner proposes its children; `hashd show STORY-0054` shows the operation's phase. When planning judges a story several stories' worth, the story shows 'Arc proposed' with the planner's reasoning; nothing starts until the proposal is requested, and autonomous mode requests it itself.
-2. **Review the proposal.** At 'Arc draft' the proposal opens in the TUI and Web Arc proposal workspaces: approve it, discard it, or revise it with guidance; every version stays in the history with a comparison. A factual question from the planner is answered in the workspace and planning resumes; the answer approves nothing. Approval converts the story to an Arc and creates its children; autonomous mode approves a ready proposal itself. Editing the story's requirements while a proposal is ready makes that proposal stale: refresh it, or discard it and keep the edits. An Arc that already has children is not split again: add one with `hashd plan story "..." --arc STORY-0054`.
+2. **Review the proposal.** At 'Arc draft' the proposal opens in the TUI and Web Arc proposal workspaces: approve it, discard it, or revise it with guidance; every version stays in the history with a comparison. A factual question from the planner is answered in the workspace and planning resumes; the answer approves nothing. Approval converts the story to an Arc and creates its children; autonomous mode approves a ready proposal itself. From the CLI, `hashd story arc approve STORY-0054 --base feature/cart --yes` (or `hashd approve` with the same flags) delivers every child to a shared branch, previewing and creating it as the manual split does. Editing the story's requirements while a proposal is ready makes that proposal stale: refresh it, or discard it and keep the edits. An Arc that already has children is not split again: add one with `hashd plan story "..." --arc STORY-0054`.
 3. **Let the children run.** Accepted children are planned at once in
    gatekeeper and autonomous modes, and wait as drafts for you in supervised
    mode. A child that depends on an unfinished sibling waits in `pending` and is
@@ -527,7 +565,33 @@ each knowing its Arc and its siblings. Arcs are flat: a child is never an Arc.
    dialogs). The Arc's page lists its children with "n of m implemented"; a
    child shows "part of <arc> · n of m". A closed (abandoned) child leaves the
    Arc and is not counted.
-4. **Complete the Arc.** When at least one child remains (not closed), every
+4. **Follow delivery.** When the applied Arc decision assigned its children a
+   shared delivery branch, `hashd show STORY-0054` prints a **Delivery**
+   section under the children: the *original shared branch* the decision
+   recorded, then one line per current child, in the same order, with the
+   branch it delivers to now, its repository in a multi-repo project, and its
+   PR number and URL, or `no PR`. `hashd show STORY-0054 --json` carries the
+   same comparison whole under `delivery`. The original branch never moves:
+   a later split, a child's own Run choice or a configuration change changes
+   only that child's current base. A current base marked `(workstream base)`
+   is the base its workstream recorded when it was created, kept through
+   retries and resumes; `(Run target)` is the base Run would record for a
+   child with no workstream yet -- its own choice, else its assignment, else
+   the repository default -- and `unresolved` means no base is known for it.
+   When Run cannot resolve a repository for a child, the child still shows
+   the choice or assignment it carries as its `(Run target)`, with no
+   repository, and reads `unresolved` only when it carries neither. A child
+   whose base differs from the original reads
+   `departed from <branch>`; a child a later split added is listed with its
+   own base like any other. An Arc whose decision assigned no branch, or one
+   that only carries a suggested feature branch, shows no Delivery section. In
+   the Web story overview and the TUI story detail, the Arc lists the same
+   children; open a child there to see its workstream's base and PR, or,
+   before a workstream exists, the base its Run control (Web **Run**, TUI `G`)
+   pre-fills. Each child merges through its own PR as usual: hashd opens no
+   integration PR for the shared branch, does not watch it, and does not gate
+   completing the Arc on it.
+5. **Complete the Arc.** When at least one child remains (not closed), every
    remaining child is implemented, and every prerequisite of the Arc itself is
    a known story that is done (implemented) or closed (abandoned), complete it:
    `hashd story complete-arc STORY-0054`, `K` in the TUI, or **complete arc**
@@ -543,5 +607,5 @@ such stories), and whether an approved story gets a notice when a prerequisite
 lands.
 
 See [Arcs in the workflow](../WF.md#story-scope-management),
-[dependency editing](../SPEC.md#story-dependency-editing) and
+[dependency editing](../SPEC.md#dependencies) and
 [TUI controls](watch.md).

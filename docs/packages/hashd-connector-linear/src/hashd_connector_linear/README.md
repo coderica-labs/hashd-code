@@ -1,6 +1,6 @@
 # Linear issue references
 
-Read Linear issues through Linear's GraphQL API using `@linear:ENG-123` in reference-enabled planning inputs. A reference is the issue's identifier, its team key and number; a lower-case team key is read as upper case. There are no connector commands or synchronization jobs; the only remote writes are notes, tracker-story issues and lifecycle state moves (below).
+Read Linear issues through Linear's GraphQL API using `@linear:ENG-123` in reference-enabled planning inputs. A reference is the issue's identifier, its team key and number; a lower-case team key is read as upper case. There are no connector commands or synchronization jobs; the only remote writes are notes, an Arc child's parent and prerequisites, tracker-story issues and lifecycle state moves (below).
 
 Point the connector at your workspace, then store your own Linear account for it:
 
@@ -35,6 +35,12 @@ hashd checks whether a stored copy of an issue is still current (`READ_VERSIONS`
 ## Notes
 
 hashd posts story notes and pull-request links to an issue already attached to a story (`SYNC_BACKEND`). A note is a Markdown comment (`commentCreate`); a pull-request link is a native Linear attachment on the issue (`attachmentCreate`, titled "Pull request"), not a comment. Neither touches the issue's state, and neither creates, closes or reopens an issue. An identifier can exist in more than one workspace and a mutation cannot select the organization, so each write first looks the issue up by its stored identifier with the same workspace and moved-issue checks as reads, sends no mutation if either fails, and then writes to the issue id that lookup returned. A write counts only when Linear answers `success: true`. When no connection was made, the refusal says nothing was posted; a timeout, a dropped connection, a 5xx or a reply that repeats the key says the note may or may not have been posted and to check the issue before posting it again. Nothing is retried.
+
+## Arc children
+
+The connector declares `CREATE_STORY_PARENT`, so the project's **Create child work items** setting (`create_children`) is offered for it, and when an applied Arc decision links its children in Linear, hashd relates each child's issue (`link_parent` and `link_dependency` on `SYNC_BACKEND`). `link_parent` makes the child a sub-issue of the Arc's issue (`issueUpdate` setting `parentId`); `link_dependency` records that each sibling the child directly depends on blocks it (`issueRelationCreate` of type `blocks`, from the sibling to the child). Each reads the child's issue whole, every relations page followed, with the workspace and moved-issue checks, and writes nothing when the relation is already there, so a repeat is a no-op. Each write looks both issues up by identifier and sends one mutation to the ids those lookups return, counted only on `success: true`, with the same not-sent and may-have-changed wording as notes. Nothing is retried.
+
+`link_parent` resolves both Linear issue ids first and reads the child's current parent last, immediately before the `issueUpdate`. Linear's `issueUpdate` has no conditional write or expected-parent precondition, so a parent set on the child by someone else between that read and the write cannot be prevented atomically. A child already under another parent is refused and left where it is, naming that parent. To put it under the Arc's issue, remove the existing parent and add the sub-issue relation in Linear itself: linking the story again with `hashd story link` writes no relations.
 
 ## Lifecycle
 

@@ -174,7 +174,7 @@ Either way the link carries the server's certificate authority pin, so joining n
 
 **Solo shared-repo (advanced, not recommended).** Several developers each run their own solo hashd against the same git repository, their per-project state living side by side under `.hashd`, with no server coordinating them. Git is the only shared substrate. It works, but there is no shared workstream registry or multi-user gate -- prefer a server for real collaboration.
 
-The [decided runner architecture](docs/ARCHITECTURE.md#runner-architecture-decided-direction) is the current execution topology: implementation, test, review, merge gate, and PR work (along with workstream provisioning, breakdown, commit, rebase, conflict resolution, docs updates, and story refinement, including its repository routing with `pm_route`) run on a separate local or remote runner while the server retains workflow authority. The server still hosts these stages in-process: discovery (`pm_discovery`, `tech_tree`), story editing, criterion return, plan splitting and Arc proposals (`plan_split`), acceptance-criteria amendment derivation (`ac_amendment_derive`), build-system detection (`detect`), and project description and tech-stack suggestions (`pm_describe`). Interactive chat (`chat`) runs each turn on a runner as a story-less agent stage call. Solo has one local runner; remote runners are a Team feature. See [docs/REMOTE.md](docs/REMOTE.md#runner-guide) for what hashd does when a runner drops out or comes back, and how to connect one.
+The [decided runner architecture](docs/ARCHITECTURE.md#runner-architecture-decided-direction) is the current execution topology: implementation, test, review, merge gate, and PR work (along with workstream provisioning, breakdown, commit, rebase, conflict resolution, docs updates, and story refinement, including its repository check with `pm_route`) run on a separate local or remote runner while the server retains workflow authority. The server still hosts these stages in-process: discovery (`pm_discovery`, `tech_tree`), story editing, criterion return, plan splitting and Arc proposals (`plan_split`), acceptance-criteria amendment derivation (`ac_amendment_derive`), build-system detection (`detect`), and project description and tech-stack suggestions (`pm_describe`). Interactive chat (`chat`) runs each turn on a runner as a story-less agent stage call. Solo has one local runner; remote runners are a Team feature. See [docs/REMOTE.md](docs/REMOTE.md#runner-guide) for what hashd does when a runner drops out or comes back, and how to connect one.
 
 ## What's coming
 
@@ -334,7 +334,7 @@ The tools are named after the CLI's commands:
 - `log`: what `hashd log` shows for a story or workstream: its timeline, newest first, a page at a time; with `full`, the story's whole transcript; with `transcript`, the newest run's transcript, or `run_id`'s. Each answer carries the cursors that read the next page; a timeline row comes without its recorded data (`has_data` marks a row that has some).
 - `show`: what `hashd show` shows for a story: its criteria, status, next steps, questions and its workstream's plan, progress, review, PR and run; each micro-commit by its id, title and whether it is done.
 - `review`: what `hashd review` shows: the review of the piece of work the story is on now, where its final review stands, and the actions on offer.
-- `search`: what `hashd search` finds, newest first, a page at a time: text plus `kind:` qualifiers (`kind:story,event` for either, `-kind:chat` to leave one out) and `owner:`, `status:` and `type:` qualifiers on the story a hit belongs to (`owner:alice`, `status:implementing,implemented`, `-type:bug`; a hit of no story matches none), and `project:` qualifiers choosing the projects searched (`project:a,b`, `project:all` for every project you can see, `-project:a` to leave one out; without one, the current project), served by project name then newest first, with any that could not be read named in `unreadable_projects`; each hit names its project, what matched, the page it opens and the words around the match; the whole record is read with the other tools.
+- `search`: what `hashd search` finds, newest first, a page at a time: text and qualifiers combined with AND, OR, NOT and parentheses (binary operators, including implicit AND, evaluate left to right; comma lists are alternatives and leading - excludes the whole list), including `kind:` qualifiers (`kind:story,event` for either, `-kind:chat` to leave one out) and `owner:`, `status:` and `type:` qualifiers on the story a hit belongs to (`owner:alice`, `status:implementing,implemented`, `-type:bug`; a hit of no story matches none), and `project:` qualifiers choosing the projects searched (`project:a,b`, `project:all` for every project you can see, `-project:a` to leave one out; without one, the current project), served by project name then newest first, with any that could not be read named in `unreadable_projects`; each hit names its project, what matched, the page it opens and the words around the match; the whole record is read with the other tools.
 - `diff`: what `hashd diff` shows, except that without `file` or `commit` it answers with the per-file counts rather than the whole diff; a file or a commit selects content.
 - `answer`: what `hashd answer` does: answers a story's or workstream's open questions and moves it on; it refuses what `hashd answer` refuses.
 
@@ -370,8 +370,33 @@ Preserve the documented public API.
 Labels are `planning`, `implement`, `fix_generation`, `review`, `final_review`,
 and `edit_flow`. These are directive groups, not the full agent-stage list;
 breakdown uses `planning`, concern triage uses `review`, and conflict resolution
-uses `implement`. Blocks cannot nest. Malformed blocks warn and render without
+uses `implement`. Blocks cannot nest.
+
+A save (`hashd directives edit`, `ai-edit`, the Web editors, or the PUT routes)
+whose STAGE marker names any other label is refused whole: nothing is written,
+and the refusal lists every unknown label and the valid ones. Directives stored
+before this check, and other malformed blocks (empty lists, nesting, a missing
+`END STAGE`), still render: they warn in the server log and render without
 stage restriction rather than silently dropping guidance.
+
+Every directives editor shows the valid labels beside the document, never in
+it: `hashd directives edit` prints them before the editor opens, and the Web
+editors show them above the text.
+
+### Names Come From Settings
+
+Directives cannot name a branch, a commit or a pull request. hashd names them
+from three project settings:
+
+| Key | Names |
+|---|---|
+| `branch.template` | the workstream branch, created when the run starts, before the workstream's planning (breakdown) |
+| `commit.subject_template` | micro-commit subjects |
+| `pr.title_template` | pull request titles |
+
+Set one with `hashd project config set <key> <template> --project <project>`
+or in Settings > Configuration on the Web. Directives have no size limit of
+their own.
 
 ### Example directives.md
 
@@ -420,8 +445,8 @@ Directives are automatically included in implementation prompts.
 | `hashd plan list` | View current suggestions |
 | `hashd plan dismiss <S-id or position> [--reason "..."] [-y]` | Mark an available suggestion as not planned; `-y` confirms without a terminal |
 | `hashd plan restore <S-id> [-y]` | Restore a dismissed suggestion; S-id only, with `-y` required without a terminal |
-| `hashd plan story "title"` | Quick feature story (skips REQS discovery) |
-| `hashd plan bug "title"` | Quick bug fix (skips REQS discovery, conditional SPEC update) |
+| `hashd plan story "title"` | Quick feature story (skips REQS discovery); `--repo <name>` files it on another repository than the primary |
+| `hashd plan bug "title"` | Quick bug fix (skips REQS discovery, conditional SPEC update); `--repo <name>` as for a story |
 | `hashd story clone STORY-xxx` | Clone a locked story to edit |
 | `hashd story edit STORY-xxx` | Edit existing story (if unlocked) |
 | `hashd plan reset` | Reclaim suggestions stranded by a dead flow or deleted story (unblocks discovery) |
@@ -431,7 +456,7 @@ Directives are automatically included in implementation prompts.
 | `hashd approve <id>` | Accept story or approve workstream gate |
 | `hashd pr create [id]` | Create PR/MR on forge (for external review) |
 | `hashd pr feedback <ws>` | View PR/MR review comments |
-| `hashd merge [id] [--confirm\|-y] [--pr] [--strategy <s>] [--no-push] [--fix] [--ai-resolve]` | Merge to main (`--pr`: via forge PR instead of direct merge; `--strategy`: PR merge strategy for this merge) |
+| `hashd merge [id] [-y\|--yes] [--pr] [--strategy <s>] [--no-push] [--fix] [--ai-resolve]` | Merge to main (`--pr`: via forge PR instead of direct merge; `--strategy`: PR merge strategy for this merge) |
 | `hashd close <id>` | Close story or workstream (abandon) |
 | `hashd watch` | Interactive TUI: the dashboard, from which stories and workstreams are opened. A pure viewer: connects to running services, never starts them -- if the stack is down it says what to run |
 
@@ -507,7 +532,7 @@ Tokens are never taken as arguments or flags. `hashd connector slack status` sho
 
 **Alert messages:** once your account is linked, each new alert addressed to you is sent once as a direct message from the bot -- the alert as the Notifications page shows it, with a link to its record in the Web UI. Those links need a `web.public_url` the operator set to an address people can reach (see [Public Web URL](docs/ARCHITECTURE.md#public-web-url)); while it is unset or points at a loopback address, the message arrives without the link. When the alert ends, the bot edits that message to add one line in the Notifications page's words: `Cleared.`, `Dismissed by <who> (<surface>).` or `Expired.` Send the bot `notifications off` to stop these messages, `notifications on` to start them again for the alerts that show from then on, or `notifications` to see whether they are on; linking again also turns them on. From hashd, `hashd connector slack notifications on|off` does the same, `hashd connector slack status` shows the setting under your link, and the Slack card under Settings > Profile in the Web has an alert messages switch.
 
-**Acting from a message:** an alert about a story carries an Approve, Reject, Answer or Merge button for each of those actions the story offers you when the message is sent, and nothing else. A button acts as your linked hashd account, exactly as if you had run the command yourself: the same permissions, checks and history. Reject and Answer each open a short form: Reject asks for your reason, which becomes the rejection's feedback as `hashd reject -f` gives it, and Answer shows the pending questions and takes your answer. Merge asks you to confirm in Slack first, and confirming there is the confirmation `hashd merge --confirm` gives. When the action goes through, the message gains a line saying who did what from Slack and its buttons go; when hashd refuses it, the message shows hashd's refusal in full, in hashd's own words, and keeps its buttons, with nothing changed. A click from a Slack account not linked to hashd changes nothing and gets the how-to-link reply, shown only to that person.
+**Acting from a message:** an alert about a story carries an Approve, Reject, Answer or Merge button for each of those actions the story offers you when the message is sent, and nothing else. A button acts as your linked hashd account, exactly as if you had run the command yourself: the same permissions, checks and history. Reject and Answer each open a short form: Reject asks for your reason, which becomes the rejection's feedback as `hashd reject -f` gives it, and Answer shows the pending questions and takes your answer. Merge asks you to confirm in Slack first, and confirming there is the confirmation `hashd merge --yes` gives. When the action goes through, the message gains a line saying who did what from Slack and its buttons go; when hashd refuses it, the message shows hashd's refusal in full, in hashd's own words, and keeps its buttons, with nothing changed. A click from a Slack account not linked to hashd changes nothing and gets the how-to-link reply, shown only to that person.
 
 **Project channel:** `hashd connector slack channel <channel>` (or the project part of Settings > Slack in the Web) posts the current project's story and workstream milestones to one channel. Every kind is posted by default; `--events <kind>[,<kind>...]` (or the checkboxes) narrows it, and `hashd connector slack channel --clear` stops posting. Add the bot to the channel first (`/invite @<bot name>` in the channel, or channel details > Integrations > Add apps): setting the channel posts a confirmation line there, and a channel Slack refuses is not set. When Slack will not take a `#name`, give the channel ID shown in the channel's details. Posts link to the story in the Web only once `web.public_url` is set to an address people can reach; `hashd connector slack status` says when they carry no link.
 
@@ -554,9 +579,11 @@ Tokens are never taken as arguments or flags. `hashd connector slack status` sho
 ### Answering Clarifications
 
 Use `hashd answer list`, then `hashd answer show <entity>` to inspect the pending
-questions. `hashd answer <entity> "<text>"` submits one answer covering that set.
-Answer the workstream once a story has one. `--wait` is supported only for
-workstream answers; monitor story answers with `hashd flow status <story>`.
+questions. `hashd answer <entity> "<text>"` submits one answer under either the
+story ID or its linked workstream name; the server routes by question ownership
+(pending planning questions first, then implementation questions when no
+planning questions are pending). `--wait` is supported only for workstream
+answers; monitor story answers with `hashd flow status <story>`.
 
 ### Project Commands
 
@@ -621,7 +648,9 @@ artifact paths, and any REQS edit that changes text between `BEGIN WIP` and
 | `hashd doctor` | Validate setup and diagnose issues |
 | `hashd restart [component] [--force] [-y] [--auto-rebuild]` | Restart infrastructure (server, Temporal sidecar, event forwarder, messengers). Restarting the server first holds new work and waits, with no limit and with progress, until running work reaches a stopping point; Ctrl-C cancels and stops nothing. `--force` interrupts instead (asks first; `--yes` skips the question and is required without a terminal); `--yes` alone never forces. `--in-place-upgrade` takes no component, `--reclaim-port` takes none or `server`, `--force` takes none or `server` |
 | `hashd stop [--force] [-y]` | Stop this machine's hashd-server and Temporal sidecar, waiting for a stopping point the same way; the hold is released when the server next starts |
-| `hashd search <query> [--kind kind] [-n limit]` | Full-text search across stories, events, reviews, plans, chat (default limit: 20): words and quoted phrases, all of which must match, plus `kind:` qualifiers (`kind:story,event` for either, `-kind:chat` to leave one out) and `owner:` (a username), `status:` and `type:` qualifiers on the story a hit belongs to (`status:implementing,implemented`, `-type:bug`); a hit of no story matches none of these. `project:a,b` searches those projects, `project:all` every project you can see, `-project:a` leaves one out; a search of several projects lists hits by project name, newest first within each, and names any project it could not read |
+| `hashd search <query> [--kind kind] [-n limit]` | Full-text search across stories, events, reviews, plans, chat (default limit: 20): words and quoted phrases ending as prefixes, combined with AND, OR, NOT and parentheses, plus `kind:` qualifiers (`kind:story,event` for either, `-kind:chat` to leave one out) and `owner:` (a username), `status:` and `type:` qualifiers on the story a hit belongs to (`status:implementing,implemented`, `-type:bug`); a hit of no story matches none of these. `project:a,b` searches those projects, `project:all` every project you can see, `-project:a` leaves one out; a search of several projects lists hits by project name, newest first within each, and names any project it could not read |
+
+Search uses liqe precedence: AND, OR and implicit AND evaluate left to right with equal precedence; NOT binds to the following term or group. Parentheses override that order. Comma values are alternatives within one qualifier; a leading - excludes the whole list and is only supported on qualifiers. For example, `alpha OR beta AND gamma` means `(alpha OR beta) AND gamma`; write `alpha OR (beta AND gamma)` for the other grouping. The separate `--kind` restriction applies to every alternative. Without a `project:` qualifier, the search stays in the current project; with one, the expression is evaluated over visible projects. Positive and leading `-` story qualifiers require an associated story; Boolean `NOT` complements its entire operand.
 
 ### Smart ID Routing
 
@@ -760,8 +789,9 @@ organisation) holds one credential: a static token or an Entra binding.
 for an Entra-backed key its account, the account's state and, when it needs a
 sign-in, the reason. Inside a project, `hashd forge status` with no `--host`
 lists the project's credential keys instead: each key with its forge type, the
-repos using it and its state (`none`, `static`, `entra_usable` or
-`needs_sign_in`), an Entra key's bound account and, when it needs a sign-in,
+repos using it and its state (`none`, `static`, `entra_usable`,
+`needs_sign_in`, or `set_up_on_first_use` for one the first use makes from your
+company sign-in), an Entra key's bound account and, when it needs a sign-in,
 the reason, then each repo whose remote gives no key, with why.
 Inside a project, `hashd forge login` with no `--host` and no token piped
 signs in to, or stores a token for, each of the project's credential keys that
@@ -784,6 +814,9 @@ project, `hashd forge logout` with no `--host` removes the project's single
 credential key; when the project has several keys it removes nothing and
 refuses, listing the explicit `hashd forge logout --host <host> [--scope
 <scope>]` command for each, and when no repo gives a key it asks for `--host`.
+`hashd forge logout --company-sign-ins` is a server administrator's: it removes
+every credential made from a company sign-in (see
+[INSTALL.md](docs/INSTALL.md), `sso.login.azure_devops`).
 
 Git reaches origin with the workstream owner's stored credential, on the
 server and on every runner alike, chosen by the origin's own transport: an
@@ -884,7 +917,7 @@ Minimum agent/tool versions verified for this release:
 | Kimi Code | 2.5.2 | optional |
 | Qwen Code | 0.27.0 | optional |
 | GitHub Copilot CLI | 1.0.107 | optional |
-| Antigravity | 1.5.1 | optional - an older runtime is refused at launch |
+| Antigravity | 1.5.10 | optional - an older runtime is refused at launch |
 | uv | 0.11+ | |
 | Go | 1.26+ | |
 
@@ -961,7 +994,7 @@ hashd config reset upgrade.backup.keep  # restore the default
 
 ### Test Command Configuration
 
-Each project (or each repo, in multi-repo mode) has two test command fields:
+Each repository has two test command fields:
 
 - `test_cmd` — runs during implementation, before review and commit.
 - `merge_gate_test_cmd` — runs at merge time, before changes land. Final validation.
@@ -997,14 +1030,15 @@ moved under it. After a pass `ci-fast.sh`
 records, in the checkout's git dir, the content it passed on; the next run on the same
 base selects only the touched paths that changed since, and any other run (a new base,
 changed fast-check scripts, no record) selects them all.
-Enable it on a project with:
+Enable it on a repository with:
 
 ```bash
-hashd project config set fast_test_cmd scripts/ci-fast.sh
-hashd project config set gates.commit_check fast
+hashd project repo edit <repo-name> --fast-test-cmd scripts/ci-fast.sh --commit-check fast
 ```
 
-`tests_skipped: true` skips both test gates, even with a command configured.
+A one-repository project's repository is named after the project.
+
+`tests_skipped` skips both test gates, even with a command configured.
 With both commands empty and no opt-out, implementation skips tests but merge
 is blocked. A configured `build_cmd` still runs before implementation tests;
 `tests_skipped` is not a build opt-out.
@@ -1022,13 +1056,6 @@ reports with worktree-relative globs, read after every test command:
 ```bash
 hashd project repo edit <repo-name> --junit-reports "web/reports/**/*.xml,e2e/results/*.xml"
 hashd project repo edit <repo-name> --junit-reports=    # clear the list
-```
-
-A single-repo project sets the same list as `build.junit_reports`, whole:
-
-```bash
-hashd project config set build.junit_reports "web/reports/**/*.xml" "e2e/results/*.xml"
-hashd project config reset build.junit_reports    # clear the list
 ```
 
 ### Workspace Hooks
@@ -1064,15 +1091,15 @@ hashd supports projects that span multiple git repositories (e.g., a Go backend 
 
 **Supported shapes:**
 - Single repo: one Git repo, including monorepos for now.
-- Multi-repo container: a non-repo directory containing child Git repos; `hashd project add` can initialize a local-only control repo at the container root.
+- Multi-repo container: a directory containing child Git repos; each child becomes a repository of the project, and `hashd project add` writes nothing in the directory itself.
 - Superproject: a parent Git repo with submodules; treated as a multi-repo variant.
 
 **Directory layout:**
 
 ```
-platform/              # project root (git repo, may be local-only)
-  REQS.md              # requirements live here
+platform/              # project root: holds the repositories, need be no repository
   backend/             # sub-repo (its own git history + remote)
+    REQS.md            # requirements: in the primary repository, or else hashd's document store
     SPEC.md
     go.mod
   frontend/            # sub-repo (its own git history + remote)
@@ -1080,11 +1107,15 @@ platform/              # project root (git repo, may be local-only)
     package.json
 ```
 
-**Setup:** `hashd project add /path/to/platform` detects whether the path is a single repo, a multi-repo container, or a superproject and then prompts for the right setup flow. For agent-driven onboarding, the canonical pattern is `hashd project add /path --no-interview --suggest` followed by `hashd project add /path --no-interview`; see [QUICKSTART.md](QUICKSTART.md) for the full two-flag walkthrough. Use `--primary <repo>` to pin the primary sub-repo, `--active <repo>` (repeatable) or `--all-active` to mark non-primary repos active, `--repo-skip-test <repo>` to explicitly acknowledge a repo with no test command, and `--repo-skip-build <repo>` to explicitly acknowledge a repo with no build command. `--repo-test-cmd <repo>=<cmd>`, `--repo-build-cmd <repo>=<cmd>`, `--repo-merge-gate-test-cmd <repo>=<cmd>` and `--repo-lint-cmd <repo>=<cmd>` (repeatable) set each repo's commands for a scripted add, and `--repo-config <repo>=<file.yaml>` sets the same keys from a file; a flag beats the file, with a warning. A single-repo add takes `--test-cmd`, `--build-cmd`, `--merge-gate-test-cmd` and `--lint-cmd` instead; an empty `--lint-cmd ""` stores no lint command. For container bootstrap, root-level files are committed into the local control repo by default; root-level directories require an explicit `--commit-root-dirs` in non-interactive mode. Each registered repo gets its own test command, build command, merge mode, default branch, and status.
+**Setup:** `hashd project add /path/to/platform` detects whether the path is a single repo, a multi-repo container, or a superproject and then prompts for the right setup flow. For agent-driven onboarding, the canonical pattern is `hashd project add /path --no-interview --suggest` followed by `hashd project add /path --no-interview`; see [QUICKSTART.md](QUICKSTART.md) for the full two-flag walkthrough. Use `--primary <repo>` to pin the primary sub-repo, `--active <repo>` (repeatable) or `--all-active` to mark non-primary repos active, `--repo-skip-test <repo>` to explicitly acknowledge a repo with no test command, and `--repo-skip-build <repo>` to explicitly acknowledge a repo with no build command. `--repo-test-cmd <repo>=<cmd>`, `--repo-build-cmd <repo>=<cmd>`, `--repo-merge-gate-test-cmd <repo>=<cmd>` and `--repo-lint-cmd <repo>=<cmd>` (repeatable) set each repo's commands for a scripted add, and `--repo-config <repo>=<file.yaml>` sets the same keys from a file; a flag beats the file, with a warning. A single-repo add takes `--test-cmd`, `--build-cmd`, `--merge-gate-test-cmd` and `--lint-cmd` instead; an empty `--lint-cmd ""` stores no lint command. Each registered repo gets its own test command, build command, merge mode, default branch, and status.
 
 **Config:** project-level settings live in `config.yaml`; per-repo state for multi-repo projects lives in SQLite `project_repos`, not in a `repos:` block in YAML.
 
-**Repo management after setup:** use `hashd project repo list`, `hashd project repo show <name>`, `hashd project repo add <path> --status <status>`, `hashd project repo set-status <name> <status>`, `hashd project repo edit <name> ...`, `hashd project repo set-path <name> <new-path>`, `hashd project repo remove <name>`, and `hashd project repo prune`. Web Settings > Repositories lists the repositories and offers add (active or reference), role changes, Stop using, and edit; permanent delete, prune, and moving a path stay CLI-only.
+**Repo management after setup:** use `hashd project repo list`, `hashd project repo show <name>`, `hashd project repo add <path> --status <status>`, `hashd project repo set-status <name> <status>`, `hashd project repo edit <name> ...`, `hashd project repo set-path <name> <new-path>`, `hashd project repo remove <name>`, and `hashd project repo prune`. Web Settings > Repositories and the TUI Repositories screen (Settings) list the repositories and offer add (active or reference) from a server folder or a clone URL — the server clones inside the request and removes the folder if the repository does not land — plus role changes, Stop using, and edit; permanent delete, prune, and moving a path stay CLI-only.
+
+**Growing a single-repo project:** adding a repository to a single-repo project, by clone URL or a git folder on the server, makes it multi-repo; its own repository stays the primary, where it is — at `.` or, after a return to a single repository, in a child folder or outside the project — and its stories, settings and history stay. A clone lands in a folder inside the project directory, not necessarily inside the primary repository. A child folder cloned or placed inside a git repository at `.` is added to that root repository's local `.git/info/exclude` — unless it is already tracked there as an exact-path submodule, which needs no entry — so the checkout stays clean; a server folder is registered where it is, inside or outside the project. It can be done while work runs.
+
+**Returning to a single repository:** a permanent removal (`hashd project repo remove <name> --hard`) or `hashd project repo prune` that leaves the primary as the project's only repository makes it a single repo project again. A repository that a story in progress will merge into is not removed. The primary stays where it is, with its name, branch and settings, even when it is a child folder or a folder outside the project. Stop using keeps the repository as an ignored row, so it stays reversible. A story with no target repository and no tracker target name that was created when the repository at `.` was the project's only repository keeps that root repository while it remains primary or active, even after another active repository is added; for other stories without a target or tracker name, a run uses the repository at `.` only when it is the sole primary or active repository; and when the project has no repository at `.`, or that repository is `reference` or `ignore`, the run is refused with `run.story.target_repo_unresolved` rather than moved to another repository.
 
 **How it works:**
 - During planning, stories are automatically routed to the correct repo based on content
@@ -1116,59 +1147,7 @@ The server runs exactly what you configure:
 
 #### Projects with Code Generation
 
-If your project uses code generation (sqlc, templ, protobuf, OpenAPI, etc.), your build and test commands must trigger generation first. Wire generation as a dependency in your build system:
-
-**Taskfile:**
-```yaml
-tasks:
-  generate:
-    cmds:
-      - sqlc generate
-      - templ generate
-
-  build:
-    deps: [generate]
-    cmds:
-      - go build ./...
-
-  test:
-    deps: [generate]
-    cmds:
-      - go test ./...
-```
-Then enter `task build` and `task test` when prompted.
-
-**Makefile:**
-```makefile
-.PHONY: generate build test
-
-generate:
-	sqlc generate
-	templ generate
-
-build: generate
-	go build ./...
-
-test: generate
-	go test ./...
-```
-Then enter `make build` and `make test` when prompted.
-
-**npm (package.json):**
-```json
-{
-  "scripts": {
-    "generate": "openapi-generator generate -i spec.yaml -o src/api",
-    "prebuild": "npm run generate",
-    "build": "tsc",
-    "pretest": "npm run generate",
-    "test": "jest"
-  }
-}
-```
-Then enter `npm run build` and `npm test` when prompted.
-
-The key is ensuring generated code exists before compilation, whether it's a fresh worktree or an existing checkout.
+If your project generates code, both the build and test commands must run generation first. See the [Taskfile example in QUICKSTART](QUICKSTART.md#projects-with-code-generation).
 
 ### Autonomy Modes
 
@@ -1349,7 +1328,7 @@ daemon.
 
 ### Third-party connectors
 
-None yet. If you build a connector for Linear, Shortcut, or another tool, open a PR or publish it as a pip package with an `hashd.connectors` entry point.
+None yet. If you build a connector for Linear, Shortcut, or another tool, open a PR or publish it as a pip package with an `hashd.connectors` entry point. To install one on your server and keep it across upgrades, see [Install a private connector](docs/CONNECTORS.md#install-a-private-connector).
 
 ## Troubleshooting
 

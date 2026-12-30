@@ -113,15 +113,14 @@ Figma's published Tier 1 limits (read 2026-11-13):
 |---|---|---|
 | Starter, or any plan with a View/Collab seat | **up to 20 calls/month** | Barely usable for API integration |
 | Pro (Dev/Full seat) | 10 calls/min | Comfortable for normal use |
-| Organization (Dev/Full seat) | 15 calls/min | Aggressive staleness checks viable |
+| Organization (Dev/Full seat) | 15 calls/min | |
 | Enterprise (Dev/Full seat) | 20 calls/min | |
 
 `GET /files/:key/nodes` and `GET /images/:key` are both Tier 1. One frame fetch = 1-2 Tier 1 calls (node fetch + optional SVG export). The connector batches aggressively (all nodes in one call, all images in one call).
 
 The stored-copy check (whether a story's stored copy of a frame is still
 current) reads Tier 3 `GET /v1/files/:key/meta`, once per file, on every
-profile, conservative included. It spends no Tier 1 budget and is not counted
-in the monthly call tracking.
+profile, conservative included. It spends no Tier 1 budget.
 
 ### Profile comparison
 
@@ -131,8 +130,6 @@ in the monthly call tracking.
 | SVG export on fetch | no (saves 1 API call) | yes | yes |
 | Raw JSON cache | yes | yes | yes |
 | Text summary | yes (from cached JSON) | yes | yes |
-| Staleness check | never | never (nothing refreshes the shared cache yet) | on every resolve pre-implementation |
-| API call tracking | warns at 13 of 20 monthly | warns at threshold | warns at threshold |
 
 ### Switching profiles
 
@@ -177,14 +174,12 @@ docs/CONNECTORS.md.
 - Configured file accessible
 - Cache integrity (manifest matches files on disk)
 - Plan/seat info (if detected)
-- API call budget (tracked locally)
 
 ## Figma API notes
 
 The connector uses the Figma REST API v1:
 - `GET /v1/files/:key/nodes?ids=...` for node trees (batched, one call for multiple frames)
 - `GET /v1/images/:key?ids=...&format=svg` for SVG exports (batched, one call for multiple frames)
-- `GET /v1/files/:key` for file metadata (lastModified check on standard/aggressive profiles)
 - `GET /v1/files/:key/meta` (Tier 3) for the file's `last_touched_at`: recorded as a frame's version when it is fetched, and read again by the stored-copy check on every profile. It needs the token's `file_metadata:read` scope and spends no Tier 1 budget
 
 The REST API returns raw style data (RGBA, font properties, auto-layout params), not CSS. The `.txt` summary extracts human-readable values. For exact CSS, agents read the `.json` source and construct styles from the raw properties.
